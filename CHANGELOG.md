@@ -20,6 +20,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Changed
 
+- The flake devShell sets `RUSTC_WRAPPER=sccache`, sharing compiled crates across worktrees and `just check-features` builds (opt out with `RUSTC_WRAPPER=`, see CONTRIBUTING.md), and the CI `just` jobs use sccache with the GitHub Actions cache backend and `CARGO_INCREMENTAL=0`, printing `sccache --show-stats`; `swatinem/rust-cache` is narrowed to the registry and git caches (`cache-targets: false`). `nix build` and `nix flake check` do not use the wrapper (#119, #169)
 - The Lefthook `pre-push` hook no longer runs `just issues-check`, so a push is not refused over issue-tracker state its commits do not touch; it runs `just check` only, and the `Audit Issue Workflow Rules` CI job keeps auditing the open issues (#140, #153)
 - `tools actions check` quotes the trailing comment of a SHA that is not a `# vX` version (for example `# pinned v4`) in the `pin-format` and `sha-matches-comment` findings, instead of reporting a missing comment (#125, #156)
 

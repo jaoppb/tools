@@ -37,6 +37,11 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: ${{ hashFiles('flake.lock') }}
+          cache-targets: false
 
       - name: Check that the change is in CHANGELOG.md
         run: nix develop --command just changelog-check "origin/${BASE_REF}" "${LABELS}"
+
+      - name: sccache statistics
+        if: always()
+        run: nix develop --command sccache --show-stats

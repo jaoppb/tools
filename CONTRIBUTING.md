@@ -52,6 +52,16 @@ just setup
 
 To run one recipe without entering the devShell, prefix it: `nix develop -c just setup`, `nix develop -c just check`.
 
+### Build cache (sccache)
+
+The devShell sets `RUSTC_WRAPPER=sccache`, so compiled crates are cached in `~/.cache/sccache` and shared by every worktree and every `cargo` run of `just check-features`; a fresh worktree no longer rebuilds the dependency graph from scratch. `sccache --show-stats` prints the hit rate. CI uses the same wrapper with the GitHub Actions cache as its backend. Only the devShell has it: `nix build` and `nix flake check` stay hermetic.
+
+To turn it off, empty the variable:
+
+- for one command: `RUSTC_WRAPPER= just check`;
+- for a whole shell: `export RUSTC_WRAPPER=` after entering the devShell, or with direnv put that line in an `.envrc.local` and source it with `source_env_if_exists .envrc.local` added to a local, uncommitted `.envrc`;
+- for the hooks only: set `env: { RUSTC_WRAPPER: "" }` on the command in `lefthook-local.yml`.
+
 ### Git Hooks
 
 Lefthook automates code quality checks:
