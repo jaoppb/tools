@@ -24,7 +24,7 @@ runs:
         purge-primary-key: never
 
     # The devShell sets RUSTC_WRAPPER=sccache (flake.nix) and provides the binary. The GitHub Actions
-    # cache backend needs the runtime variables that only JavaScript actions see, so this step
+    # cache backend (the v2 cache service) needs the runtime variables that only JavaScript actions see, so this step
     # exports them to the later steps, and `nix develop` passes them on. mozilla-actions/sccache-action
     # is not used: it installs a second sccache whose post step then queries the devShell's server
     # and fails on the version mismatch. `nix build` and `nix flake check` run in the sandbox, which
@@ -33,6 +33,7 @@ runs:
       uses: actions/github-script@v9
       with:
         script: |
+          core.exportVariable('ACTIONS_CACHE_SERVICE_V2', 'on');
           for (const name of ['ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
             if (process.env[name]) core.exportVariable(name, process.env[name]);
           }
