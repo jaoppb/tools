@@ -113,7 +113,7 @@ tools config migrate             # writes it; comments are kept, a second run ch
 
 ### The `[release]` block
 
-`tools release` reads the repository's version from the manifest `[release.version]` names: a preset (`builtin:cargo`, `builtin:npm`, `builtin:pnpm`, `builtin:yarn`) whose `file`, `format`, `key` and `lock` can each be overridden, or those fields declared without a preset. `tag_prefix` (default `v`) maps version `1.2.3` to tag `v1.2.3`. Without the table, `tools release` exits 2. The [README](../README.md#release-release) lists every preset and key.
+`tools release` reads the repository's version from the manifest `[release.version]` names: a preset (`builtin:cargo`, `builtin:npm`, `builtin:pnpm`, `builtin:yarn`) whose `file`, `format`, `key` and `lock` can each be overridden, or those fields declared without a preset. `tag_prefix` (default `v`) maps version `1.2.3` to tag `v1.2.3`. Only release versions are tagged: `X.Y.Z`, and the release candidate `X.Y.Z-rc.N` (`N` at least 1, no leading zero), released as a pre-release; any other pre-release such as `1.2.3-beta.1` never is. Without the table, `tools release` exits 2. The [README](../README.md#release-release) lists every preset and key.
 
 ```toml
 [release.version]
@@ -124,7 +124,11 @@ file = "web/package.json"        # override: the manifest is not at the root
 ```bash
 tools release check              # version, tag, and whether origin has the tag
 tools release check --tag v1.2.3 # exit 1 unless v1.2.3 is the release tag of the version
+tools release tag push <before> <after>  # tag <after> when the push changed the version
+tools release tag dispatch <tag> [<ref>] # recovery: create <tag> at <ref> (default HEAD), or release it as it is
 ```
+
+`tools release tag` never moves a tag. `push` tags only when the version at `<after>` differs from the one at `<before>`, so a later manifest change that keeps the version never tags, even when the tag is missing; a push it cannot compare (`<before>` all zeros or unknown) warns and tags nothing. `dispatch` checks the version at `<ref>` before creating a missing tag, and releases an existing one as it is (a given `<ref>` must be its commit). The tag is annotated, by `github-actions[bot]` inside GitHub Actions and by your git identity elsewhere. When a release should run it outputs `tag` and `prerelease` (`true` for a release candidate); `--dry-run` decides and reports without tagging or outputs. Exit 1 is a refusal (malformed tag, version mismatch, a tag that would move, an unresolvable ref), exit 2 a run that cannot complete. See [Release tagging](#release-tagging-jaoppbtoolsactionsrelease-tag) for the workflow.
 
 ### Per-Repository Overrides
 
@@ -328,6 +332,64 @@ jobs:
 | `issues-args` | Extra CLI flags passed to `tools issues check` | `""` |
 | `repo-args` | Extra CLI flags passed to `tools repo check` | `""` |
 | `project-args` | Extra CLI flags passed to `tools project check` and `tools project sync` | `""` |
+
+### Release tagging (`jaoppb/tools/actions/release-tag`)
+
+`actions/release-tag` runs `tools release tag` in a workflow: tag the version when a push to the release branch bumps it, and tag or re-release by hand (`workflow_dispatch`) as recovery. The repository needs a `[release]` table. Pinned to a release tag (`@v0.4.0`, `@v0.4.0-rc.1`), the action installs that release's binary; at another ref it installs the latest release unless `version` is given. Tags pushed with `GITHUB_TOKEN` do not trigger other workflows, so call your release job from the same workflow with the `tag` output:
+
+```yaml
+name: Tag Release
+on:
+  push:
+    branches: [main]
+    paths: [package.json] # the [release.version] manifest
+  workflow_dispatch:
+    inputs:
+      tag: { description: Release tag, required: true, type: string }
+      ref: { description: Commit to tag when the tag is missing, required: false, type: string, default: '' }
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: tag-release
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the push path reads the version before the push
+      - id: tag
+        uses: jaoppb/tools/actions/release-tag@v0.4.0
+        with:
+          mode: ${{ github.event_name == 'push' && 'push' || 'dispatch' }}
+          tag: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
+
+  release:
+    needs: tag
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/release.yml # your release job; mark it a pre-release when prerelease is 'true'
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+```
+
+| Input | Description | Default |
+|-------|-------------|---------|
+| `mode` | `push` or `dispatch` (required) | |
+| `before` / `after` | `push`: the commit before the push and the pushed head | `github.event.before` / `github.sha` |
+| `tag` / `ref` | `dispatch`: the release tag, and the commit, branch or tag to tag when it is missing | `""` / `""` (HEAD) |
+| `dry-run` | Decide and report without tagging; the outputs stay empty | `false` |
+| `config-path` | `tools.toml` passed as `--config` | `""` |
+| `version` | tools release to install | this action's ref when it is a release tag, else `latest` |
+| `build-from-source` | Build `tools` with cargo from the action's checkout | `false` |
+| `install-dir`, `repo`, `github-token` | As for the setup action | |
+
+Outputs: `tag` (empty when nothing should be released) and `prerelease` (`true` for an `X.Y.Z-rc.N` tag). The binary is also put on `PATH`. This repository's `tag-release.yml` uses the action with `build-from-source`, and CI runs it in `dry-run` on every pull request.
 
 ### Nix Flake Execution
 For environments using Nix, the binary can be executed directly without local installation:

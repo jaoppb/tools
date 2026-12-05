@@ -68,10 +68,9 @@
             just
             lefthook
             # `just workflows-check`: workflow lint (actionlint runs shellcheck on `run:` blocks)
-            # and scripts/release-tag.sh with its harness.
+            # and the release scripts with their harnesses.
             actionlint
             shellcheck
-            python3
             git
             sccache
           ];

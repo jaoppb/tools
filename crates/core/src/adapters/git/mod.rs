@@ -15,6 +15,26 @@ pub enum GitError {
     Failed(String),
 }
 
+/// Who git records as the author of a tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    /// `user.name`.
+    pub name: String,
+    /// `user.email`.
+    pub email: String,
+}
+
+impl Identity {
+    /// The `github-actions[bot]` account, which tags in GitHub Actions.
+    #[must_use]
+    pub fn github_actions() -> Self {
+        Self {
+            name: "github-actions[bot]".to_owned(),
+            email: "41898282+github-actions[bot]@users.noreply.github.com".to_owned(),
+        }
+    }
+}
+
 /// The `git` program run in one repository directory.
 #[derive(Debug, Clone)]
 pub struct Git {
@@ -45,9 +65,105 @@ impl Git {
         Ok(peel(&listing, &reference))
     }
 
+    /// The text of `file` (relative to the directory git runs in) at `revision`; `None` when
+    /// the revision or the file does not exist there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::Missing`] when git is not installed.
+    pub fn show_file(&self, revision: &str, file: &str) -> Result<Option<String>, GitError> {
+        if revision.starts_with('-') {
+            return Ok(None);
+        }
+        let object = format!("{revision}:./{file}");
+        match self.run(&["show", &object]) {
+            Ok(text) => Ok(Some(text)),
+            Err(GitError::Failed(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Whether `revision` names a commit this repository has.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::Missing`] when git is not installed.
+    pub fn has_commit(&self, revision: &str) -> Result<bool, GitError> {
+        Ok(self.verify_commit(revision)?.is_some())
+    }
+
+    /// The commit `revision` resolves to, trying it as given and then as a branch of `remote`
+    /// (`refs/remotes/<remote>/<revision>`); `None` when neither resolves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError::Missing`] when git is not installed.
+    pub fn resolve_commit(&self, remote: &str, revision: &str) -> Result<Option<String>, GitError> {
+        if let Some(commit) = self.verify_commit(revision)? {
+            return Ok(Some(commit));
+        }
+        self.verify_commit(&format!("refs/remotes/{remote}/{revision}"))
+    }
+
+    fn verify_commit(&self, revision: &str) -> Result<Option<String>, GitError> {
+        if revision.is_empty() || revision.starts_with('-') {
+            return Ok(None);
+        }
+        let object = format!("{revision}^{{commit}}");
+        match self.run(&["rev-parse", "--verify", "--quiet", &object]) {
+            Ok(commit) => Ok(Some(commit.trim().to_owned())),
+            Err(GitError::Failed(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Creates the annotated tag `tag` (its message is the tag) at `commit`, as `tagger` when
+    /// given (it overrides `user.*` and `GIT_COMMITTER_*`) and as git's identity otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git is missing or cannot create the tag.
+    pub fn create_annotated_tag(
+        &self,
+        tag: &str,
+        commit: &str,
+        tagger: Option<&Identity>,
+    ) -> Result<(), GitError> {
+        let tagger = tagger.map(|tagger| {
+            [
+                ("GIT_COMMITTER_NAME", tagger.name.as_str()),
+                ("GIT_COMMITTER_EMAIL", tagger.email.as_str()),
+            ]
+        });
+        self.run_with(
+            &["tag", "-a", tag, "-m", tag, commit],
+            tagger.as_ref().map_or(&[][..], |pairs| &pairs[..]),
+        )
+        .map(drop)
+    }
+
+    /// Pushes the tag `tag` to `remote`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git is missing or the push fails.
+    pub fn push_tag(&self, remote: &str, tag: &str) -> Result<(), GitError> {
+        let reference = format!("refs/tags/{tag}");
+        self.run(&["push", remote, &reference]).map(drop)
+    }
+
     fn run(&self, arguments: &[&str]) -> Result<String, GitError> {
+        self.run_with(arguments, &[])
+    }
+
+    fn run_with(
+        &self,
+        arguments: &[&str],
+        environment: &[(&str, &str)],
+    ) -> Result<String, GitError> {
         let output = Command::new(&self.program)
             .args(arguments)
+            .envs(environment.iter().copied())
             .current_dir(&self.directory)
             .output()
             .map_err(|error| match error.kind() {

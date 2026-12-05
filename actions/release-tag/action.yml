@@ -1,0 +1,149 @@
+name: 'Tools Release Tag'
+description: 'Create and push the release tag of the version declared under [release] in tools.toml with "tools release tag": after a push only when it changed the version, or as a manual recovery. Never moves a tag.'
+author: 'jaoppb'
+
+# Used as `jaoppb/tools/actions/release-tag@<ref>`. The job must check out the repository with
+# full history (`fetch-depth: 0`) and grant `contents: write`, so the tag can be pushed with the
+# checkout's token.
+
+inputs:
+  mode:
+    description: '"push" (tag the pushed head when the push changed the version) or "dispatch" (create or release the given tag)'
+    required: true
+  before:
+    description: 'push: the commit before the push'
+    required: false
+    default: ${{ github.event.before }}
+  after:
+    description: 'push: the pushed head'
+    required: false
+    default: ${{ github.sha }}
+  tag:
+    description: 'dispatch: the release tag (for example v1.2.0 or v1.2.0-rc.1)'
+    required: false
+    default: ''
+  ref:
+    description: 'dispatch: the commit, branch or tag to tag when the tag is missing (default HEAD of the checkout); when it exists, empty or its commit'
+    required: false
+    default: ''
+  dry-run:
+    description: 'Decide and report without creating or pushing a tag; the outputs stay empty'
+    required: false
+    default: 'false'
+  config-path:
+    description: 'Path to tools.toml (default: upward search from the working directory)'
+    required: false
+    default: ''
+  version:
+    description: 'Version of the tools binary to install (for example "v0.4.0" or "latest"); default: the ref of this action when it is a release tag, else "latest". Ignored with build-from-source'
+    required: false
+    default: ''
+  build-from-source:
+    description: 'Build the tools binary with cargo from the checkout of this action instead of downloading a release (needs a Rust toolchain on the runner)'
+    required: false
+    default: 'false'
+  install-dir:
+    description: 'Directory where the binary is installed'
+    required: false
+    default: '${{ runner.temp }}/tools-bin'
+  repo:
+    description: 'GitHub repository (owner/name) that publishes the tools release binaries'
+    required: false
+    default: 'jaoppb/tools'
+  github-token:
+    description: 'GitHub token for the release download'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  tag:
+    description: 'The tag to release (created, or dispatched as it exists); empty when nothing should be released'
+    value: ${{ steps.tag.outputs.tag }}
+  prerelease:
+    description: '"true" when the tag is a release candidate (X.Y.Z-rc.N) to publish as a pre-release; empty when nothing should be released'
+    value: ${{ steps.tag.outputs.prerelease }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Resolve Version
+      id: resolve-version
+      shell: bash
+      env:
+        REQUESTED: ${{ inputs.version }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ inputs.repo }}
+        FROM_SOURCE: ${{ inputs.build-from-source }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        # Pinning this action to a release tag installs that release's binary.
+        if [ -z "$REQUESTED" ]; then
+          if [[ "${GITHUB_ACTION_REF:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+            REQUESTED="$GITHUB_ACTION_REF"
+          else
+            REQUESTED=latest
+          fi
+        fi
+        bash "${ACTION_PATH}/../../scripts/install-tools.sh" --resolve-version "$REQUESTED"
+
+    - name: Cache Tools Binary
+      if: inputs.build-from-source != 'true'
+      id: cache-tools
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.install-dir }}
+        key: tools-${{ inputs.repo }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve-version.outputs.version }}
+
+    - name: Install Tools Binary
+      shell: bash
+      env:
+        TOOLS_VERSION: ${{ steps.resolve-version.outputs.version }}
+        FROM_SOURCE: ${{ inputs.build-from-source }}
+        SOURCE_DIR: ${{ github.action_path }}/../..
+        DEST_DIR: ${{ inputs.install-dir }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        CACHE_HIT: ${{ steps.cache-tools.outputs.cache-hit }}
+        REPO: ${{ inputs.repo }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        bash "${ACTION_PATH}/../../scripts/install-tools.sh" "$TOOLS_VERSION" "$DEST_DIR"
+
+    - name: Add to PATH
+      shell: bash
+      env:
+        DEST_DIR: ${{ inputs.install-dir }}
+      run: |
+        echo "$DEST_DIR" >> "$GITHUB_PATH"
+
+    - name: Tag the release
+      id: tag
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        BEFORE: ${{ inputs.before }}
+        AFTER: ${{ inputs.after }}
+        TAG: ${{ inputs.tag }}
+        REF: ${{ inputs.ref }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        CONFIG_PATH: ${{ inputs.config-path }}
+        TOOLS: ${{ inputs.install-dir }}/tools
+      run: |
+        args=()
+        [ -n "$CONFIG_PATH" ] && args+=(--config "$CONFIG_PATH")
+        [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
+        case "$MODE" in
+          push) "$TOOLS" release tag push "${args[@]}" -- "$BEFORE" "$AFTER" ;;
+          dispatch)
+            if [ -n "$REF" ]; then
+              "$TOOLS" release tag dispatch "${args[@]}" -- "$TAG" "$REF"
+            else
+              "$TOOLS" release tag dispatch "${args[@]}" -- "$TAG"
+            fi
+            ;;
+          *)
+            echo "::error::mode must be 'push' or 'dispatch', got '$MODE'"
+            exit 2
+            ;;
+        esac
