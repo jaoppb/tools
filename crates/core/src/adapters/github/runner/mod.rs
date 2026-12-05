@@ -102,6 +102,38 @@ impl GhRunner {
         run_with_input(&mut command, body)
     }
 
+    /// Whether `gh` is logged in to a GitHub host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] when it is not authenticated.
+    pub fn auth_status(&self) -> Result<(), GhError> {
+        let mut command = Command::new(&self.program);
+        command.args(["auth", "status"]);
+        run(&mut command).map(drop)
+    }
+
+    /// Opens a pull request from `head` into `base` and returns what `gh` printed (its URL).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] with what `gh` said when it fails.
+    pub fn pr_create(
+        &self,
+        base: &str,
+        head: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command.args([
+            "pr", "create", "--base", base, "--head", head, "--title", title, "--body", body,
+        ]);
+        run(&mut command).map(|printed| printed.trim().to_owned())
+    }
+
     /// Runs a REST API DELETE request against GitHub.
     ///
     /// # Errors

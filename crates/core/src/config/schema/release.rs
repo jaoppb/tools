@@ -1,8 +1,10 @@
-//! The `[release]` table of `tools.toml`: the tag prefix and where the version lives.
+//! The `[release]` table of `tools.toml`: the tag prefix, where the version lives, how a bump
+//! opens its pull request and which changelog it rotates.
 
 use serde::Deserialize;
 
-use crate::domain::release::{Format, KeyPath, Preset, Release, ReleaseError, VersionSource};
+use crate::domain::release::bump::{Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template};
+use crate::domain::release::{Format, KeyPath, Lock, Preset, Release, ReleaseError, VersionSource};
 
 /// `[release]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -13,6 +15,41 @@ pub struct ReleaseConfig {
     tag_prefix: String,
     /// `[release.version]`, required.
     version: VersionConfig,
+    /// `[release.bump]`, its defaults when absent.
+    #[serde(default)]
+    bump: Option<BumpConfig>,
+    /// `[release.changelog]`, no rotation when absent.
+    #[serde(default)]
+    changelog: Option<ChangelogConfig>,
+}
+
+/// `[release.bump]`: every key is optional.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BumpConfig {
+    /// The branch a bump starts from and its pull request targets.
+    #[serde(default)]
+    base: Option<String>,
+    /// The bump branch template.
+    #[serde(default)]
+    branch: Option<String>,
+    /// The commit and pull request title template.
+    #[serde(default)]
+    title: Option<String>,
+    /// The pull request body template, also the commit body.
+    #[serde(default)]
+    body: Option<String>,
+    /// Shell commands run on the bump commit before the push.
+    #[serde(default)]
+    verify: Vec<String>,
+}
+
+/// `[release.changelog]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangelogConfig {
+    /// The Keep a Changelog file a bump rotates, relative to `tools.toml`.
+    file: String,
 }
 
 fn default_tag_prefix() -> String {
@@ -36,9 +73,31 @@ pub struct VersionConfig {
     /// One dotted key path, or candidates tried in order.
     #[serde(default)]
     key: Option<KeyConfig>,
-    /// The lockfile sync command; an empty string turns a preset's off.
+    /// The lockfile sync: a table overriding the preset's fields, or `false` to turn it off.
     #[serde(default)]
-    lock: Option<String>,
+    lock: Option<LockConfig>,
+}
+
+/// `lock = { command = "...", file = "..." }` or `lock = false`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum LockConfig {
+    /// `false` turns the preset's lock off; `true` is rejected.
+    Off(bool),
+    /// The command and the lockfile, each overriding the preset's.
+    Table(LockTable),
+}
+
+/// The fields of a `lock` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LockTable {
+    /// The shell command that syncs the lockfile.
+    #[serde(default)]
+    command: Option<String>,
+    /// The lockfile it rewrites; an empty string turns the preset's off.
+    #[serde(default)]
+    file: Option<String>,
 }
 
 /// The manifest syntax, as spelled in `tools.toml`.
@@ -65,7 +124,56 @@ impl TryFrom<ReleaseConfig> for Release {
     type Error = ReleaseError;
 
     fn try_from(config: ReleaseConfig) -> Result<Self, Self::Error> {
-        Self::new(config.tag_prefix, VersionSource::try_from(config.version)?)
+        let release = Self::new(config.tag_prefix, VersionSource::try_from(config.version)?)?;
+        let release = match config.bump {
+            Some(bump) => release.with_bump(Bump::try_from(bump)?),
+            None => release,
+        };
+        match config.changelog {
+            Some(changelog) => release.with_changelog(changelog.file),
+            None => Ok(release),
+        }
+    }
+}
+
+impl TryFrom<BumpConfig> for Bump {
+    type Error = ReleaseError;
+
+    fn try_from(config: BumpConfig) -> Result<Self, Self::Error> {
+        let template = |name, text: Option<String>, default: &str| {
+            Template::new(name, text.unwrap_or_else(|| default.to_owned()))
+        };
+        Self::new(
+            config.base.unwrap_or_else(|| "main".to_owned()),
+            template("bump.branch", config.branch, DEFAULT_BRANCH)?,
+            template("bump.title", config.title, DEFAULT_TITLE)?,
+            template("bump.body", config.body, DEFAULT_BODY)?,
+            config.verify,
+        )
+    }
+}
+
+/// The lock of a source: the preset's, with each field of a `lock` table overriding it.
+fn lock(config: Option<LockConfig>, preset: Option<Preset>) -> Result<Option<Lock>, ReleaseError> {
+    let preset_command = preset.and_then(Preset::lock).map(str::to_owned);
+    let preset_file = preset.and_then(Preset::lock_file).map(str::to_owned);
+    let (command, file) = match config {
+        Some(LockConfig::Off(false)) => return Ok(None),
+        Some(LockConfig::Off(true)) => return Err(ReleaseError::LockTrue),
+        None => (preset_command, preset_file),
+        Some(LockConfig::Table(table)) => {
+            let file = match table.file {
+                Some(file) if file.is_empty() => None,
+                Some(file) => Some(file),
+                None => preset_file,
+            };
+            (table.command.or(preset_command), file)
+        }
+    };
+    match command {
+        Some(command) => Lock::new(command, file).map(Some),
+        None if file.is_some() => Err(ReleaseError::Missing("lock.command")),
+        None => Ok(None),
     }
 }
 
@@ -94,10 +202,7 @@ impl TryFrom<VersionConfig> for VersionSource {
             (None, Some(preset)) => preset.keys(),
             (None, None) => return Err(ReleaseError::Missing("key")),
         };
-        let lock = config
-            .lock
-            .or_else(|| preset.and_then(Preset::lock).map(str::to_owned));
-        Self::new(file, format, keys, lock)
+        Self::new(file, format, keys, lock(config.lock, preset)?)
     }
 }
 
@@ -118,13 +223,17 @@ mod tests {
         assert_eq!(source.file(), "Cargo.toml");
         assert_eq!(source.format(), Format::Toml);
         assert_eq!(source.keys(), Preset::Cargo.keys());
-        assert_eq!(source.lock(), Some("cargo update --workspace"));
+        let lock = source.lock().unwrap();
+        assert_eq!(lock.command(), "cargo update --workspace");
+        assert_eq!(lock.file(), Some("Cargo.lock"));
+        assert_eq!(release.changelog(), None);
+        assert_eq!(release.bump(), &Bump::default());
     }
 
     #[test]
     fn every_preset_field_can_be_overridden() {
         let release = release(
-            "tag_prefix = \"app-v\"\n[version]\nsource = \"builtin:npm\"\nfile = \"web/package.json\"\nkey = [\"meta.version\", \"version\"]\nlock = \"\"\n",
+            "tag_prefix = \"app-v\"\n[version]\nsource = \"builtin:npm\"\nfile = \"web/package.json\"\nkey = [\"meta.version\", \"version\"]\nlock = false\n",
         )
         .unwrap();
         assert_eq!(release.tag_prefix(), "app-v");
@@ -133,19 +242,20 @@ mod tests {
         assert_eq!(source.format(), Format::Json);
         let keys: Vec<String> = source.keys().iter().map(ToString::to_string).collect();
         assert_eq!(keys, ["meta.version", "version"]);
-        assert_eq!(source.lock(), None, "an empty lock turns the preset's off");
+        assert_eq!(source.lock(), None, "lock = false turns the preset's off");
     }
 
     #[test]
     fn a_source_can_be_declared_without_a_preset() {
         let release = release(
-            "[version]\nfile = \"pyproject.toml\"\nformat = \"toml\"\nkey = \"project.version\"\nlock = \"uv lock\"\n",
+            "[version]\nfile = \"pyproject.toml\"\nformat = \"toml\"\nkey = \"project.version\"\nlock = { command = \"uv lock\", file = \"uv.lock\" }\n",
         )
         .unwrap();
         let source = release.source();
         assert_eq!(source.file(), "pyproject.toml");
         assert_eq!(source.keys(), [KeyPath::parse("project.version").unwrap()]);
-        assert_eq!(source.lock(), Some("uv lock"));
+        let lock = source.lock().unwrap();
+        assert_eq!((lock.command(), lock.file()), ("uv lock", Some("uv.lock")));
     }
 
     #[test]
@@ -188,8 +298,87 @@ mod tests {
                 .is_err()
         );
         assert!(
-            toml::from_str::<ReleaseConfig>("bump = 1\n[version]\nsource = \"builtin:npm\"\n")
+            toml::from_str::<ReleaseConfig>("bumps = 1\n[version]\nsource = \"builtin:npm\"\n")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn each_lock_field_overrides_the_preset() {
+        let lock = |table: &str| {
+            release(&format!("[version]\nsource = \"builtin:cargo\"\n{table}"))
+                .map(|release| release.source().lock().cloned())
+        };
+        let file_only = lock("[version.lock]\nfile = \"crates/Cargo.lock\"\n")
+            .unwrap()
+            .unwrap();
+        assert_eq!(file_only.command(), "cargo update --workspace");
+        assert_eq!(file_only.file(), Some("crates/Cargo.lock"));
+        let command_only = lock("lock = { command = \"cargo generate-lockfile\" }\n")
+            .unwrap()
+            .unwrap();
+        assert_eq!(command_only.file(), Some("Cargo.lock"));
+        let no_file = lock("lock = { file = \"\" }\n").unwrap().unwrap();
+        assert_eq!(no_file.file(), None, "an empty file turns the preset's off");
+        assert_eq!(lock("lock = true\n"), Err(ReleaseError::LockTrue));
+        assert_eq!(
+            release("[version]\nsource = \"builtin:pnpm\"\nlock = { file = \"pnpm-lock.yaml\" }\n"),
+            Err(ReleaseError::Missing("lock.command")),
+            "a lockfile without a command"
+        );
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[version]\nsource = \"builtin:npm\"\nlock = \"npm i\"\n"
+            )
+            .is_err(),
+            "the string form is gone"
+        );
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[version]\nsource = \"builtin:npm\"\nlock = { cmd = \"npm i\" }\n"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_bump_and_changelog_tables_are_read_and_validated() {
+        let release = release(
+            "[version]\nsource = \"builtin:cargo\"\n[bump]\nbase = \"trunk\"\nbranch = \"release/{version}\"\ntitle = \"Release {version}\"\nverify = [\"just check\"]\n[changelog]\nfile = \"CHANGELOG.md\"\n",
+        )
+        .unwrap();
+        let bump = release.bump();
+        assert_eq!(bump.base(), "trunk");
+        assert_eq!(bump.branch().as_str(), "release/{version}");
+        assert_eq!(bump.body().as_str(), DEFAULT_BODY);
+        assert_eq!(bump.verify(), ["just check"]);
+        assert!(bump.needs_issue(), "the default body still uses {{issue}}");
+        assert_eq!(release.changelog(), Some("CHANGELOG.md"));
+        assert_eq!(
+            super::tests::release(
+                "[version]\nsource = \"builtin:cargo\"\n[bump]\ntitle = \"bump {versoin}\"\n"
+            ),
+            Err(ReleaseError::Placeholder {
+                setting: "bump.title",
+                placeholder: "versoin".into()
+            })
+        );
+        assert_eq!(
+            super::tests::release(
+                "[version]\nsource = \"builtin:cargo\"\n[bump]\nverify = [\"\"]\n"
+            ),
+            Err(ReleaseError::Blank("bump.verify"))
+        );
+        assert_eq!(
+            super::tests::release(
+                "[version]\nsource = \"builtin:cargo\"\n[changelog]\nfile = \"/c.md\"\n"
+            ),
+            Err(ReleaseError::File("/c.md".into()))
+        );
+        assert!(
+            toml::from_str::<ReleaseConfig>("[version]\nsource = \"builtin:cargo\"\n[changelog]\n")
+                .is_err(),
+            "a changelog table names its file"
         );
     }
 }

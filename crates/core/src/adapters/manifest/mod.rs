@@ -375,13 +375,7 @@ mod tests {
     use crate::domain::release::Preset;
 
     fn source(preset: Preset) -> VersionSource {
-        VersionSource::new(
-            preset.file(),
-            preset.format(),
-            preset.keys(),
-            preset.lock().map(str::to_owned),
-        )
-        .unwrap()
+        VersionSource::new(preset.file(), preset.format(), preset.keys(), None).unwrap()
     }
 
     fn custom(format: Format, keys: &[&str]) -> VersionSource {

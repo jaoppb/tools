@@ -24,16 +24,29 @@ pub enum Arguments {
     Check(CheckArguments),
     /// `tools release tag push|dispatch`.
     Tag(TagArguments),
+    /// `tools release bump`.
+    Bump(super::bump::cli::Arguments),
 }
 
 impl Arguments {
     /// Reads the arguments of `verb`.
     #[must_use]
     pub fn from_matches(verb: &str, matches: &ArgMatches) -> Self {
-        if verb == TAG {
+        if verb == super::bump::cli::BUMP {
+            Self::Bump(super::bump::cli::Arguments::from_matches(matches))
+        } else if verb == TAG {
             Self::Tag(TagArguments::from_matches(matches))
         } else {
             Self::Check(CheckArguments::from_matches(matches))
+        }
+    }
+
+    /// The arguments of `tools release bump`, when that is the verb.
+    #[must_use]
+    pub const fn bump(&self) -> Option<&super::bump::cli::Arguments> {
+        match self {
+            Self::Bump(arguments) => Some(arguments),
+            _ => None,
         }
     }
 
@@ -43,6 +56,7 @@ impl Arguments {
         match self {
             Self::Check(arguments) => arguments.config(),
             Self::Tag(arguments) => arguments.config(),
+            Self::Bump(arguments) => arguments.config(),
         }
     }
 }
@@ -159,10 +173,10 @@ fn dry_run() -> Arg {
         .help("Decide and report what would happen without creating or pushing a tag or writing outputs")
 }
 
-/// The `release` noun with its `check` and `tag` verbs.
+/// The `release` noun with its `check`, `tag` and `bump` verbs.
 pub fn command() -> Command {
     Command::new("release")
-        .about("Reports, checks and tags the release version declared under [release]")
+        .about("Reports, checks, tags and bumps the release version declared under [release]")
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(
@@ -209,4 +223,5 @@ pub fn command() -> Command {
                         .arg(dry_run()),
                 ),
         )
+        .subcommand(super::bump::cli::command())
 }

@@ -1,0 +1,402 @@
+//! `tools release bump`: opens a pull request that bumps the version declared under `[release]`,
+//! syncs the lockfile and rotates the changelog.
+//!
+//! It starts from the base branch (`--base`, else `[release.bump] base`, else `main`) at
+//! `origin/<base>` with a clean tree, an authenticated `gh`, and neither the new tag nor the bump
+//! branch existing. It writes the version, runs the lock command, rotates the changelog, commits
+//! the manifest, the lockfile and the changelog on the bump branch, runs the `verify` commands on
+//! that commit, pushes it (`--no-verify` when `verify` already ran the checks) and opens the pull
+//! request. A failure before the push puts the tree back on the base branch as it was. It never
+//! pushes to the base branch and never tags: the merged bump is tagged by the tag workflow.
+//!
+//! `--dry-run` checks every precondition, including the rotation, and prints the plan without
+//! running the lock or verify commands. Outputs (see [`super::report`]): `version`, `previous`,
+//! `tag`, `branch`, and `pr` once the pull request is open. Exits 0 on success and 2 otherwise.
+
+pub mod cli;
+
+use std::collections::BTreeSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tools_core::adapters::git::worktree::Worktree;
+use tools_core::adapters::github::runner::GhRunner;
+use tools_core::adapters::manifest::{read_version, write_version};
+use tools_core::adapters::shell;
+use tools_core::domain::release::Release;
+use tools_core::domain::release::bump::{ReleaseDate, Target, Values};
+use tools_core::domain::release::changelog::rotate;
+
+use super::report::Reporter;
+use super::{REMOTE, load};
+use crate::Exit;
+use cli::Arguments;
+
+pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit> {
+    let fail = |message: &dyn ToString| Exit::failed(reporter.error(&message.to_string()));
+    let (release, root) = load(arguments.config(), reporter)?;
+    let plan = Plan::new(arguments, &release, &root).map_err(|message| fail(&message))?;
+    plan.check_preconditions()
+        .map_err(|message| fail(&message))?;
+    let rotated = plan.rotated_changelog().map_err(|message| fail(&message))?;
+    let outputs = [
+        ("version", plan.values.version.as_str()),
+        ("previous", plan.values.previous.as_str()),
+        ("tag", plan.values.tag.as_str()),
+        ("branch", plan.branch.as_str()),
+    ];
+    if arguments.dry_run() {
+        reporter
+            .outputs(&outputs)
+            .map_err(|error| fail(&format!("cannot write the outputs: {error}")))?;
+        return Ok(Exit::new(plan.describe_dry_run(reporter), 0));
+    }
+    let say = |line: String| {
+        let _ = writeln!(std::io::stderr().lock(), "{line}");
+    };
+    say(reporter.notice(&format!(
+        "Bumping version: {} -> {}",
+        plan.values.previous, plan.values.version
+    )));
+    plan.change(rotated.as_deref(), reporter, &say)
+        .map_err(|message| {
+            plan.git.roll_back(&plan.base, &plan.branch);
+            fail(&format!(
+                "{message}\nThe working tree is back on {} as it was (untracked files are left alone).",
+                plan.base
+            ))
+        })?;
+    let url = plan.publish(reporter, &say)?;
+    reporter
+        .outputs(&[outputs.as_slice(), &[("pr", url.as_str())]].concat())
+        .map_err(|error| fail(&format!("cannot write the outputs: {error}")))?;
+    Ok(Exit::new(
+        reporter.notice(&format!(
+            "Opened the bump PR on {}: {url}. Merging it tags {} and publishes the release.",
+            plan.branch, plan.values.tag
+        )),
+        0,
+    ))
+}
+
+/// Everything a bump decides before it changes anything.
+struct Plan<'a> {
+    release: &'a Release,
+    root: PathBuf,
+    git: Worktree,
+    base: String,
+    branch: String,
+    title: String,
+    body: String,
+    values: Values,
+    date: ReleaseDate,
+    manifest: String,
+}
+
+impl<'a> Plan<'a> {
+    fn new(arguments: &Arguments, release: &'a Release, root: &Path) -> Result<Self, String> {
+        let bump = release.bump();
+        let issue = match arguments.issue() {
+            Some(text) => Some(
+                text.parse::<u64>()
+                    .ok()
+                    .filter(|_| text.bytes().all(|byte| byte.is_ascii_digit()))
+                    .ok_or_else(|| format!("--issue `{text}` is not an issue number"))?,
+            ),
+            None if bump.needs_issue() => {
+                return Err(
+                    "--issue <n> is required: a [release.bump] template uses {issue} (file the bump issue first)"
+                        .to_owned(),
+                );
+            }
+            None => None,
+        };
+        let target =
+            Target::parse(arguments.target(), arguments.rc()).map_err(|error| error.to_string())?;
+        let date = match arguments.date() {
+            Some(text) => ReleaseDate::parse(text).map_err(|error| error.to_string())?,
+            None => ReleaseDate::from_unix_seconds(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_secs()),
+            ),
+        };
+        let file = release.source().file();
+        let path = root.join(file);
+        let manifest = std::fs::read_to_string(&path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let current = read_version(release.source(), &manifest)
+            .map_err(|error| error.to_string())?
+            .version;
+        let version = target.apply(&current).map_err(|error| error.to_string())?;
+        let values = Values {
+            tag: release.tag_for(&version),
+            version,
+            previous: current,
+            issue,
+        };
+        Ok(Self {
+            release,
+            root: root.to_path_buf(),
+            git: Worktree::new(root),
+            base: arguments.base().unwrap_or(bump.base()).to_owned(),
+            branch: bump.branch().render(&values),
+            title: bump.title().render(&values),
+            body: bump.body().render(&values),
+            values,
+            date,
+            manifest,
+        })
+    }
+
+    /// Checks the repository state, `gh` and the names the bump would create.
+    fn check_preconditions(&self) -> Result<(), String> {
+        let git = |error: tools_core::adapters::git::GitError| error.to_string();
+        let gh = GhRunner::default();
+        gh.auth_status().map_err(|error| match error {
+            tools_core::adapters::github::error::GhError::Missing => {
+                "the GitHub CLI `gh` is required to open the pull request".to_owned()
+            }
+            _ => "`gh` is not authenticated: run `gh auth login` first".to_owned(),
+        })?;
+        let current = self.git.current_branch().map_err(git)?;
+        if current.as_deref() != Some(self.base.as_str()) {
+            return Err(format!(
+                "a version bump starts from the '{}' branch (currently on {}); check it out or pass --base <branch>",
+                self.base,
+                current.map_or_else(
+                    || "a detached HEAD".to_owned(),
+                    |branch| format!("'{branch}'")
+                )
+            ));
+        }
+        if !self.git.changed_paths().map_err(git)?.is_empty() {
+            return Err(
+                "the working tree is not clean: commit or stash your changes before bumping"
+                    .to_owned(),
+            );
+        }
+        self.git.fetch(REMOTE, &self.base).map_err(git)?;
+        let head = self.git.resolve("HEAD").map_err(git)?;
+        let upstream = self
+            .git
+            .resolve(&format!("refs/remotes/{REMOTE}/{}", self.base))
+            .map_err(git)?;
+        if head.is_none() || head != upstream {
+            return Err(format!(
+                "local '{base}' is not at {REMOTE}/{base}: update it first (git pull --ff-only)",
+                base = self.base
+            ));
+        }
+        let tag = &self.values.tag;
+        if self
+            .git
+            .resolve(&format!("refs/tags/{tag}"))
+            .map_err(git)?
+            .is_some()
+        {
+            return Err(format!("tag '{tag}' already exists"));
+        }
+        let branch = &self.branch;
+        if self
+            .git
+            .resolve(&format!("refs/heads/{branch}"))
+            .map_err(git)?
+            .is_some()
+        {
+            return Err(format!("branch '{branch}' already exists locally"));
+        }
+        if self.git.remote_has_branch(REMOTE, branch).map_err(git)? {
+            return Err(format!("branch '{branch}' already exists on {REMOTE}"));
+        }
+        Ok(())
+    }
+
+    /// The rotated changelog text, `None` when the bump rotates no changelog.
+    fn rotated_changelog(&self) -> Result<Option<String>, String> {
+        let Some(file) = self.release.changelog() else {
+            return Ok(None);
+        };
+        let path = self.root.join(file);
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        rotate(
+            &text,
+            &self.values.version,
+            &self.date,
+            self.release.tag_prefix(),
+        )
+        .map(Some)
+        .map_err(|error| format!("{file} {error}"))
+    }
+
+    fn describe_dry_run(&self, reporter: &Reporter) -> String {
+        let rotation = if self.release.changelog().is_some() {
+            ", including the changelog rotation"
+        } else {
+            ""
+        };
+        let mut lines = vec![reporter.notice(&format!(
+            "Dry run: all preconditions pass{rotation}; the lock and verify commands are not run, and nothing is changed."
+        ))];
+        lines.push(format!(
+            "Version: {} -> {} (tag {} is created after the PR merges)",
+            self.values.previous, self.values.version, self.values.tag
+        ));
+        lines.push(format!("Base:    {}", self.base));
+        lines.push(format!("Branch:  {}", self.branch));
+        lines.push(format!("Commit:  {}", self.title));
+        lines.push(format!("PR title: {}", self.title));
+        lines.push(format!("PR body:\n{}", self.body));
+        lines.join("\n")
+    }
+
+    /// Writes the release files and commits them on the bump branch, then runs `verify`. The
+    /// caller rolls back on failure.
+    fn change(
+        &self,
+        rotated: Option<&str>,
+        reporter: &Reporter,
+        say: &dyn Fn(String),
+    ) -> Result<(), String> {
+        let source = self.release.source();
+        let written = write_version(source, &self.manifest, self.values.version.as_str())
+            .map_err(|error| error.to_string())?;
+        write(&self.root.join(source.file()), &written)?;
+        if let Some(lock) = source.lock() {
+            say(reporter.notice(&format!("Syncing the lockfile: {}", lock.command())));
+            shell::run(lock.command(), &self.root).map_err(|error| error.to_string())?;
+        }
+        if let (Some(text), Some(file)) = (rotated, self.release.changelog()) {
+            write(&self.root.join(file), text)?;
+        }
+        let paths = self.release_paths()?;
+        self.git
+            .create_branch(&self.branch)
+            .map_err(|error| error.to_string())?;
+        self.git
+            .commit(&paths, &self.title, &self.body)
+            .map_err(|error| error.to_string())?;
+        let verify = self.release.bump().verify();
+        if !verify.is_empty() {
+            say(reporter.notice(&format!(
+                "Running the checks on the bump commit: {}",
+                verify.join(", ")
+            )));
+        }
+        for command in verify {
+            shell::run(command, &self.root).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The files to commit, relative to the root: the manifest, the lockfile when tracked and
+    /// changed, and the changelog. Fails when anything else changed.
+    fn release_paths(&self) -> Result<Vec<String>, String> {
+        let git = |error: tools_core::adapters::git::GitError| error.to_string();
+        let prefix = self.git.prefix().map_err(git)?;
+        let changed: BTreeSet<String> =
+            self.git.changed_paths().map_err(git)?.into_iter().collect();
+        let source = self.release.source();
+        let lock_file = source.lock().and_then(|lock| lock.file());
+        let mut paths = vec![source.file().to_owned()];
+        let mut allowed: BTreeSet<String> = BTreeSet::from([format!("{prefix}{}", source.file())]);
+        if let Some(file) = lock_file {
+            let full = format!("{prefix}{file}");
+            if changed.contains(&full) && self.git.is_tracked(&full).map_err(git)? {
+                paths.push(file.to_owned());
+            }
+            allowed.insert(full);
+        }
+        if let Some(file) = self.release.changelog() {
+            paths.push(file.to_owned());
+            allowed.insert(format!("{prefix}{file}"));
+        }
+        let unexpected: Vec<&String> = changed.difference(&allowed).collect();
+        if !unexpected.is_empty() {
+            let list: Vec<&str> = unexpected.iter().map(|path| path.as_str()).collect();
+            return Err(format!(
+                "the bump changed files it does not commit: {}. If the lock command rewrites one, declare it as `lock.file` under [release.version]",
+                list.join(", ")
+            ));
+        }
+        Ok(paths)
+    }
+
+    /// Pushes the bump branch and opens the pull request, returning its URL.
+    fn publish(&self, reporter: &Reporter, say: &dyn Fn(String)) -> Result<String, Exit> {
+        let no_verify = !self.release.bump().verify().is_empty();
+        let push_command = format!(
+            "git push{} -u {REMOTE} {}",
+            if no_verify { " --no-verify" } else { "" },
+            quote(&self.branch)
+        );
+        let pr_command = format!(
+            "gh pr create --base {} --head {} --title {} --body {}",
+            quote(&self.base),
+            quote(&self.branch),
+            quote(&self.title),
+            quote(&self.body)
+        );
+        let discard = format!(
+            "git switch {} && git branch -D {}",
+            quote(&self.base),
+            quote(&self.branch)
+        );
+        say(reporter.notice(&format!("Pushing {} to {REMOTE}", self.branch)));
+        let pushed = self
+            .git
+            .push(REMOTE, &self.branch, no_verify)
+            .map_err(|error| Exit::failed(reporter.error(&error.to_string())))?;
+        if !pushed.success {
+            return Err(Exit::failed(reporter.error(&format!(
+                "git push of {branch} failed; no pull request was opened. git said:\n{said}\nFix the cause and retry with: {push_command} && {pr_command}\nor discard the bump with: {discard} (and git push {REMOTE} --delete {branch} if it reached {REMOTE})",
+                branch = self.branch,
+                said = or_nothing(&pushed.stderr),
+            ))));
+        }
+        GhRunner::default()
+            .pr_create(&self.base, &self.branch, &self.title, &self.body)
+            .map_err(|error| {
+                Exit::failed(reporter.error(&format!(
+                    "{branch} was pushed, but opening the pull request failed. gh said:\n{error}\nFix the cause and open it with: {pr_command}\nor discard the bump with: {discard} && git push {REMOTE} --delete {branch}",
+                    branch = self.branch,
+                )))
+            })
+    }
+}
+
+fn write(path: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
+fn or_nothing(text: &str) -> &str {
+    if text.is_empty() { "(no output)" } else { text }
+}
+
+/// `word` quoted for a POSIX shell when it needs it.
+fn quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:@%+=,".contains(&byte));
+    if plain {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote;
+
+    #[test]
+    fn quoting_leaves_plain_words_and_wraps_the_rest() {
+        assert_eq!(quote("chore/90"), "chore/90");
+        assert_eq!(quote("chore: bump (#9)"), "'chore: bump (#9)'");
+        assert_eq!(quote("it's"), r"'it'\''s'");
+        assert_eq!(quote(""), "''");
+    }
+}

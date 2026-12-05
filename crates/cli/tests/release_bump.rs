@@ -1,0 +1,564 @@
+//! `tools release bump`: the command line, and runs of the binary against throwaway repositories
+//! (a bare `origin`, a clone holding `tools.toml`, a manifest, a lockfile and a changelog, and a
+//! fake `gh` on the `PATH` that logs its calls).
+#![cfg(all(feature = "release", unix))]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tools::cli::{Invocation, parse};
+
+fn arguments(words: &[&str]) -> tools::release::cli::Arguments {
+    let line = ["tools", "release"]
+        .into_iter()
+        .chain(words.iter().copied())
+        .map(str::to_owned);
+    match parse(line).expect("parses") {
+        Invocation::Release(arguments) => arguments,
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("a release command line parses to the release group"),
+    }
+}
+
+#[test]
+fn bump_takes_a_target_and_its_options() {
+    let parsed = arguments(&[
+        "bump",
+        "minor",
+        "--issue",
+        "90",
+        "--base",
+        "release/v0.3",
+        "--date",
+        "2026-12-05",
+        "--dry-run",
+    ]);
+    let bump = parsed.bump().expect("the bump verb");
+    assert_eq!(bump.target(), "minor");
+    assert_eq!(bump.issue(), Some("90"));
+    assert_eq!(bump.base(), Some("release/v0.3"));
+    assert_eq!(bump.date(), Some("2026-12-05"));
+    assert!(bump.dry_run());
+    let plain = arguments(&["bump", "1.2.3"]);
+    let bump = plain.bump().expect("the bump verb");
+    assert_eq!(
+        (bump.issue(), bump.base(), bump.dry_run()),
+        (None, None, false)
+    );
+    assert!(arguments(&["check"]).bump().is_none());
+}
+
+#[test]
+fn bump_needs_a_target() {
+    assert!(parse(["tools", "release", "bump"].map(str::to_owned)).is_err());
+}
+
+const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n### Added\n\n- a thing (#2, #3)\n\n## [0.3.0] - 2026-11-06\n\n- old (#1)\n\n[Unreleased]: https://example.com/r/compare/v0.3.0...HEAD\n[0.3.0]: https://example.com/r/compare/v0.2.0...v0.3.0\n";
+
+const RELEASE: &str = "[release.version]\nfile = \"package.json\"\nformat = \"json\"\nkey = \"version\"\nlock = { command = \"cp package.json app.lock\", file = \"app.lock\" }\n\n[release.changelog]\nfile = \"CHANGELOG.md\"\n";
+
+const GH: &str = r#"#!/bin/sh
+{ printf '%s\n' "$@"; printf -- '--end--\n'; } >> "$GH_LOG"
+case "$1 $2" in
+  "auth status") exit "${GH_AUTH_EXIT:-0}" ;;
+  "pr create")
+    if [ -n "$GH_PR_FAIL" ]; then echo "pr create refused" >&2; exit 1; fi
+    echo "https://github.com/o/n/pull/7" ;;
+esac
+"#;
+
+struct Case {
+    root: PathBuf,
+}
+
+impl Case {
+    /// A clone of a bare `origin` with `release` as the `[release]` part of `tools.toml`, a
+    /// `package.json` at `version`, a tracked `app.lock` and the changelog, pushed to `main`.
+    fn new(name: &str, release: &str, version: &str, changelog: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "tools-bump-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        if root.exists() {
+            std::fs::remove_dir_all(&root).expect("clean");
+        }
+        std::fs::create_dir_all(root.join("bin")).expect("dir");
+        let gh = root.join("bin/gh");
+        std::fs::write(&gh, GH).expect("gh");
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let case = Self { root };
+        let origin = case.root.join("origin.git");
+        git(
+            &case.root,
+            &[
+                "init",
+                "--quiet",
+                "--bare",
+                "--initial-branch=main",
+                path(&origin),
+            ],
+        );
+        git(
+            &case.root,
+            &["clone", "--quiet", path(&origin), path(&case.work())],
+        );
+        git(&case.work(), &["switch", "--quiet", "-c", "main"]);
+        case.put(
+            "tools.toml",
+            &format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n\n{release}"),
+        );
+        let manifest = format!(
+            "{{\n  \"name\": \"app\",\n  \"version\": \"{version}\",\n  \"dependencies\": {{ \"x\": {{ \"version\": \"1.0.0\" }} }}\n}}\n"
+        );
+        case.put("package.json", &manifest);
+        case.put("app.lock", &manifest);
+        case.put("CHANGELOG.md", changelog);
+        git(&case.work(), &["add", "."]);
+        git(&case.work(), &["commit", "--quiet", "-m", "init"]);
+        git(&case.work(), &["push", "--quiet", "-u", "origin", "main"]);
+        case
+    }
+
+    fn work(&self) -> PathBuf {
+        self.root.join("work")
+    }
+
+    fn put(&self, file: &str, text: &str) {
+        std::fs::write(self.work().join(file), text).expect("write");
+    }
+
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.work().join(file)).expect("read")
+    }
+
+    fn gh_log(&self) -> String {
+        std::fs::read_to_string(self.root.join("gh.log")).unwrap_or_default()
+    }
+
+    fn run(&self, words: &[&str]) -> Run {
+        self.run_with(words, &[])
+    }
+
+    fn run_with(&self, words: &[&str], env: &[(&str, &str)]) -> Run {
+        let output_file = self.root.join("output");
+        std::fs::write(&output_file, "").expect("output file");
+        let search = format!(
+            "{}:{}",
+            path(&self.root.join("bin")),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tools"));
+        command
+            .args(["release", "bump"])
+            .args(words)
+            .current_dir(self.work())
+            .envs(git_env())
+            .env("PATH", search)
+            .env("GH_LOG", self.root.join("gh.log"))
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_OUTPUT", &output_file)
+            .envs(env.iter().copied());
+        let Output { status, stderr, .. } = command.output().expect("runs tools");
+        Run {
+            code: status.code().expect("exit code"),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            output: std::fs::read_to_string(&output_file).expect("output file"),
+        }
+    }
+
+    fn head(&self) -> String {
+        capture(&self.work(), &["rev-parse", "HEAD"])
+    }
+
+    fn branch(&self) -> String {
+        capture(&self.work(), &["branch", "--show-current"])
+    }
+
+    fn status(&self) -> String {
+        capture(&self.work(), &["status", "--porcelain"])
+    }
+
+    fn has_branch(&self, name: &str) -> bool {
+        !capture(&self.work(), &["branch", "--list", name]).is_empty()
+    }
+
+    fn origin_has_branch(&self, name: &str) -> bool {
+        !capture(&self.work(), &["ls-remote", "--heads", "origin", name]).is_empty()
+    }
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[derive(Debug)]
+struct Run {
+    code: i32,
+    stderr: String,
+    output: String,
+}
+
+fn path(path: &Path) -> &str {
+    path.to_str().expect("utf-8 path")
+}
+
+fn git_env() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("GIT_AUTHOR_NAME", "t"),
+        ("GIT_AUTHOR_EMAIL", "t@example.com"),
+        ("GIT_COMMITTER_NAME", "t"),
+        ("GIT_COMMITTER_EMAIL", "t@example.com"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ]
+}
+
+fn git_command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .current_dir(dir)
+        .envs(git_env())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE");
+    command
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = git_command(dir, args).status().expect("runs git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+fn capture(dir: &Path, args: &[&str]) -> String {
+    let output = git_command(dir, args).output().expect("runs git");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+const ROTATED: &str = "# Changelog\n\n## [Unreleased]\n\n## [0.4.0] - 2026-12-05\n\n### Added\n\n- a thing (#2, #3)\n\n## [0.3.0] - 2026-11-06\n\n- old (#1)\n\n[Unreleased]: https://example.com/r/compare/v0.4.0...HEAD\n[0.4.0]: https://example.com/r/compare/v0.3.0...v0.4.0\n[0.3.0]: https://example.com/r/compare/v0.2.0...v0.3.0\n";
+
+#[test]
+fn a_bump_commits_the_release_files_pushes_and_opens_the_pull_request() {
+    let case = Case::new("full", RELEASE, "0.3.0", CHANGELOG);
+    let start = case.head();
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=0.4.0\nprevious=0.3.0\ntag=v0.4.0\nbranch=chore/90\npr=https://github.com/o/n/pull/7\n"
+    );
+    assert_eq!(case.branch(), "chore/90");
+    assert_eq!(case.status(), "", "nothing is left uncommitted");
+    assert_eq!(capture(&case.work(), &["rev-parse", "HEAD~1"]), start);
+    assert!(case.read("package.json").contains("\"version\": \"0.4.0\""));
+    assert!(
+        case.read("package.json")
+            .contains("\"x\": { \"version\": \"1.0.0\" }"),
+        "a nested version stays"
+    );
+    assert_eq!(case.read("CHANGELOG.md"), ROTATED);
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json");
+    let message = capture(&case.work(), &["log", "-1", "--format=%B"]);
+    assert!(
+        message.starts_with(
+            "chore: bump version to 0.4.0 (#90)\n\nBumps the version from 0.3.0 to 0.4.0."
+        ),
+        "{message}"
+    );
+    assert!(message.ends_with("Closes #90"), "{message}");
+    assert!(case.origin_has_branch("chore/90"));
+    let log = case.gh_log();
+    assert!(log.starts_with("auth\nstatus\n--end--\n"), "{log}");
+    assert!(
+        log.contains("pr\ncreate\n--base\nmain\n--head\nchore/90\n--title\nchore: bump version to 0.4.0 (#90)\n--body\nBumps the version from 0.3.0 to 0.4.0. Merging this PR tags v0.4.0 and publishes the release.\n\nCloses #90\n--end--"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_dry_run_checks_everything_and_changes_nothing() {
+    let case = Case::new("dry", RELEASE, "0.3.0", CHANGELOG);
+    let start = case.head();
+    let run = case.run(&["patch", "--issue", "91", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=0.3.1\nprevious=0.3.0\ntag=v0.3.1\nbranch=chore/91\n"
+    );
+    assert!(
+        run.stderr.contains("including the changelog rotation"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .contains("PR title: chore: bump version to 0.3.1 (#91)")
+    );
+    assert_eq!(
+        (case.head(), case.branch(), case.status()),
+        (start, "main".into(), String::new())
+    );
+    assert_eq!(case.read("CHANGELOG.md"), CHANGELOG);
+    assert!(!case.gh_log().contains("pr\ncreate"));
+}
+
+#[test]
+fn the_preconditions_are_checked_before_anything_changes() {
+    let case = Case::new("pre", RELEASE, "0.3.0", CHANGELOG);
+    let refused = |words: &[&str], needle: &str| {
+        let run = case.run(words);
+        assert_eq!(run.code, 2, "{words:?}: {run:?}");
+        assert!(run.stderr.contains(needle), "{words:?}: {}", run.stderr);
+        assert_eq!(case.status(), "", "{words:?} left changes");
+        assert_eq!(case.branch(), "main");
+    };
+    refused(&["minor"], "--issue <n> is required");
+    refused(&["minor", "--issue", "x9"], "not an issue number");
+    refused(
+        &["0.3.0", "--issue", "9"],
+        "must be greater than the current version 0.3.0",
+    );
+    refused(&["1.0", "--issue", "9"], "invalid target");
+    refused(
+        &["minor", "--issue", "9", "--date", "2026-02-30"],
+        "not a date",
+    );
+    refused(
+        &["minor", "--issue", "9", "--base", "trunk"],
+        "starts from the 'trunk' branch",
+    );
+
+    let gh = case.run_with(&["minor", "--issue", "9"], &[("GH_AUTH_EXIT", "1")]);
+    assert_eq!(gh.code, 2);
+    assert!(gh.stderr.contains("gh auth login"), "{}", gh.stderr);
+
+    git(&case.work(), &["tag", "v0.4.0"]);
+    refused(&["minor", "--issue", "9"], "tag 'v0.4.0' already exists");
+    git(&case.work(), &["tag", "-d", "v0.4.0"]);
+
+    git(&case.work(), &["branch", "chore/9"]);
+    refused(
+        &["minor", "--issue", "9"],
+        "branch 'chore/9' already exists locally",
+    );
+    git(&case.work(), &["push", "--quiet", "origin", "chore/9"]);
+    git(&case.work(), &["branch", "-D", "chore/9"]);
+    refused(
+        &["minor", "--issue", "9"],
+        "branch 'chore/9' already exists on origin",
+    );
+
+    case.put("stray.txt", "x");
+    let dirty = case.run(&["minor", "--issue", "10"]);
+    assert!(dirty.stderr.contains("not clean"), "{}", dirty.stderr);
+    std::fs::remove_file(case.work().join("stray.txt")).expect("rm");
+
+    git(
+        &case.work(),
+        &["commit", "--quiet", "--allow-empty", "-m", "local"],
+    );
+    refused(&["minor", "--issue", "10"], "is not at origin/main");
+}
+
+#[test]
+fn the_changelog_is_checked_before_anything_changes() {
+    let empty = CHANGELOG.replace("### Added\n\n- a thing (#2, #3)\n", "<!-- nothing -->\n");
+    let case = Case::new("empty", RELEASE, "0.3.0", &empty);
+    let run = case.run(&["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("CHANGELOG.md Unreleased is empty"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.read("package.json").matches("0.3.0").count(), 1);
+
+    let missing = RELEASE.replace("file = \"CHANGELOG.md\"", "file = \"NEWS.md\"");
+    let case = Case::new("missing", &missing, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("cannot read"), "{}", run.stderr);
+}
+
+#[test]
+fn a_failing_verify_command_rolls_back() {
+    let release = format!("{RELEASE}\n[release.bump]\nverify = [\"true\", \"exit 4\"]\n");
+    let case = Case::new("verify", &release, "0.3.0", CHANGELOG);
+    let start = case.head();
+    let run = case.run(&["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("`exit 4` failed"), "{}", run.stderr);
+    assert!(run.stderr.contains("back on main"), "{}", run.stderr);
+    assert_eq!(
+        (case.head(), case.branch(), case.status()),
+        (start, "main".into(), String::new())
+    );
+    assert!(!case.has_branch("chore/9"));
+    assert!(!case.origin_has_branch("chore/9"));
+}
+
+#[test]
+fn a_file_the_bump_does_not_commit_fails_and_rolls_back() {
+    let release = RELEASE.replace(
+        "cp package.json app.lock\", file = \"app.lock\"",
+        "cp package.json app.lock && echo x > other.txt\", file = \"app.lock\"",
+    );
+    let case = Case::new("other", &release, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("does not commit: other.txt"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("lock.file"), "{}", run.stderr);
+    assert_eq!(
+        case.status(),
+        "?? other.txt",
+        "tracked files are restored, untracked ones kept"
+    );
+    assert_eq!(case.read("CHANGELOG.md"), CHANGELOG);
+}
+
+#[test]
+fn verify_makes_the_push_skip_the_hook_and_templates_without_issue_need_none() {
+    let release = format!(
+        "{RELEASE}\n[release.bump]\nbranch = \"release/{{version}}\"\ntitle = \"Release {{version}}\"\nbody = \"From {{previous}} to {{tag}}\"\nverify = [\"true\"]\n"
+    );
+    let case = Case::new("hook", &release, "0.3.0", CHANGELOG);
+    let hook = case.work().join(".git/hooks/pre-push");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let run = case.run(&["major", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(case.origin_has_branch("release/1.0.0"));
+    assert!(
+        case.gh_log()
+            .contains("--title\nRelease 1.0.0\n--body\nFrom 0.3.0 to v1.0.0\n")
+    );
+}
+
+#[test]
+fn push_and_pull_request_failures_are_reported_with_retry_commands() {
+    let case = Case::new("push", RELEASE, "0.3.0", CHANGELOG);
+    git(
+        &case.work(),
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "/nonexistent/repo.git",
+        ],
+    );
+    let run = case.run(&["minor", "--issue", "9", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("git push of chore/9 failed; no pull request was opened"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("retry with: git push -u origin chore/9 && gh pr create --base main --head chore/9 --title 'chore: bump version to 0.4.0 (#9)'"), "{}", run.stderr);
+    assert_eq!(
+        case.branch(),
+        "chore/9",
+        "the bump commit is kept for the retry"
+    );
+
+    let case = Case::new("pr", RELEASE, "0.3.0", CHANGELOG);
+    let run = case.run_with(&["minor", "--issue", "9"], &[("GH_PR_FAIL", "1")]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("chore/9 was pushed, but opening the pull request failed"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("pr create refused"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("git push origin --delete chore/9"),
+        "{}",
+        run.stderr
+    );
+    assert!(case.origin_has_branch("chore/9"));
+}
+
+#[test]
+fn base_starts_a_bump_from_a_maintenance_branch() {
+    let case = Case::new("base", RELEASE, "0.3.0", CHANGELOG);
+    git(&case.work(), &["switch", "--quiet", "-c", "release/v0.3"]);
+    git(
+        &case.work(),
+        &["push", "--quiet", "-u", "origin", "release/v0.3"],
+    );
+    let run = case.run(&["patch", "--issue", "9", "--base", "release/v0.3"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        case.gh_log()
+            .contains("--base\nrelease/v0.3\n--head\nchore/9\n")
+    );
+}
+
+#[test]
+fn without_a_changelog_or_lock_only_the_manifest_is_committed() {
+    let release =
+        "[release.version]\nfile = \"package.json\"\nformat = \"json\"\nkey = \"version\"\n";
+    let case = Case::new("bare", release, "1.2.3", "not a changelog\n");
+    let run = case.run(&["1.3.0", "--issue", "9"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "package.json");
+}
+
+#[test]
+fn release_candidates_are_started_and_finished() {
+    let case = Case::new("rc", RELEASE, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--rc", "--issue", "9", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.output
+            .starts_with("version=0.4.0-rc.1\nprevious=0.3.0\ntag=v0.4.0-rc.1\n"),
+        "{}",
+        run.output
+    );
+    assert!(
+        case.read("CHANGELOG.md")
+            .contains("## [0.4.0-rc.1] - 2026-12-05")
+    );
+
+    let rc = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- b (#4)\n\n## [0.4.0-rc.1] - 2026-12-01\n\n### Added\n\n- a thing (#2, #3)\n\n## [0.3.0] - 2026-11-06\n\n- old (#1)\n\n[Unreleased]: https://example.com/r/compare/v0.4.0-rc.1...HEAD\n[0.4.0-rc.1]: https://example.com/r/compare/v0.3.0...v0.4.0-rc.1\n[0.3.0]: https://example.com/r/compare/v0.2.0...v0.3.0\n";
+    let case = Case::new("final", RELEASE, "0.4.0-rc.1", rc);
+    let refused = case.run(&["patch", "--issue", "9"]);
+    assert_eq!(refused.code, 2);
+    assert!(
+        refused.stderr.contains("is a release candidate"),
+        "{}",
+        refused.stderr
+    );
+    let run = case.run(&["final", "--issue", "9", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.output
+            .starts_with("version=0.4.0\nprevious=0.4.0-rc.1\ntag=v0.4.0\n"),
+        "{}",
+        run.output
+    );
+    assert_eq!(
+        case.read("CHANGELOG.md"),
+        "# Changelog\n\n## [Unreleased]\n\n## [0.4.0] - 2026-12-05\n\n### Added\n\n- a thing (#2, #3)\n\n### Fixed\n\n- b (#4)\n\n## [0.3.0] - 2026-11-06\n\n- old (#1)\n\n[Unreleased]: https://example.com/r/compare/v0.4.0...HEAD\n[0.4.0]: https://example.com/r/compare/v0.3.0...v0.4.0\n[0.3.0]: https://example.com/r/compare/v0.2.0...v0.3.0\n"
+    );
+}
