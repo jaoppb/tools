@@ -100,3 +100,9 @@ extends = "builtin:tools"
 # Where the release version lives and how it maps to a tag (`tools release`).
 [release.version]
 source = "builtin:cargo"
+
+[release.bump]
+verify = ["just check", "just issues-check"]
+
+[release.changelog]
+file = "CHANGELOG.md"

@@ -129,6 +129,7 @@ tools release check                       # print the version, its tag and wheth
 tools release check --tag v1.2.3          # offline: exit 1 unless v1.2.3 is the version's release tag
 tools release tag push <before> <after>   # tag <after> when the push changed the version (never moves a tag)
 tools release tag dispatch <tag> [<ref>]  # recovery: create <tag> at <ref> (default HEAD), or release it as it is
+tools release bump minor --issue 90       # open the PR bumping the version (major|minor|patch [--rc]|rc|final|X.Y.Z[-rc.N])
 ```
 
 `tools project` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
@@ -263,21 +264,35 @@ source = "builtin:cargo"             # or builtin:npm, builtin:pnpm, builtin:yar
 # file = "Cargo.toml"                # manifest, relative to tools.toml
 # format = "toml"                    # or "json"
 # key = ["workspace.package.version", "package.version"]   # dotted paths, the first present wins
-# lock = "cargo update --workspace"  # run after the version is written; "" turns it off
+# lock = { command = "cargo update --workspace", file = "Cargo.lock" }   # run after the version is written; lock = false turns it off
+
+[release.bump]                       # optional; these are the defaults
+# base = "main"                      # the branch a bump starts from and its PR targets (--base overrides)
+# branch = "chore/{issue}"
+# title = "chore: bump version to {version} (#{issue})"   # commit and PR title
+# body = "Bumps the version from {previous} to {version}. Merging this PR tags {tag} and publishes the release.\n\nCloses #{issue}"
+# verify = []                        # shell commands run on the bump commit (this repository: ["just check", "just issues-check"])
+
+[release.changelog]                  # optional: rotate this Keep a Changelog file on a bump
+file = "CHANGELOG.md"
 ```
 
 | Preset | `file` | `format` | `key` | `lock` |
 |--------|--------|----------|-------|--------|
-| `builtin:cargo` | `Cargo.toml` | `toml` | `workspace.package.version`, then `package.version` | `cargo update --workspace` |
-| `builtin:npm` | `package.json` | `json` | `version` | `npm install --package-lock-only --ignore-scripts` |
+| `builtin:cargo` | `Cargo.toml` | `toml` | `workspace.package.version`, then `package.version` | `cargo update --workspace`, `Cargo.lock` |
+| `builtin:npm` | `package.json` | `json` | `version` | `npm install --package-lock-only --ignore-scripts`, `package-lock.json` |
 | `builtin:pnpm` | `package.json` | `json` | `version` | _(none: `pnpm-lock.yaml` does not record it)_ |
 | `builtin:yarn` | `package.json` | `json` | `version` | _(none: `yarn.lock` does not record it)_ |
 
-Without `source`, `file`, `format` and `key` are required, so any manager whose manifest is TOML or JSON works without a preset (for example `file = "pyproject.toml"`, `format = "toml"`, `key = "project.version"`, `lock = "uv lock"`). A key path walks tables or objects from the top level, so a `"version"` under `dependencies` is never read; the first candidate present must hold a string. Writing the version (by the release verbs that bump it) changes only that value: comments, layout and key order stay. Only a release version is ever tagged: `X.Y.Z`, or the release candidate `X.Y.Z-rc.N` (`N` at least 1, no leading zero), released as a pre-release. One manifest per repository: workspaces that version packages separately are not supported. Unknown keys fail to load.
+Without `source`, `file`, `format` and `key` are required, so any manager whose manifest is TOML or JSON works without a preset (for example `file = "pyproject.toml"`, `format = "toml"`, `key = "project.version"`, `lock = { command = "uv lock", file = "uv.lock" }`). Each field of `lock` overrides the preset's (`[release.version.lock] file = "crates/Cargo.lock"` keeps the command); `file` may be left out when the command changes no tracked file, and `file = ""` drops the preset's. A key path walks tables or objects from the top level, so a `"version"` under `dependencies` is never read; the first candidate present must hold a string. Writing the version (by the release verbs that bump it) changes only that value: comments, layout and key order stay. Only a release version is ever tagged: `X.Y.Z`, or the release candidate `X.Y.Z-rc.N` (`N` at least 1, no leading zero), released as a pre-release. One manifest per repository: workspaces that version packages separately are not supported. Unknown keys fail to load.
 
 `tools release check` reads the manifest next to `tools.toml` and asks `origin` for the tag with `git ls-remote` (a local tag does not count); `--tag` compares offline. Inside GitHub Actions (`GITHUB_ACTIONS=true`) messages are `::notice::`/`::error::` workflow commands and the outputs `version`, `tag`, `tag-exists` and (for a release version) `prerelease` are appended to `$GITHUB_OUTPUT`; elsewhere they are `key=value` lines on standard output.
 
 `tools release tag` creates and pushes the annotated release tag (by `github-actions[bot]` inside GitHub Actions, by your git identity elsewhere), reading the version at each commit with `git show`, so the compared commits must be fetched. It outputs `tag` and `prerelease` only when a release should run, and nothing with `--dry-run`; it exits 1 when it refuses and 2 when it cannot complete. The `jaoppb/tools/actions/release-tag` action runs it in a workflow: see [Release tagging](docs/multi-repo-onboarding.md#release-tagging-jaoppbtoolsactionsrelease-tag).
+
+`tools release bump <target>` opens the pull request that bumps the version; it never pushes to the base branch and never tags (merging the PR lets `tools release tag` do that). The target is `major`, `minor` or `patch` (from a final release; with `--rc` it starts that version's `-rc.1`), `rc` (the next release candidate), `final` (the release of the current candidate), or an explicit `X.Y.Z` / `X.Y.Z-rc.N` greater than the current version. It starts on the base branch at `origin/<base>` with a clean tree, an authenticated `gh`, and neither the tag nor the branch existing; it writes the version, runs `lock.command`, rotates the changelog, and commits the manifest, the lockfile (when tracked and changed) and the changelog on the new branch (anything else that changed fails the bump). It then runs `verify` on that commit, pushes (with `--no-verify` when `verify` is set, since it already ran the checks) and opens the PR. A failure before the push puts the tree back on the base branch; a failed push or PR creation prints the command to retry. `--issue <n>` fills `{issue}` and is required when a template uses it (the defaults do); `--date YYYY-MM-DD` sets the changelog date (default today in UTC); `--dry-run` checks everything, including the rotation, without running `lock` or `verify` or changing anything. It outputs `version`, `previous`, `tag`, `branch` and, once the PR is open, `pr`, and exits 2 when it fails.
+
+The rotation moves `## [Unreleased]` under `## [<version>] - <date>`, refusing an empty section, a leftover `TODO(bump)` line, a version that already has a section, or a missing `[Unreleased]: <repo>/compare/<tag>...HEAD` link; the compare links follow, using `tag_prefix`. A release candidate gets its own section. The final release folds every `## [X.Y.Z-rc.N]` section and `Unreleased` into `## [X.Y.Z]` (lines before the first `###` kept once, `###` categories in the order they first appear) and drops the candidates' sections and links, so its notes cover the whole cycle.
 
 ---
 
@@ -328,7 +343,7 @@ Workspace recipes are managed with `just`:
 | `just issues-migrate` | Rewrites legacy labels to the configured taxonomy (writes; `just issues-check` previews) | `just issues-migrate` |
 | `just project-check` | Prints the planned Project Status moves, writes nothing | `just project-check` |
 | `just project-sync` | Writes the planned Project Status moves | `just project-sync` |
-| `just bump-version` | Opens a PR that bumps the workspace version and `Cargo.lock` (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just bump-version patch --issue 90` |
+| `just bump-version` | Runs `tools release bump`: opens a PR that bumps the version, `Cargo.lock` and `CHANGELOG.md` (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just bump-version patch --issue 90` |
 
 ---
 
