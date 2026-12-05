@@ -225,7 +225,7 @@ area_prefix = ["area:", "domain:"]   # a list: any prefix counts, ignoring case 
 `tools actions check` understands `@vX` and `<sha> # vX` references and skips local (`./`) and `docker://` ones. Every rule is opt-in: without an `[actions]` table nothing is checked, and an enabled rule that fails exits 1. It reads releases and tags through `gh`, so it needs a login or `GH_TOKEN`.
 ```toml
 [actions]
-latest_major = true                  # the major must equal the latest release's (falls back to the highest version tag; fails when neither has a major)
+latest_major = true                  # the major must equal the highest major of the latest release and all version tags (fails when none has a major)
 pin_format = "sha-with-comment"      # or "tag": the ref style every reference must use; branch refs always fail
 sha_matches_comment = true           # a `<sha> # vX` SHA must be a tag of major X
 allow = ["actions/*", "pnpm/action-setup"]   # only these repositories (`owner/*` or `owner/repo`)
@@ -233,6 +233,8 @@ deny = ["owner/repo"]                # never these
 ignore = ["owner/repo"]              # exempt from every rule
 ```
 `tools actions check` scans `.github/workflows` and `.github/actions` recursively, next to `tools.toml` (the `--config` file when given, so the check can run from outside the checkout); `--workflows <DIR>`, repeatable and relative to the working directory, replaces both. It reads the files line by line, so a `uses:` text inside a `run: |` block counts as a reference; a reference split across lines is not seen. A bare number such as `@2024` is a branch, not a version; versions need the `v`. `gh` 2.48 or newer is required (`--slurp`). When GitHub cannot be read for a repository (deleted or private action, no access, rate limit), each of its references gets a `[versions]` finding (exit 1) and the other repositories are still checked; list it under `ignore` to skip it. A repository that `allow` or `deny` already forbids is not looked up. Symlinked directories are not followed. Unknown keys fail to load.
+
+`latest_major` reads `v`-prefixed versions (`v4`, `v1.2.3`) when the repository has any; a bare number such as `1.2.3` counts only in a repository with no `v`-prefixed version at all. Known limit: a repository with `v`-prefixed CalVer tags (`v2024.05.01`) next to real majors (`v4`) reports the CalVer year as the latest major, so every reference to it fails. No heuristic is planned: list that repository under `ignore` (for example `JetBrains/qodana-action`).
 
 ---
 
