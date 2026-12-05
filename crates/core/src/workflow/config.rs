@@ -71,7 +71,7 @@ pub struct WorkflowConfig {
     schema: Option<Spanned<i64>>,
     extends: Option<Spanned<String>>,
     #[serde(default)]
-    statuses: Vec<String>,
+    statuses: Vec<RawStatus>,
     default: Option<Spanned<String>>,
     #[serde(default)]
     params: BTreeMap<String, Spanned<toml::Value>>,
@@ -81,6 +81,37 @@ pub struct WorkflowConfig {
     status: Vec<RawRule>,
     #[serde(default)]
     audit: Vec<RawAudit>,
+}
+
+/// A `statuses` entry: a name, or a name with the board column it is read from and written to.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+enum RawStatus {
+    Name(String),
+    Aliased(AliasedStatus),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AliasedStatus {
+    name: String,
+    column: String,
+}
+
+impl RawStatus {
+    fn name(&self) -> &str {
+        match self {
+            Self::Name(name) => name,
+            Self::Aliased(aliased) => &aliased.name,
+        }
+    }
+
+    fn column(&self) -> Option<&str> {
+        match self {
+            Self::Name(_) => None,
+            Self::Aliased(aliased) => Some(&aliased.column),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -131,7 +162,7 @@ impl<T: Clone> At<T> {
 struct Block {
     extends: Option<At<String>>,
     schema: Option<At<i64>>,
-    statuses: Vec<String>,
+    statuses: Vec<RawStatus>,
     default: Option<At<String>>,
     params: BTreeMap<String, At<toml::Value>>,
     facts: BTreeMap<String, At<String>>,
@@ -443,6 +474,21 @@ pub(crate) fn preset_audit_ids(name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The status names a builtin preset declares, empty for an unknown preset; for `tools config
+/// migrate`, which writes them out when a file needs column aliases.
+pub(crate) fn preset_status_names(name: &str) -> Vec<String> {
+    preset(name)
+        .and_then(Result::ok)
+        .map(|file| {
+            file.workflow
+                .statuses
+                .iter()
+                .map(|status| status.name().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn check_schema(block: &Block, at: Locator<'_>) -> Result<(), LoadError> {
     match &block.schema {
         Some(schema) if schema.value != VERSION => {
@@ -480,17 +526,32 @@ fn build(
     let default = match &block.default {
         Some(default) => default.clone(),
         None => At {
-            value: block.statuses.first().cloned().unwrap_or_default(),
+            value: block
+                .statuses
+                .first()
+                .map(|status| status.name().to_owned())
+                .unwrap_or_default(),
             span: None,
         },
     };
-    let statuses = Statuses::new(&block.statuses, &default.value).map_err(|error| match error {
-        StatusesError::Empty => LoadError::NoStatuses,
-        StatusesError::Blank => LoadError::BlankStatus,
-        StatusesError::UndeclaredDefault(name) => {
-            at.locate(default.span.as_ref(), LoadError::UndeclaredDefault(name))
-        }
-    })?;
+    let entries: Vec<(&str, Option<&str>)> = block
+        .statuses
+        .iter()
+        .map(|status| (status.name(), status.column()))
+        .collect();
+    let statuses =
+        Statuses::with_columns(&entries, &default.value).map_err(|error| match error {
+            StatusesError::Empty => LoadError::NoStatuses,
+            StatusesError::Blank => LoadError::BlankStatus,
+            StatusesError::BlankColumn(status) => LoadError::BlankColumn(status),
+            StatusesError::DuplicateColumn(column) => LoadError::DuplicateColumn(column),
+            StatusesError::ColumnIsStatus { column, status } => {
+                LoadError::ColumnIsStatus { column, status }
+            }
+            StatusesError::UndeclaredDefault(name) => {
+                at.locate(default.span.as_ref(), LoadError::UndeclaredDefault(name))
+            }
+        })?;
     let mut seen = BTreeSet::new();
     for rule in &block.rules {
         if !seen.insert(rule.id.value.as_str()) {

@@ -95,9 +95,10 @@ impl GhProject {
         let item = self.item_id(number.clone())?;
         let field = self.status_field()?;
         let option = field
-            .option_for_status(status)
+            .option(self.statuses.column_of(status))
             .ok_or_else(|| GhError::NoStatusOption {
-                name: status.to_string(),
+                name: self.statuses.column_of(status).to_owned(),
+                status: status.to_string(),
             })?;
         self.runner
             .graphql(query::SET_STATUS, &assignment(&field, &item, option))?;

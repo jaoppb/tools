@@ -159,27 +159,76 @@ fn aliases_that_repeat_the_status_name_are_dropped() {
 }
 
 #[test]
-fn a_renaming_alias_refuses_and_names_the_follow_up() {
-    let error = migrate(&format!(
-        "{HEAD}[github.project.status_mapping]\n'To do' = 'Backlog'\nDone = 'Done'\n"
-    ))
-    .expect_err("a rename cannot be expressed");
-    assert_eq!(
-        error,
-        MigrateError::Rename(vec![("To do".to_owned(), "Backlog".to_owned())])
+fn a_renaming_alias_becomes_a_column_alias_on_the_preset_statuses() {
+    let migration = migrated(
+        "[workflow]\nextends = 'builtin:tools'\n[github.project.status_mapping]\n'To do' = 'Backlog'\nDone = 'Done'\n",
     );
-    let message = error.to_string();
-    assert!(message.contains("\"To do\" = \"Backlog\""));
-    assert!(message.contains("#88"));
+    assert!(!migration.text.contains("status_mapping"));
+    assert!(
+        migration
+            .text
+            .contains("{ name = \"Backlog\", column = \"To do\" }")
+    );
+    assert!(migration.text.contains("\"In progress\""));
+    let workflow = loads(&migration.text)
+        .workflow()
+        .expect("compiles")
+        .expect("declared");
+    let statuses = workflow.statuses();
+    assert_eq!(statuses.from_column("To do").expect("column"), "Backlog");
+    assert!(statuses.from_column("Backlog").is_err());
 }
 
 #[test]
-fn a_case_only_alias_is_a_rename_because_columns_match_exactly() {
-    let error = migrate(&format!(
-        "{HEAD}[github.project.status_mapping]\nbacklog = 'Backlog'\n"
+fn a_renaming_alias_edits_the_declared_statuses_in_place() {
+    let migration = migrated(
+        "[workflow]\nstatuses = ['A', 'B']\n[github.project.status_mapping]\nbacklog = 'A'\n",
+    );
+    assert!(
+        migration
+            .text
+            .contains("{ name = \"A\", column = \"backlog\" }")
+    );
+    assert!(migration.text.contains("'B'"));
+    loads(&migration.text);
+}
+
+#[test]
+fn a_renaming_alias_with_the_rules_table_uses_the_derived_workflow() {
+    let migration = migrated(
+        "[github.project.status_mapping]\nDoing = 'In progress'\n[github.issues.rules]\ncycle = true\n",
+    );
+    assert!(migration.text.contains("column = \"Doing\""));
+    loads(&migration.text);
+}
+
+#[test]
+fn an_alias_that_cannot_be_written_refuses_and_writes_nothing() {
+    let no_workflow = migrate(&format!(
+        "{HEAD}[github.project.status_mapping]\n'To do' = 'Backlog'\n"
     ))
-    .expect_err("columns are case-sensitive now");
-    assert!(matches!(error, MigrateError::Rename(_)));
+    .expect_err("no workflow to carry it");
+    assert!(matches!(no_workflow, MigrateError::Unaliasable(_)));
+    assert!(no_workflow.to_string().contains("\"To do\" = \"Backlog\""));
+    let unknown = migrate(&format!(
+        "{HEAD}[workflow]\nextends = 'builtin:tools'\n[github.project.status_mapping]\nX = 'Nope'\n"
+    ))
+    .expect_err("undeclared status");
+    assert!(unknown.to_string().contains("does not declare \"Nope\""));
+    let shared = migrate(&format!(
+        "{HEAD}[workflow]\nextends = 'builtin:tools'\n[github.project.status_mapping]\nX = 'Done'\nY = 'Done'\n"
+    ))
+    .expect_err("one column per status");
+    assert!(matches!(shared, MigrateError::Unaliasable(_)));
+}
+
+#[test]
+fn migrating_aliases_twice_changes_nothing() {
+    let first = migrated(
+        "[workflow]\nextends = 'builtin:tools'\n[github.project.status_mapping]\n'To do' = 'Backlog'\n",
+    );
+    let second = migrate(&first.text).expect("migrates");
+    assert!(!second.changed());
 }
 
 #[test]

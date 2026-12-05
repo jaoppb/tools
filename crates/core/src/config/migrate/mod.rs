@@ -3,12 +3,10 @@
 //! Works on the text with `toml_edit`, so comments and layout survive. It never loads the file as
 //! a [`Config`](super::Config): a file with removed keys does not load.
 
-use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 
-use crate::workflow::{preset_audit_ids, wrappable_params};
+use crate::workflow::{preset_audit_ids, preset_status_names, wrappable_params};
 
-/// The column-alias follow-up: a rename of a board column cannot be written as `[workflow]` yet.
-const RENAME_ISSUE: &str = "#88";
 /// The default `[github.issues.rules] area_prefixes`, which the presets already ship.
 const DEFAULT_AREA_PREFIXES: [&str; 1] = ["area:"];
 /// The Effort limit the old Ready gate used, for the `builtin:tools` preset that ships none.
@@ -26,12 +24,9 @@ pub enum MigrateError {
     /// A key has a type the old schema never allowed.
     #[error("{0}")]
     Shape(String),
-    /// A column alias renames a board column.
-    #[error(
-        "[github.project.status_mapping] renames board columns ({}); the board columns must now equal [workflow].statuses and the engine has no column aliases yet (see {RENAME_ISSUE}). Rename the columns on the board to the canonical names, then drop the key; nothing was written",
-        .0.iter().map(|(column, status)| format!("\"{column}\" = \"{status}\"")).collect::<Vec<_>>().join(", ")
-    )]
-    Rename(Vec<(String, String)>),
+    /// A renaming `status_mapping` cannot be written as `[workflow].statuses` aliases.
+    #[error("{0}; nothing was written")]
+    Unaliasable(String),
 }
 
 /// The `[[workflow.audit]]` ids of the presets each old toggle switched, for the shadows that keep
@@ -97,7 +92,7 @@ pub fn inspect(contents: &str) -> Result<Report, MigrateError> {
     }
     if status_mapping(&doc).is_some() {
         report.pending.push(
-            "[github.project.status_mapping] is removed: board columns must equal [workflow].statuses"
+            "[github.project.status_mapping] is removed: renamed board columns are `column` aliases in [workflow].statuses"
                 .to_owned(),
         );
     }
@@ -110,7 +105,7 @@ pub fn inspect(contents: &str) -> Result<Report, MigrateError> {
     Ok(report)
 }
 
-/// Rewrites `contents`: drops `status_mapping`, wraps in a list a `[workflow.params]` value given
+/// Rewrites `contents`: turns `status_mapping` into `[workflow].statuses` column aliases, wraps in a list a `[workflow.params]` value given
 /// as a single value where the preset has a list of its kind, derives `[workflow]` from
 /// `[github.issues.rules]` when the file has no `[workflow]` block yet, shadows with
 /// `when = 'false'` the preset audit rules of every toggle that was off, and removes the rules
@@ -118,12 +113,12 @@ pub fn inspect(contents: &str) -> Result<Report, MigrateError> {
 ///
 /// # Errors
 ///
-/// [`MigrateError::Rename`] when an alias renames a board column, [`MigrateError::Syntax`] or
+/// [`MigrateError::Unaliasable`] when a renaming `status_mapping` has no `[workflow]` to carry
+/// its aliases or names a status the workflow does not declare, [`MigrateError::Syntax`] or
 /// [`MigrateError::Shape`] for text the old schema never accepted. Nothing is returned to write.
 pub fn migrate(contents: &str) -> Result<Migration, MigrateError> {
     let mut doc = parse(contents)?;
     let mut notes = Vec::new();
-    drop_status_mapping(&mut doc, &mut notes)?;
     wrap_params(&mut doc, &wrappable(contents)?, &mut notes);
     if let Some(old) = rules(&doc).map(OldRules::read).transpose()? {
         if !doc.contains_key("workflow") {
@@ -132,6 +127,7 @@ pub fn migrate(contents: &str) -> Result<Migration, MigrateError> {
         shadow_disabled(&mut doc, &old, &mut notes)?;
         drop_rules(&mut doc, &mut notes);
     }
+    drop_status_mapping(&mut doc, &mut notes)?;
     let text = if notes.is_empty() {
         contents.to_owned()
     } else {
@@ -276,7 +272,7 @@ fn drop_status_mapping(doc: &mut DocumentMut, notes: &mut Vec<String>) -> Result
     let pairs = mapping.as_table_like().ok_or_else(|| {
         MigrateError::Shape("[github.project.status_mapping] must be a table".to_owned())
     })?;
-    let mut renames = Vec::new();
+    let mut renames: Vec<(String, String)> = Vec::new();
     for (column, status) in pairs.iter() {
         let status = status.as_str().ok_or_else(|| {
             MigrateError::Shape(format!(
@@ -286,10 +282,15 @@ fn drop_status_mapping(doc: &mut DocumentMut, notes: &mut Vec<String>) -> Result
         if column.trim().is_empty() || column.trim() == status.trim() {
             continue; // an empty column was ignored; an exact repeat of the name says nothing
         }
-        renames.push((column.to_owned(), status.to_owned()));
+        if let Some((other, _)) = renames.iter().find(|(_, seen)| seen == status.trim()) {
+            return Err(MigrateError::Unaliasable(format!(
+                "[github.project.status_mapping] maps both \"{other}\" and \"{column}\" to \"{status}\"; a status has one board column"
+            )));
+        }
+        renames.push((column.trim().to_owned(), status.trim().to_owned()));
     }
     if !renames.is_empty() {
-        return Err(MigrateError::Rename(renames));
+        alias_statuses(doc, &renames, notes)?;
     }
     if let Some(project) = doc
         .get_mut("github")
@@ -298,10 +299,82 @@ fn drop_status_mapping(doc: &mut DocumentMut, notes: &mut Vec<String>) -> Result
     {
         project.remove("status_mapping");
     }
-    notes.push(
-        "removed [github.project.status_mapping] (every alias repeated its status name)".to_owned(),
-    );
+    notes.push("removed [github.project.status_mapping] (see [workflow].statuses)".to_owned());
     Ok(())
+}
+
+/// Gives each `(column, status)` a `{ name, column }` entry in `[workflow].statuses`, writing the
+/// preset's list out first when the file declares none.
+fn alias_statuses(
+    doc: &mut DocumentMut,
+    renames: &[(String, String)],
+    notes: &mut Vec<String>,
+) -> Result<(), MigrateError> {
+    let unaliasable = |reason: &str| {
+        MigrateError::Unaliasable(format!(
+            "[github.project.status_mapping] renames board columns ({}) but {reason}",
+            renames
+                .iter()
+                .map(|(column, status)| format!("\"{column}\" = \"{status}\""))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    };
+    let workflow = doc
+        .get_mut("workflow")
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| unaliasable("the file has no [workflow] block to carry the aliases"))?;
+    if workflow.get("statuses").is_none() {
+        let extends = workflow
+            .get("extends")
+            .and_then(Item::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let names = preset_status_names(&extends);
+        if names.is_empty() {
+            return Err(unaliasable(
+                "[workflow] declares no statuses and extends no builtin preset",
+            ));
+        }
+        let list: Array = names.iter().collect();
+        workflow.insert("statuses", value(list));
+        notes.push(format!(
+            "wrote [workflow].statuses from {extends} to carry the column aliases"
+        ));
+    }
+    let statuses = workflow
+        .get_mut("statuses")
+        .and_then(Item::as_array_mut)
+        .ok_or_else(|| unaliasable("[workflow].statuses is not a list"))?;
+    for (column, status) in renames {
+        let entry = statuses
+            .iter_mut()
+            .find(|entry| entry_name(entry) == Some(status.as_str()))
+            .ok_or_else(|| {
+                unaliasable(&format!(
+                    "[workflow].statuses does not declare \"{status}\""
+                ))
+            })?;
+        if let Some(table) = entry.as_inline_table_mut() {
+            table.insert("column", column.as_str().into());
+        } else {
+            let mut table = InlineTable::new();
+            table.insert("name", status.as_str().into());
+            table.insert("column", column.as_str().into());
+            *entry = Value::InlineTable(table);
+        }
+        notes.push(format!(
+            "status \"{status}\" is read from and written to board column \"{column}\""
+        ));
+    }
+    Ok(())
+}
+
+fn entry_name(entry: &Value) -> Option<&str> {
+    match entry {
+        Value::InlineTable(table) => table.get("name").and_then(Value::as_str),
+        other => other.as_str(),
+    }
 }
 
 /// The keys of `[github.issues.rules]` the migration reads.

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use cel::{Context, Program, Value};
 
-use crate::domain::{IssueNumber, Snapshot, StatusName};
+use crate::domain::{IssueNumber, Snapshot, StatusName, Statuses};
 use crate::workflow::audit::{Audit, AuditExplain, AuditTrace, IssueAudit};
 use crate::workflow::config::{AuditRule, Rule, RuleId, Set, Workflow};
 use crate::workflow::contain::contain;
@@ -602,6 +602,7 @@ impl<'a> Run<'a> {
         Node {
             value: map.into(),
             decision: decision(
+                &self.workflow.statuses,
                 subject,
                 current,
                 &next,
@@ -714,7 +715,15 @@ impl<'a> Run<'a> {
         };
         Node {
             value: map.into(),
-            decision: decision(subject, current, current, partial, None, Some(violation)),
+            decision: decision(
+                &self.workflow.statuses,
+                subject,
+                current,
+                current,
+                partial,
+                None,
+                Some(violation),
+            ),
             audit,
             audit_failure: None,
         }
@@ -939,6 +948,7 @@ fn execute(program: &Program, context: &Context<'_, '_>) -> Result<Value, Failur
 }
 
 fn decision(
+    statuses: &Statuses,
     subject: &Subject,
     current: &StatusName,
     destination: &StatusName,
@@ -951,12 +961,20 @@ fn decision(
             number: subject.number.clone(),
             current: current.clone(),
             destination: destination.clone(),
+            current_column: aliased(statuses, current),
+            destination_column: aliased(statuses, destination),
             facts: partial.facts,
             rules: partial.rules,
             labels,
             violation,
         },
     }
+}
+
+/// The board column of `status` when it is not spelled like the status.
+fn aliased(statuses: &Statuses, status: &StatusName) -> Option<String> {
+    let column = statuses.column_of(status);
+    (column != status.as_str()).then(|| column.to_owned())
 }
 
 fn unreadable(parent: &IssueNumber, error: ResolveError) -> Violation {

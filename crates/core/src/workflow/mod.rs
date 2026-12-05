@@ -26,4 +26,4 @@ pub use crate::workflow::explain::{Explain, RuleResult};
 pub use crate::workflow::helpers::{release, release_after};
 pub use crate::workflow::subject::{FieldValue, ParentResolver, ResolveError, Subject};
 
-pub(crate) use crate::workflow::config::{preset_audit_ids, wrappable_params};
+pub(crate) use crate::workflow::config::{preset_audit_ids, preset_status_names, wrappable_params};

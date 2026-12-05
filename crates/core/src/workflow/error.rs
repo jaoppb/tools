@@ -56,6 +56,20 @@ pub enum LoadError {
     /// A status name is blank.
     #[error("a status name is blank")]
     BlankStatus,
+    /// A status names a blank board column.
+    #[error("the board column of status {0:?} is blank")]
+    BlankColumn(String),
+    /// Two statuses share a board column.
+    #[error("board column {0:?} is claimed by more than one status")]
+    DuplicateColumn(String),
+    /// An alias is the name of another status.
+    #[error("the board column {column:?} of status {status:?} is also the name of another status")]
+    ColumnIsStatus {
+        /// The alias.
+        column: String,
+        /// The status that carries it.
+        status: String,
+    },
     /// `default` is not a declared status.
     #[error("default status {0:?} is not declared")]
     UndeclaredDefault(String),

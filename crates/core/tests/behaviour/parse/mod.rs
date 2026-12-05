@@ -235,7 +235,7 @@ fn an_unknown_status_name_is_reported_with_its_value() {
     .expect_err("Doing is unknown");
     assert_eq!(
         failure.to_string(),
-        "the Project has a Status named Doing that the workflow does not declare; list it in `statuses` under [workflow] or rename the column"
+        "the Project has a Status column named Doing that the workflow does not declare; list it in `statuses` under [workflow] (as a name, or as `{ name = \"...\", column = \"Doing\" }` for a status of another name) or rename the column"
     );
 }
 
@@ -351,4 +351,40 @@ fn a_status_is_written_to_the_option_that_has_exactly_its_name() {
         .parse("Doing")
         .expect("declared");
     assert_eq!(field.option_for_status(&undeclared), None);
+}
+
+#[test]
+fn a_card_in_an_aliased_column_has_the_workflow_status_and_is_written_to_the_column() {
+    let aliased = tools_core::domain::Statuses::with_columns(
+        &[
+            ("Backlog", None),
+            ("Ready", None),
+            ("In progress", Some("In review")),
+            ("In review", Some("In progress")),
+            ("Done", None),
+        ],
+        "Backlog",
+    );
+    // Swapping two names is refused: an alias may not be another status's name.
+    assert!(aliased.is_err());
+    let statuses = tools_core::domain::Statuses::with_columns(
+        &[
+            ("Backlog", None),
+            ("Ready", None),
+            ("Working", Some("In progress")),
+            ("Done", None),
+        ],
+        "Backlog",
+    )
+    .expect("valid");
+    let working = statuses
+        .from_column("In progress")
+        .expect("the board column");
+    assert_eq!(working, "Working");
+    assert_eq!(statuses.column_of(&working), "In progress");
+    let field = parse_status_field(STATUS_FIELD).expect("the field parses");
+    assert_eq!(
+        field.option(statuses.column_of(&working)),
+        field.option("In progress")
+    );
 }

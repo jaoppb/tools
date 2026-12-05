@@ -39,6 +39,10 @@ pub struct Explain {
     pub(crate) number: IssueNumber,
     pub(crate) current: StatusName,
     pub(crate) destination: StatusName,
+    /// The board column of `current`, only when it differs from the name.
+    pub(crate) current_column: Option<String>,
+    /// The board column of `destination`, only when it differs from the name.
+    pub(crate) destination_column: Option<String>,
     pub(crate) facts: Vec<(String, Value)>,
     pub(crate) rules: Vec<RuleTrace>,
     pub(crate) labels: Option<LabelChange>,
@@ -56,12 +60,22 @@ impl Explain {
     }
 }
 
+/// `In progress (Doing)` for a status read from another column, else just the status.
+fn shown(status: &StatusName, column: Option<&str>) -> String {
+    column.map_or_else(
+        || status.to_string(),
+        |column| format!("{status} ({column})"),
+    )
+}
+
 impl fmt::Display for Explain {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             out,
             "{}: {} -> {}",
-            self.number, self.current, self.destination
+            self.number,
+            shown(&self.current, self.current_column.as_deref()),
+            shown(&self.destination, self.destination_column.as_deref())
         )?;
         if let Some(violation) = &self.violation {
             writeln!(out, "violation: {violation}")?;
