@@ -1,11 +1,19 @@
-//! The command line tests for `tools project check|sync`.
+//! The command line tests for `tools project cards|settings check|sync`.
 #![cfg(feature = "project")]
 
 use tools::cli::{Invocation, UsageError, parse as parse_command_line};
-use tools::project::cli::Arguments;
-use tools_core::application::Mode;
+use tools::project::cli::{Arguments, Part};
+use tools_core::application::{Mode, SettingsMode};
 
 fn parse(words: &[&str]) -> Result<Arguments, UsageError> {
+    group(
+        &std::iter::once("cards")
+            .chain(words.iter().copied())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn group(words: &[&str]) -> Result<Arguments, UsageError> {
     let command_line = ["tools", "project"]
         .into_iter()
         .chain(words.iter().copied())
@@ -17,9 +25,100 @@ fn parse(words: &[&str]) -> Result<Arguments, UsageError> {
 }
 
 #[test]
-fn a_verb_is_required() {
-    let failure = parse(&[]).expect_err("a bare group is not a run");
+fn a_noun_and_a_verb_are_required() {
+    let failure = group(&[]).expect_err("a bare group is not a run");
     assert_eq!(failure.exit_code(), 2);
+    let failure = parse(&[]).expect_err("a bare noun is not a run");
+    assert_eq!(failure.exit_code(), 2);
+    let failure = group(&["settings"]).expect_err("a bare noun is not a run");
+    assert_eq!(failure.exit_code(), 2);
+}
+
+#[test]
+fn the_old_verbs_are_removed_and_name_their_replacement() {
+    for verb in ["check", "sync"] {
+        let failure = group(&[verb, "--project", "1"]).expect_err("removed");
+        assert_eq!(failure.exit_code(), 2);
+        let text = failure.to_string();
+        assert!(
+            text.contains(&format!("tools project cards {verb}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("tools project settings {verb}")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn settings_parse_both_verbs() {
+    let check = group(&["settings", "check"]).expect("valid");
+    assert_eq!(check.part(), Part::Settings);
+    assert_eq!(check.settings_mode(), SettingsMode::Check);
+    let sync = group(&["settings", "sync", "--project", "10"]).expect("valid");
+    assert_eq!(sync.settings_mode(), SettingsMode::Apply);
+    let explain = group(&["settings", "check", "--explain", "1"]).expect_err("cards only");
+    assert!(explain.to_string().contains("--explain"));
+}
+
+#[test]
+fn cards_is_the_card_moves() {
+    assert_eq!(parse(&["check"]).expect("valid").part(), Part::Cards);
+}
+
+#[test]
+fn settings_resolve_the_declared_project_and_the_targets_to_link() {
+    let config = config_file(
+        "settings",
+        "[github.repository]\nowner = \"jaoppb\"\nname = \"tools\"\n\n[github.project]\nnumber = 10\ntitle = \"Tools\"\n",
+    );
+    let path = config.to_str().expect("a utf-8 path");
+    let (target, spec, repos) = group(&["settings", "check", "--config", path])
+        .expect("valid")
+        .resolve_settings()
+        .expect("resolves");
+    assert_eq!(target.project(), Some(10));
+    assert_eq!(spec.title.as_deref(), Some("Tools"));
+    assert_eq!(repos.len(), 1);
+    assert_eq!(repos[0].name(), "tools");
+
+    let (_, spec, repos) = group(&[
+        "settings",
+        "check",
+        "--config",
+        path,
+        "--project",
+        "11",
+        "--repo",
+        "a",
+        "--repo",
+        "b",
+    ])
+    .expect("valid")
+    .resolve_settings()
+    .expect("resolves");
+    assert_eq!(spec.number, 11);
+    assert_eq!(repos.len(), 2);
+}
+
+#[test]
+fn settings_without_a_project_table_say_what_to_add() {
+    let config = config_file(
+        "nosettings",
+        "[github.repository]\nowner = \"jaoppb\"\nname = \"tools\"\n",
+    );
+    let text = group(&[
+        "settings",
+        "check",
+        "--config",
+        config.to_str().expect("utf-8"),
+    ])
+    .expect("valid")
+    .resolve_settings()
+    .expect_err("nothing declared")
+    .to_string();
+    assert!(text.contains("no [github.project]"), "{text}");
 }
 
 #[test]
@@ -49,7 +148,7 @@ fn an_unknown_flag_is_a_usage_error_naming_it() {
 fn help_is_not_an_error_and_exits_with_zero() {
     let help = parse(&["check", "--help"]).expect_err("--help stops the run");
     assert_eq!(help.exit_code(), 0);
-    assert!(help.to_string().contains("tools project check"));
+    assert!(help.to_string().contains("tools project cards check"));
 }
 
 #[test]

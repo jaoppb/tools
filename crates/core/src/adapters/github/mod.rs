@@ -17,7 +17,7 @@ pub mod texts;
 pub use crate::adapters::github::actions::GhActions;
 pub use crate::adapters::github::error::GhError;
 pub use crate::adapters::github::issues::{Gathered, GhIssues};
-pub use crate::adapters::github::project::GhProject;
+pub use crate::adapters::github::project::{GhProject, GhProjectSettings};
 pub use crate::adapters::github::repo::GhRepo;
 pub use crate::adapters::github::runner::GhRunner;
 pub use crate::adapters::github::target::Target;

@@ -43,11 +43,11 @@ inputs:
     required: false
     default: 'false'
   check-project:
-    description: 'Run "tools project check" (prints the planned Project Status moves, exits 1 when there are any) immediately after installation'
+    description: 'Run "tools project cards check" (prints the planned Project Status moves, exits 1 when there are any) immediately after installation'
     required: false
     default: 'false'
   sync-project:
-    description: 'Run "tools project sync" after installation, which applies the Status moves. Writing Projects v2 needs a PAT or app token in github-token; the default github.token cannot.'
+    description: 'Run "tools project cards sync" after installation, which applies the Status moves. Writing Projects v2 needs a PAT or app token in github-token; the default github.token cannot.'
     required: false
     default: 'false'
   check-actions:
@@ -67,7 +67,7 @@ inputs:
     required: false
     default: ''
   project-args:
-    description: 'Additional CLI arguments passed to "tools project check" and "tools project sync"'
+    description: 'Additional CLI arguments passed to "tools project cards check" and "tools project cards sync"'
     required: false
     default: ''
 
@@ -166,7 +166,7 @@ runs:
       run: |
         tools repo check ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
 
-    - name: Run tools project check
+    - name: Run tools project cards check
       if: inputs.check-project == 'true'
       shell: bash
       env:
@@ -175,9 +175,9 @@ runs:
         EXTRA_ARGS: ${{ inputs.project-args }}
         CONFIG_PATH: ${{ inputs.config-path }}
       run: |
-        tools project check ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
+        tools project cards check ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
 
-    - name: Run tools project sync
+    - name: Run tools project cards sync
       if: inputs.sync-project == 'true'
       shell: bash
       env:
@@ -186,7 +186,7 @@ runs:
         EXTRA_ARGS: ${{ inputs.project-args }}
         CONFIG_PATH: ${{ inputs.config-path }}
       run: |
-        tools project sync ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
+        tools project cards sync ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
 
     - name: Run tools actions check
       if: inputs.check-actions == 'true'

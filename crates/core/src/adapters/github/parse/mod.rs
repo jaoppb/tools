@@ -5,6 +5,7 @@ pub mod issues;
 pub mod items;
 pub mod pulls;
 pub mod repo;
+pub mod settings;
 pub mod texts;
 pub mod write;
 
@@ -16,8 +17,9 @@ pub use crate::adapters::github::parse::items::{ItemsPage, parse_items, parse_su
 pub use crate::adapters::github::parse::pulls::{PullsPage, parse_pulls};
 pub use crate::adapters::github::parse::repo::{
     RepoLabelsPage, RepoMilestonesPage, parse_repo_labels, parse_repo_milestones,
-    parse_repo_project, parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings,
+    parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings,
 };
+pub use crate::adapters::github::parse::settings::{parse_project_settings, parse_repository_id};
 pub use crate::adapters::github::parse::texts::{
     CutOff, ParsedTextsPage, Tail, TextsPage, parse_issue_page, parse_issue_texts,
     parse_item_comments, parse_pull_page, parse_pull_review_threads, parse_pull_texts,

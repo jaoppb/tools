@@ -26,7 +26,7 @@ const LONG_VERSION: &str = concat!(
 /// `--project`: the GitHub Project number, on the verbs that read a Project.
 pub const PROJECT: &str = "project";
 
-/// The `--project <NUMBER>` flag shared by the issue and project verbs.
+/// The `--project <NUMBER>` flag shared by the issues and project verbs.
 #[must_use]
 pub fn project_flag() -> Arg {
     Arg::new(PROJECT)
@@ -91,7 +91,7 @@ pub enum Invocation {
     /// `tools repo check|sync`.
     #[cfg(feature = "repo")]
     Repo(crate::repo::cli::Arguments),
-    /// `tools project check|sync`.
+    /// `tools project cards|settings check|sync`.
     #[cfg(feature = "project")]
     Project(crate::project::cli::Arguments),
     /// `tools release check`.
@@ -202,14 +202,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
             },
         ),
         #[cfg(feature = "project")]
-        Some(("project", group)) => group.subcommand().map_or_else(
-            || Err(missing_verb()),
-            |(verb, verb_matches)| {
-                Ok(Invocation::Project(
-                    crate::project::cli::Arguments::from_matches(verb, verb_matches),
-                ))
-            },
-        ),
+        Some(("project", group)) => crate::project::cli::parse(group).map(Invocation::Project),
         #[cfg(feature = "release")]
         Some(("release", group)) => group.subcommand().map_or_else(
             || Err(missing_verb()),

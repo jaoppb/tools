@@ -42,6 +42,24 @@ impl GhRunner {
         run(&mut command)
     }
 
+    /// Runs one GraphQL request whose `variables` are JSON (lists and input objects), sent as the
+    /// request body on standard input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] when it fails or exits with an error.
+    pub fn graphql_json(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+    ) -> Result<String, GhError> {
+        let body = serde_json::json!({ "query": query, "variables": variables }).to_string();
+        let mut command = Command::new(&self.program);
+        command.args(["api", "graphql", "--input", "-"]);
+        run_with_input(&mut command, &body)
+    }
+
     /// Runs a REST API GET request against GitHub.
     ///
     /// # Errors

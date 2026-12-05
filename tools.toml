@@ -83,6 +83,33 @@ non_fast_forward = true
 pull_request = { allowed_merge_methods = ["merge"], required_approving_review_count = 0, dismiss_stale_reviews_on_push = true }
 required_status_checks = { strict = true, checks = ["Workspace Check & Test", "Audit Issue Workflow Rules", "Flake Check"] }
 
+# The Project the cards live on (`tools project cards`) and its settings (`tools project settings`):
+# the declared fields and options are created or renamed by `settings sync`, undeclared ones are
+# reported; views and workflows have no write API and are only compared.
+[github.project]
+number = 10
+title = "Tools"
+unmanaged = "warn"
+
+# The board columns: the statuses of [workflow] (builtin:tools), in board order.
+[[github.project.fields]]
+name = "Status"
+kind = "single_select"
+renames = { "Todo" = "Backlog" }
+options = ["Backlog", "Ready", "In progress", "In review", "Done"]
+
+[[github.project.views]]
+name = "Board"
+layout = "board"
+
+[[github.project.workflows]]
+name = "Item closed"
+enabled = true
+
+[[github.project.workflows]]
+name = "Pull request merged"
+enabled = true
+
 [github.issue_templates]
 require_label = true
 items = [

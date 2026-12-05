@@ -96,11 +96,11 @@ issues-migrate *args:
 
 # Print the planned Project Status moves without writing (exits 1 when there are any)
 project-check:
-    cargo run -q -p tools -- project check
+    cargo run -q -p tools -- project cards check
 
 # Write the planned Project Status moves
 project-sync:
-    cargo run -q -p tools -- project sync
+    cargo run -q -p tools -- project cards sync
 
 # Open a PR bumping the version (major, minor, patch [--rc], rc, final, or X.Y.Z[-rc.N]) with `tools release bump`: `just bump-version minor --issue 90 [--dry-run]`
 bump-version target *args:

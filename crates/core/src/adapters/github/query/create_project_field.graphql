@@ -1,0 +1,6 @@
+# Creates one custom field; the input carries its kind, options or iteration configuration.
+mutation($input: CreateProjectV2FieldInput!) {
+  createProjectV2Field(input: $input) {
+    clientMutationId
+  }
+}

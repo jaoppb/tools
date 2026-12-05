@@ -158,13 +158,20 @@ jobs:
           check-issues: 'true'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Test check-project input (no project configured here)
+      # This repository declares a Project, which the default token cannot read; a scratch config
+      # without one proves the input runs `tools project cards check` and fails for that reason.
+      - name: Write a config without a Project
+        run: |
+          printf '[github.repository]\nowner = "jaoppb"\nname = "tools"\n\n[workflow]\nextends = "builtin:tools"\n' \
+            > "$RUNNER_TEMP/no-project.toml"
+
+      - name: Test check-project input (no project configured)
         id: project-check
         continue-on-error: true
         uses: ./
         with:
           build-from-source: 'true'
-          config-path: 'tools.toml'
+          config-path: ${{ runner.temp }}/no-project.toml
           check-project: 'true'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -173,12 +180,12 @@ jobs:
           OUTCOME: ${{ steps.project-check.outcome }}
         run: |
           if [ "$OUTCOME" != "failure" ]; then
-            echo "::error::expected tools project check to fail without [github.project], got '$OUTCOME'"
+            echo "::error::expected tools project cards check to fail without [github.project], got '$OUTCOME'"
             exit 1
           fi
           # The action step only proves it failed; confirm the reason with the installed binary.
-          if output="$(tools --config tools.toml project check 2>&1)"; then
-            echo "::error::tools project check unexpectedly succeeded without [github.project]"
+          if output="$(tools --config "$RUNNER_TEMP/no-project.toml" project cards check 2>&1)"; then
+            echo "::error::tools project cards check unexpectedly succeeded without [github.project]"
             exit 1
           fi
           echo "$output"
@@ -196,7 +203,8 @@ jobs:
           tools --help
           tools issues check --help
           tools repo check --help
-          tools project check --help
+          tools project cards check --help
+          tools project settings check --help
 
   # Exercises actions/release-tag as a consumer would call it, in dry-run mode so nothing is
   # tagged: the push path compares this run's commit with the one before it, and the dispatch path

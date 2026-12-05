@@ -1,0 +1,6 @@
+# Deletes one custom field and its values on every card.
+mutation($field: ID!) {
+  deleteProjectV2Field(input: { fieldId: $field }) {
+    clientMutationId
+  }
+}

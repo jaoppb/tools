@@ -1,0 +1,32 @@
+# The Project settings: title, fields with their options and iteration configuration, views,
+# built-in workflows and linked repositories. One page of each: a Project holds at most 50 fields.
+fragment ProjectSettings on ProjectV2 {
+  id
+  number
+  title
+  fields(first: 100) {
+    nodes {
+      ... on ProjectV2Field { id name dataType }
+      ... on ProjectV2SingleSelectField { id name dataType options { id name color description } }
+      ... on ProjectV2MultiSelectField { id name dataType multiSelectOptions { id name color description } }
+      ... on ProjectV2IterationField {
+        id name dataType
+        configuration {
+          startDay duration
+          iterations { id title startDate duration }
+          completedIterations { id title startDate duration }
+        }
+      }
+    }
+  }
+  views(first: 100) { nodes { name layout filter } }
+  workflows(first: 100) { nodes { name enabled } }
+  repositories(first: 100) { nodes { nameWithOwner } }
+}
+
+query {
+  repositoryOwner(login: "@OWNER@") {
+    ... on User { projectV2(number: @PROJECT@) { ...ProjectSettings } }
+    ... on Organization { projectV2(number: @PROJECT@) { ...ProjectSettings } }
+  }
+}

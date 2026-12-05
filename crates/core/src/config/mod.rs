@@ -1,12 +1,12 @@
 //! Configuration for repository target, repository settings, and the workflow, read from `tools.toml`.
 
 use crate::adapters::github::target::Target;
+use crate::domain::project::{FieldKind, ProjectPlanError, ProjectSpec, STATUS_FIELD};
 use crate::domain::release::{Release, ReleaseError};
 pub use crate::domain::repo::{
-    MergeCommitMessage, MergeCommitTitle, MilestoneState, ProjectDiff, RepoLabel,
-    RepoLabelsOverlay, RepoLabelsSpec, RepoMilestone, RepoMilestoneSpec, RepoMilestonesOverlay,
-    RepoMilestonesSpec, RepoPlanError, RepoProject, RepoProjectSpec, RepoSettings, RepoSpec,
-    Unmanaged,
+    MergeCommitMessage, MergeCommitTitle, MilestoneState, RepoLabel, RepoLabelsOverlay,
+    RepoLabelsSpec, RepoMilestone, RepoMilestoneSpec, RepoMilestonesOverlay, RepoMilestonesSpec,
+    RepoPlanError, RepoSettings, RepoSpec, Unmanaged,
 };
 use crate::domain::repo::{RepoRulesetsOverlay, RepoRulesetsSpec};
 use crate::workflow::{LoadError, Workflow, WorkflowConfig};
@@ -14,7 +14,7 @@ pub mod migrate;
 mod schema;
 use schema::{
     ActionsConfig, LabelsConfig, LabelsOverlayConfig, MilestonesConfig, MilestonesOverlayConfig,
-    ReleaseConfig, RepositorySettingsConfig,
+    ProjectConfig, ReleaseConfig, RepositorySettingsConfig,
 };
 use schema::{RulesetsConfig, RulesetsOverlayConfig};
 
@@ -42,7 +42,7 @@ impl Config {
     /// Creates a Target from this configuration.
     #[must_use]
     pub fn target(&self) -> Target {
-        let project = self.github.project.as_ref().and_then(|p| p.number);
+        let project = self.github.project.as_ref().and_then(ProjectConfig::number);
         if self.github.repositories.is_empty() {
             Target::single(
                 &self.github.repository.owner,
@@ -140,10 +140,24 @@ impl Config {
     /// The project number of `[github.project]`, if set.
     #[must_use]
     pub fn project_number(&self) -> Option<u32> {
-        self.github
-            .project
-            .as_ref()
-            .and_then(|project| project.number)
+        self.github.project.as_ref().and_then(ProjectConfig::number)
+    }
+
+    /// The Project settings of `[github.project]`, `None` when it declares no number.
+    ///
+    /// # Errors
+    ///
+    /// [`ProjectPlanError`] when settings are declared without a number or are inconsistent; a
+    /// file read by the `load_*` functions has been validated already.
+    pub fn project(&self) -> Result<Option<ProjectSpec>, ProjectPlanError> {
+        let spec = match &self.github.project {
+            Some(project) => project.spec()?,
+            None => None,
+        };
+        if let Some(spec) = &spec {
+            spec.validate()?;
+        }
+        Ok(spec)
     }
 
     /// The `[github.issue_templates]` table, if declared.
@@ -157,21 +171,8 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// Returns [`RepoPlanError::Validation`] if project title is configured without a project number.
+    /// Returns [`RepoPlanError::Validation`] when an overlay or the rulesets are invalid.
     pub fn spec_for(&self, repo_name: &str) -> Result<RepoSpec, RepoPlanError> {
-        let project = match &self.github.project {
-            Some(p) => match (p.number, p.title.as_deref()) {
-                (Some(number), Some(title)) => Some(RepoProjectSpec::new(number, title)),
-                (None, Some(_)) => {
-                    return Err(RepoPlanError::Validation(
-                        "project number is required in [github.project] when title is configured"
-                            .into(),
-                    ));
-                }
-                _ => None,
-            },
-            None => None,
-        };
         let overlay = self.github.overrides.get(repo_name);
         let labels = match overlay.and_then(|o| o.labels.as_ref()) {
             Some(over) => {
@@ -202,7 +203,6 @@ impl Config {
                 .map(RepoSettings::from),
             labels,
             milestones,
-            project,
         )
         .with_rulesets(rulesets);
         // Rulesets are validated on the whole spec, before a scope flag can drop the settings.
@@ -299,17 +299,6 @@ pub struct RepositoryConfig {
     settings: Option<RepositorySettingsConfig>,
 }
 
-/// Project parameters.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-pub struct ProjectConfig {
-    /// Project number, if used.
-    #[serde(default)]
-    number: Option<u32>,
-    /// Project title, if specified.
-    #[serde(default)]
-    title: Option<String>,
-}
-
 /// How loading the configuration can fail.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -348,6 +337,14 @@ pub enum ConfigError {
         /// What is wrong.
         #[source]
         source: ReleaseError,
+    },
+    /// The `[github.project]` block is invalid, or disagrees with `[workflow]`.
+    #[error("invalid [github.project] block in {path}: {message}")]
+    Project {
+        /// File path.
+        path: PathBuf,
+        /// What is wrong.
+        message: String,
     },
     /// A key that no longer exists is still set.
     #[error(
@@ -412,19 +409,99 @@ fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
         path: path.to_path_buf(),
         source,
     })?;
-    if let Some(block) = &config.workflow {
-        block
-            .compile_with_labels(Some(contents), Some(&config.declared_labels()))
-            .map_err(|source| ConfigError::Workflow {
-                path: path.to_path_buf(),
-                source: Box::new(source),
-            })?;
+    let workflow = match &config.workflow {
+        Some(block) => Some(
+            block
+                .compile_with_labels(Some(contents), Some(&config.declared_labels()))
+                .map_err(|source| ConfigError::Workflow {
+                    path: path.to_path_buf(),
+                    source: Box::new(source),
+                })?,
+        ),
+        None => None,
+    };
+    let project = |message: String| ConfigError::Project {
+        path: path.to_path_buf(),
+        message,
+    };
+    if let Some(spec) = config
+        .project()
+        .map_err(|error| project(error.to_string()))?
+    {
+        check_project(&spec, workflow.as_ref()).map_err(project)?;
     }
     config.release().map_err(|source| ConfigError::Release {
         path: path.to_path_buf(),
         source,
     })?;
     Ok(config)
+}
+
+/// The fields the workflow engine reads, with the kind the GitHub adapter reads them as.
+const ENGINE_FIELDS: [(&str, FieldKind); 2] = [
+    ("Priority", FieldKind::SingleSelect),
+    ("Effort", FieldKind::Number),
+];
+
+/// Ties the declared Project fields to the workflow: the Status options hold every board column
+/// of `[workflow].statuses`, and once fields are declared, every field the workflow reads is.
+fn check_project(spec: &ProjectSpec, workflow: Option<&Workflow>) -> Result<(), String> {
+    for (name, kind) in ENGINE_FIELDS {
+        if let Some(field) = spec.field(name)
+            && field.kind != kind
+        {
+            return Err(format!(
+                "field '{name}' is read as {kind} by the workflow engine but declared {}",
+                field.kind
+            ));
+        }
+    }
+    let Some(workflow) = workflow else {
+        return Ok(());
+    };
+    if let Some(status) = spec.field(STATUS_FIELD) {
+        let missing: Vec<&str> = workflow
+            .statuses()
+            .columns()
+            .filter(|column| !status.options.iter().any(|option| option.name == *column))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "field '{STATUS_FIELD}' lacks the option(s) {} that [workflow].statuses moves cards to",
+                quoted(&missing)
+            ));
+        }
+    }
+    if spec.fields.is_empty() {
+        return Ok(());
+    }
+    if spec.field(STATUS_FIELD).is_none() {
+        return Err(format!(
+            "[[github.project.fields]] must declare '{STATUS_FIELD}', the field [workflow] reads and writes"
+        ));
+    }
+    let reads = workflow.field_reads();
+    let undeclared: Vec<&str> = reads
+        .iter()
+        .map(String::as_str)
+        .filter(|name| spec.field(name).is_none())
+        .collect();
+    if undeclared.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "[[github.project.fields]] must declare {}, read by [workflow] as issue.fields",
+            quoted(&undeclared)
+        ))
+    }
+}
+
+fn quoted(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|name| format!("'{name}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Fails, naming `tools config migrate`, when the removed `[github.project.status_mapping]` is
@@ -685,11 +762,10 @@ mod tests {
         "#;
         let config: Config = toml::from_str(toml_str).expect("should parse");
         let project = config
-            .github
-            .project
-            .as_ref()
+            .project()
+            .expect("valid")
             .expect("project should exist");
-        assert_eq!(project.number, Some(4));
+        assert_eq!(project.number, 4);
         assert_eq!(project.title.as_deref(), Some("Tools Roadmap"));
 
         let labels = config
@@ -708,11 +784,6 @@ mod tests {
             .milestones
             .expect("milestones should exist");
         assert_eq!(milestones.renames.get("v0.9"), Some(&"v1".to_string()));
-
-        let repo_spec = config.spec_for("tools").unwrap();
-        let proj_spec = repo_spec.project.expect("project spec should exist");
-        assert_eq!(proj_spec.number, 4);
-        assert_eq!(proj_spec.title, "Tools Roadmap");
     }
 
     #[test]
@@ -893,5 +964,87 @@ mod tests {
         let squash = load_from_str(&base.replace(r#"["merge"]"#, r#"["squash"]"#)).unwrap();
         let message = squash.spec_for("web").unwrap_err().to_string();
         assert!(message.contains("allow_squash_merge = false"), "{message}");
+    }
+
+    const PROJECT_HEAD: &str = "[github.repository]\nowner = \"o\"\nname = \"n\"\n\n[workflow]\nextends = \"builtin:cosmo\"\n\n[github.project]\nnumber = 10\n";
+
+    fn project_error(tail: &str) -> String {
+        match load_from_str(&format!("{PROJECT_HEAD}{tail}")) {
+            Err(ConfigError::Project { message, .. }) => message,
+            other => panic!("expected a project error, got {other:?}"),
+        }
+    }
+
+    const COSMO_FIELDS: &str = "[[github.project.fields]]\nname = \"Status\"\nkind = \"single_select\"\noptions = [\"Backlog\", \"Ready\", \"In progress\", \"In review\", \"Done\", \"Triage\"]\n\n[[github.project.fields]]\nname = \"Priority\"\nkind = \"single_select\"\noptions = [\"P0\"]\n\n[[github.project.fields]]\nname = \"Effort\"\nkind = \"number\"\n";
+
+    #[test]
+    fn project_fields_covering_the_workflow_load() {
+        let config = load_from_str(&format!("{PROJECT_HEAD}{COSMO_FIELDS}")).expect("valid");
+        assert_eq!(
+            config.project().expect("valid").expect("set").fields.len(),
+            3
+        );
+        load_from_str(PROJECT_HEAD).expect("a bare number checks nothing");
+    }
+
+    #[test]
+    fn the_status_field_must_hold_every_board_column() {
+        let message = project_error(
+            "[[github.project.fields]]\nname = \"Status\"\nkind = \"single_select\"\noptions = [\"Backlog\", \"Done\"]\n",
+        );
+        assert!(
+            message.contains("'Ready', 'In progress', 'In review'"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_status_alias_is_the_option_the_field_must_hold() {
+        let config = format!(
+            "[github.repository]\nowner = \"o\"\nname = \"n\"\n\n[workflow]\nextends = \"builtin:tools\"\nstatuses = [\"Backlog\", {{ name = \"Ready\", column = \"Todo\" }}, \"In progress\", \"In review\", \"Done\"]\n\n[github.project]\nnumber = 10\n\n[[github.project.fields]]\nname = \"Status\"\nkind = \"single_select\"\noptions = [\"Backlog\", \"Todo\", \"In progress\", \"In review\", \"Done\"]\n"
+        );
+        load_from_str(&config).expect("the alias column is the option");
+        let wrong = config.replace(
+            "options = [\"Backlog\", \"Todo\"",
+            "options = [\"Backlog\", \"Ready\"",
+        );
+        let Err(ConfigError::Project { message, .. }) = load_from_str(&wrong) else {
+            panic!("expected a project error");
+        };
+        assert!(message.contains("'Todo'"), "{message}");
+    }
+
+    #[test]
+    fn declared_fields_must_include_status_and_what_the_workflow_reads() {
+        let message =
+            project_error("[[github.project.fields]]\nname = \"Effort\"\nkind = \"number\"\n");
+        assert!(message.contains("must declare 'Status'"), "{message}");
+        let without_priority = COSMO_FIELDS.replace("name = \"Priority\"", "name = \"Size\"");
+        let message = project_error(&without_priority);
+        assert!(message.contains("must declare 'Priority'"), "{message}");
+    }
+
+    #[test]
+    fn engine_fields_must_have_the_kind_the_engine_reads() {
+        let message = project_error(&COSMO_FIELDS.replace(
+            "name = \"Effort\"\nkind = \"number\"",
+            "name = \"Effort\"\nkind = \"text\"",
+        ));
+        assert!(
+            message.contains("'Effort' is read as number by the workflow engine but declared text"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn project_settings_without_a_number_fail_to_load() {
+        let failure = load_from_str(
+            "[github.repository]\nowner = \"o\"\nname = \"n\"\n\n[github.project]\ntitle = \"T\"\n",
+        )
+        .expect_err("no number");
+        assert!(
+            failure.to_string().contains("`number` is required"),
+            "{failure}"
+        );
     }
 }
