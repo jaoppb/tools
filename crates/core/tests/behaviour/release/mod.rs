@@ -1,17 +1,7 @@
-//! The release a milestone title names.
+//! The release a milestone title names: the `release()` and `release_after()`
+//! helpers of schema v1.
 
-use tools_core::domain::{Milestone, Release};
-
-fn release(title: &str) -> Option<Release> {
-    Release::of(&Milestone::new(title))
-}
-
-fn later(title: &str, other: &str) -> bool {
-    let (Some(first), Some(second)) = (release(title), release(other)) else {
-        return false;
-    };
-    first.is_later_than(&second)
-}
+use tools_core::workflow::{release, release_after as later};
 
 #[test]
 fn reads_v1_as_release_one_zero() {

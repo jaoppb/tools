@@ -1,18 +1,21 @@
 //! Dependency-ordered evaluation: parents first, cycles frozen, one pass.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use cel::{Context, Program, Value};
 
 use crate::domain::{IssueNumber, Snapshot, StatusName};
-use crate::workflow::config::{Rule, RuleId, Set, Workflow};
+use crate::workflow::audit::{Audit, AuditExplain, AuditTrace, IssueAudit};
+use crate::workflow::config::{AuditRule, Rule, RuleId, Set, Workflow};
 use crate::workflow::contain::contain;
 use crate::workflow::explain::{Explain, RuleResult, RuleTrace};
+use crate::workflow::helpers;
+use crate::workflow::schema::ELEMENT;
 use crate::workflow::subject::{FieldValue, ParentResolver, ResolveError, Subject};
+use crate::workflow::template;
 
 /// Why an issue was frozen: no status change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,18 +193,11 @@ impl<'a> Engine<'a> {
     /// The decision for every card of `snapshot`.
     #[must_use]
     pub fn evaluate(&self, snapshot: &Snapshot) -> Evaluation {
-        let mut run = Run::new(self.workflow, self.resolver);
         let cards: Vec<Subject> = snapshot
             .cards()
             .map(|card| Subject::from_card(card, snapshot))
             .collect();
-        for subject in &cards {
-            run.subjects
-                .insert(subject.number.clone(), Ok(subject.clone()));
-        }
-        for subject in &cards {
-            run.walk_chain(&subject.number);
-        }
+        let mut run = Run::new(self.workflow, self.resolver, &cards, false);
         Evaluation(
             cards
                 .iter()
@@ -209,6 +205,125 @@ impl<'a> Engine<'a> {
                 .collect(),
         )
     }
+
+    /// The audit of every subject, in the order given: the facts and the
+    /// status rules as [`Engine::evaluate`] computes them, then every audit
+    /// rule. Graph fields (`blocking`, `blocker_cycle`, a blocker's
+    /// `milestone`) are computed over `subjects`.
+    #[must_use]
+    pub fn audit(&self, subjects: &[Subject]) -> Audit {
+        let mut run = Run::new(self.workflow, self.resolver, subjects, true);
+        Audit::new(
+            subjects
+                .iter()
+                .map(|subject| {
+                    let node = run.node(subject);
+                    let explain = node.decision.explain();
+                    IssueAudit::new(AuditExplain {
+                        number: subject.number.clone(),
+                        facts: explain.facts.clone(),
+                        rules: node.audit.clone(),
+                        violation: explain
+                            .violation
+                            .clone()
+                            .or_else(|| node.audit_failure.clone()),
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
+/// What the engine knows about the subjects of a run as a set: the inverse
+/// of the blocked-by links and the blocked-by cycles among open issues.
+#[derive(Default)]
+struct Graph {
+    milestone: HashMap<IssueNumber, Option<String>>,
+    closed: HashMap<IssueNumber, bool>,
+    blocking: HashMap<IssueNumber, Vec<IssueNumber>>,
+    cycle: HashMap<IssueNumber, Vec<IssueNumber>>,
+}
+
+impl Graph {
+    fn of(subjects: &[Subject]) -> Self {
+        let mut graph = Self::default();
+        for subject in subjects {
+            graph
+                .milestone
+                .insert(subject.number.clone(), subject.milestone.clone());
+            graph.closed.insert(subject.number.clone(), subject.closed);
+        }
+        for subject in subjects {
+            for (blocker, _) in &subject.blockers {
+                if graph.closed.contains_key(blocker) {
+                    graph
+                        .blocking
+                        .entry(blocker.clone())
+                        .or_default()
+                        .push(subject.number.clone());
+                }
+            }
+        }
+        for blocked in graph.blocking.values_mut() {
+            blocked.sort();
+            blocked.dedup();
+        }
+        graph.cycle = cycles(subjects, &graph.closed);
+        graph
+    }
+
+    fn is_open(&self, number: &IssueNumber) -> bool {
+        self.closed.get(number) == Some(&false)
+    }
+}
+
+/// For every open subject on a blocked-by cycle, the members of its cycle in
+/// order. A closed issue ends a chain, and so does one outside the set.
+fn cycles(
+    subjects: &[Subject],
+    closed: &HashMap<IssueNumber, bool>,
+) -> HashMap<IssueNumber, Vec<IssueNumber>> {
+    let open = |number: &IssueNumber| closed.get(number) == Some(&false);
+    let edges: HashMap<&IssueNumber, Vec<&IssueNumber>> = subjects
+        .iter()
+        .filter(|subject| !subject.closed)
+        .map(|subject| {
+            let next = subject
+                .blockers
+                .iter()
+                .map(|(blocker, _)| blocker)
+                .filter(|blocker| open(blocker))
+                .collect();
+            (&subject.number, next)
+        })
+        .collect();
+    let reach: HashMap<&IssueNumber, BTreeSet<&IssueNumber>> = edges
+        .keys()
+        .map(|start| {
+            let mut seen = BTreeSet::new();
+            let mut pending = vec![*start];
+            while let Some(current) = pending.pop() {
+                for next in edges.get(current).into_iter().flatten() {
+                    if seen.insert(*next) {
+                        pending.push(*next);
+                    }
+                }
+            }
+            (*start, seen)
+        })
+        .collect();
+    reach
+        .iter()
+        .filter(|(start, reached)| reached.contains(*start))
+        .map(|(start, reached)| {
+            let members = reached
+                .iter()
+                .filter(|other| reach.get(*other).is_some_and(|back| back.contains(*start)))
+                .map(|member| (*member).clone())
+                .collect();
+            ((*start).clone(), members)
+        })
+        .collect()
 }
 
 /// One issue once evaluated.
@@ -216,6 +331,10 @@ struct Node {
     /// The `issue` value with derived facts and `next`, as a child sees it.
     value: Value,
     decision: Decision,
+    /// The audit rules, when the run audits.
+    audit: Vec<AuditTrace>,
+    /// Why an audit rule froze the issue, if one did.
+    audit_failure: Option<Violation>,
 }
 
 impl Node {
@@ -240,10 +359,33 @@ struct Run<'a> {
     nodes: HashMap<IssueNumber, Rc<Node>>,
     /// The functions, registered once; each issue gets a child scope.
     root: Context<'static, 'static>,
+    graph: Graph,
+    /// Whether the audit rules run too.
+    audit: bool,
 }
 
 impl<'a> Run<'a> {
-    fn new(workflow: &'a Workflow, resolver: &'a dyn ParentResolver) -> Self {
+    /// A run over `subjects` with their parent chains loaded.
+    fn new(
+        workflow: &'a Workflow,
+        resolver: &'a dyn ParentResolver,
+        subjects: &[Subject],
+        audit: bool,
+    ) -> Self {
+        let mut run = Self::bare(workflow, resolver);
+        run.graph = Graph::of(subjects);
+        run.audit = audit;
+        for subject in subjects {
+            run.subjects
+                .insert(subject.number.clone(), Ok(subject.clone()));
+        }
+        for subject in subjects {
+            run.walk_chain(&subject.number);
+        }
+        run
+    }
+
+    fn bare(workflow: &'a Workflow, resolver: &'a dyn ParentResolver) -> Self {
         Self {
             workflow,
             resolver,
@@ -252,6 +394,8 @@ impl<'a> Run<'a> {
             walked: HashSet::new(),
             nodes: HashMap::new(),
             root: root_context(),
+            graph: Graph::default(),
+            audit: false,
         }
     }
 
@@ -334,7 +478,7 @@ impl<'a> Run<'a> {
     }
 
     fn evaluate(&self, subject: &Subject, current: &StatusName, parent: Value) -> Node {
-        let mut map = issue_map(subject, current);
+        let mut map = issue_map(subject, current, &self.graph);
         map.insert("parent".to_owned(), parent);
         let mut context = self.root.new_inner_scope();
         context.add_variable_from_value("issue", map.clone());
@@ -359,6 +503,11 @@ impl<'a> Run<'a> {
             Some(Set::Status(status)) => status.clone(),
             _ => current.clone(),
         };
+        let (audit, audit_failure) = if self.audit {
+            self.eval_audits(&context)
+        } else {
+            (Vec::new(), None)
+        };
         for (name, value) in &facts {
             map.insert(name.clone(), value.clone());
         }
@@ -366,7 +515,23 @@ impl<'a> Run<'a> {
         Node {
             value: map.into(),
             decision: decision(subject, current, &next, Partial { facts, rules }, None),
+            audit,
+            audit_failure,
         }
+    }
+
+    /// Evaluates every audit rule in order, until one fails. Returns every
+    /// rule's trace and the violation that stopped them.
+    fn eval_audits(&self, context: &Context<'_, '_>) -> (Vec<AuditTrace>, Option<Violation>) {
+        let mut traces = Vec::new();
+        for (index, rule) in self.workflow.audits.iter().enumerate() {
+            if let Err(failure) = eval_audit(rule, context, &mut traces) {
+                traces.extend(self.workflow.audits[index + 1..].iter().map(unreached));
+                let violation = failure.violation(format!("audit {:?}", rule.id.as_str()));
+                return (traces, Some(violation));
+            }
+        }
+        (traces, None)
     }
 
     /// Evaluates the derived facts in dependency order, adding each to
@@ -433,14 +598,120 @@ impl<'a> Run<'a> {
         violation: Violation,
         partial: Partial,
     ) -> Node {
-        let mut map = issue_map(subject, current);
+        let mut map = issue_map(subject, current, &self.graph);
         map.insert("parent".to_owned(), Value::Null);
         map.insert("next".to_owned(), Value::from(current.as_str()));
+        let audit = if self.audit {
+            self.workflow.audits.iter().map(unreached).collect()
+        } else {
+            Vec::new()
+        };
         Node {
             value: map.into(),
             decision: decision(subject, current, current, partial, Some(violation)),
+            audit,
+            audit_failure: None,
         }
     }
+}
+
+/// The trace of an audit rule that was not evaluated.
+fn unreached(rule: &AuditRule) -> AuditTrace {
+    AuditTrace {
+        id: rule.id.clone(),
+        element: None,
+        when: rule.when.source().to_owned(),
+        message: rule.message.source().to_owned(),
+        result: RuleResult::NotReached,
+        rendered: None,
+    }
+}
+
+/// Evaluates one audit rule, once or once per element of `each`, pushing a
+/// trace for each evaluation. Stops at the first failure.
+fn eval_audit(
+    rule: &AuditRule,
+    context: &Context<'_, '_>,
+    traces: &mut Vec<AuditTrace>,
+) -> Result<(), Failure> {
+    let Some(each) = &rule.each else {
+        return audit_once(rule, context, None, traces);
+    };
+    let items = match execute(each.program(), context) {
+        Ok(Value::List(items)) => items,
+        Ok(other) => Err(Failure::Error(format!(
+            "each: expected a list, got {other:?}"
+        )))
+        .inspect_err(|failure| traces.push(failed(rule, None, failure)))?,
+        Err(failure) => {
+            Err(failure).inspect_err(|failure| traces.push(failed(rule, None, failure)))?
+        }
+    };
+    for item in items.iter() {
+        let mut inner = context.new_inner_scope();
+        inner.add_variable_from_value(ELEMENT, item.clone());
+        audit_once(rule, &inner, Some(element_label(item)), traces)?;
+    }
+    Ok(())
+}
+
+fn audit_once(
+    rule: &AuditRule,
+    context: &Context<'_, '_>,
+    element: Option<String>,
+    traces: &mut Vec<AuditTrace>,
+) -> Result<(), Failure> {
+    let outcome = match execute(rule.when.program(), context) {
+        Ok(Value::Bool(true)) => rule
+            .message
+            .render(|hole| execute(hole.program(), context))
+            .map(Some),
+        Ok(Value::Bool(false)) => Ok(None),
+        Ok(other) => Err(Failure::Error(format!("expected bool, got {other:?}"))),
+        Err(failure) => Err(failure),
+    };
+    match outcome {
+        Ok(rendered) => {
+            traces.push(AuditTrace {
+                id: rule.id.clone(),
+                element,
+                when: rule.when.source().to_owned(),
+                message: rule.message.source().to_owned(),
+                result: if rendered.is_some() {
+                    RuleResult::Fired
+                } else {
+                    RuleResult::NotMatched
+                },
+                rendered,
+            });
+            Ok(())
+        }
+        Err(failure) => {
+            traces.push(failed(rule, element, &failure));
+            Err(failure)
+        }
+    }
+}
+
+fn failed(rule: &AuditRule, element: Option<String>, failure: &Failure) -> AuditTrace {
+    AuditTrace {
+        id: rule.id.clone(),
+        element,
+        when: rule.when.source().to_owned(),
+        message: rule.message.source().to_owned(),
+        result: RuleResult::Error(failure.to_string()),
+        rendered: None,
+    }
+}
+
+/// How the trace names an element of `each`: its `ref` when it has one.
+fn element_label(item: &Value) -> String {
+    if let Value::Map(map) = item
+        && let Some(Value::String(reference)) = map.map.get(&cel::objects::Key::from("ref"))
+    {
+        return reference.to_string();
+    }
+    template::render(item)
 }
 
 /// Why an expression has no value.
@@ -508,7 +779,7 @@ fn unreadable(parent: &IssueNumber, error: ResolveError) -> Violation {
     }
 }
 
-fn issue_map(subject: &Subject, status: &StatusName) -> HashMap<String, Value> {
+fn issue_map(subject: &Subject, status: &StatusName, graph: &Graph) -> HashMap<String, Value> {
     let fields: HashMap<String, Value> = subject
         .fields
         .iter()
@@ -520,7 +791,12 @@ fn issue_map(subject: &Subject, status: &StatusName) -> HashMap<String, Value> {
         .map(|(number, closed)| {
             let blocker: HashMap<String, Value> = HashMap::from([
                 ("number".to_owned(), Value::from(number.to_string())),
+                ("ref".to_owned(), Value::from(number.to_string())),
                 ("state".to_owned(), state(*closed)),
+                (
+                    "milestone".to_owned(),
+                    Value::from(graph.milestone.get(number).cloned().flatten()),
+                ),
             ]);
             Value::from(blocker)
         })
@@ -536,8 +812,38 @@ fn issue_map(subject: &Subject, status: &StatusName) -> HashMap<String, Value> {
             Value::from(pull_map)
         })
         .collect();
+    let blocking: Vec<Value> = graph
+        .blocking
+        .get(&subject.number)
+        .into_iter()
+        .flatten()
+        .map(|blocked| {
+            let entry: HashMap<String, Value> = HashMap::from([
+                ("number".to_owned(), number_value(blocked)),
+                ("ref".to_owned(), Value::from(blocked.to_string())),
+                ("state".to_owned(), state(!graph.is_open(blocked))),
+                (
+                    "milestone".to_owned(),
+                    Value::from(graph.milestone.get(blocked).cloned().flatten()),
+                ),
+            ]);
+            Value::from(entry)
+        })
+        .collect();
+    let cycle: Vec<Value> = graph
+        .cycle
+        .get(&subject.number)
+        .into_iter()
+        .flatten()
+        .map(|member| Value::from(member.to_string()))
+        .collect();
+    let in_project = subject.in_project.map_or(Value::Null, Value::Bool);
     HashMap::from([
         ("number".to_owned(), number_value(&subject.number)),
+        ("ref".to_owned(), Value::from(subject.number.to_string())),
+        ("in_project".to_owned(), in_project),
+        ("blocking".to_owned(), Value::from(blocking)),
+        ("blocker_cycle".to_owned(), Value::from(cycle)),
         ("state".to_owned(), state(subject.closed)),
         ("status".to_owned(), Value::from(status.as_str())),
         ("labels".to_owned(), Value::from(subject.labels.clone())),
@@ -575,13 +881,12 @@ fn root_context() -> Context<'static, 'static> {
     // makes them opt-in, so they are registered to keep the allow-list true.
     context.add_function("max", cel::functions::max).ok();
     context.add_function("min", cel::functions::min).ok();
-    context.add_function("fold", fold).ok();
+    context.add_function("fold", helpers::fold).ok();
+    context.add_function("release", helpers::release_value).ok();
     context
-}
-
-/// `fold(s)`: lowercase and ascii-fold, for accent-insensitive comparison.
-fn fold(text: Arc<String>) -> String {
-    deunicode::deunicode(&text).to_ascii_lowercase()
+        .add_function("release_after", helpers::release_after_value)
+        .ok();
+    context
 }
 
 #[cfg(test)]
@@ -607,7 +912,7 @@ mod tests {
     /// A run whose `fold` panics: the loader accepts the helper, and the
     /// interpreter raises the panic from inside `Program::execute`.
     fn panicking<'a>(workflow: &'a Workflow) -> Run<'a> {
-        let mut run = Run::new(workflow, &NoParents);
+        let mut run = Run::bare(workflow, &NoParents);
         let mut root = Context::default();
         root.add_function("fold", |_: Arc<String>| -> String { panic!("boom") })
             .ok();

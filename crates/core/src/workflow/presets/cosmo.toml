@@ -12,6 +12,7 @@ area_prefix  = ["area:"]
 epic_label   = "epic"
 effort_limit = 8
 started      = ["In progress", "In review"]
+milestone_format = "semver"
 
 [workflow.facts]
 is_epic          = 'issue.labels.exists(l, l == params.epic_label)'
@@ -56,3 +57,79 @@ set  = "In review"
 id   = "gate-holds"
 when = 'true'
 set  = "Ready"
+
+# Audit rules: every rule runs for every issue, open and closed; each one that
+# fires is a line of `tools issues check`. `{...}` in a message is CEL.
+
+[[workflow.audit]]
+id      = "not-one-type"
+when    = '!has_type'
+message = "not exactly one type label"
+
+[[workflow.audit]]
+id      = "no-area"
+when    = '!has_area'
+message = "no area label"
+
+[[workflow.audit]]
+id      = "no-milestone"
+when    = 'issue.state == "open" && issue.milestone == null'
+message = "no milestone"
+
+[[workflow.audit]]
+id      = "unreadable-milestone"
+when    = 'issue.state == "open" && issue.milestone != null && params.milestone_format == "semver" && release(issue.milestone) == null'
+message = "milestone is not a release such as v0.1.0 or v0.2.0"
+
+[[workflow.audit]]
+id      = "invalid-milestone-format"
+when    = 'issue.state == "open" && issue.milestone != null && !(params.milestone_format in ["semver", "any"]) && !issue.milestone.matches(params.milestone_format)'
+message = "milestone does not match the configured milestone_format"
+
+[[workflow.audit]]
+id      = "no-parent"
+when    = 'issue.state == "open" && issue.parent == null && !is_epic'
+message = "no parent and not an epic"
+
+[[workflow.audit]]
+id      = "closed-parent"
+when    = 'issue.state == "open" && issue.parent != null && issue.parent.state == "closed"'
+message = "open under the closed parent {issue.parent.ref}"
+
+[[workflow.audit]]
+id      = "parent-earlier-release"
+when    = 'issue.state == "open" && issue.parent != null && issue.parent.state == "open" && release_after(issue.milestone, issue.parent.milestone)'
+message = "in a later release than its parent {issue.parent.ref}"
+
+[[workflow.audit]]
+id      = "blocks-earlier-release"
+each    = 'issue.blocking'
+when    = 'issue.state == "open" && it.state == "open" && release_after(issue.milestone, it.milestone)'
+message = "blocks {it.ref}, which is in an earlier release"
+
+[[workflow.audit]]
+id      = "blocked-by-cycle"
+when    = 'issue.blocker_cycle.size() > 0 && issue.blocker_cycle[0] == issue.ref'
+message = "blocked-by cycle: {issue.blocker_cycle}"
+
+[[workflow.audit]]
+id      = "not-in-project"
+when    = 'issue.in_project == false'
+message = "not an item of the Project"
+
+# Triage gaps: what keeps an open card out of Ready.
+
+[[workflow.audit]]
+id      = "no-priority"
+when    = 'issue.state == "open" && issue.in_project == true && !has(issue.fields.Priority)'
+message = "needs triage: no Priority"
+
+[[workflow.audit]]
+id      = "no-effort"
+when    = 'issue.state == "open" && issue.in_project == true && !is_epic && !has(issue.fields.Effort)'
+message = "needs triage: no Effort"
+
+[[workflow.audit]]
+id      = "effort-over-limit"
+when    = 'issue.state == "open" && issue.in_project == true && !is_epic && has(issue.fields.Effort) && issue.fields.Effort > params.effort_limit'
+message = "Effort {issue.fields.Effort} is above {params.effort_limit}: split the story"

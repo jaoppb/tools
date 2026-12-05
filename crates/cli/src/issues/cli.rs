@@ -1,11 +1,12 @@
 //! The command line of `tools issues check|migrate`.
 
-use clap::{Arg, ArgAction, ArgMatches, Command};
+use clap::{Arg, ArgMatches, Command};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use tools_core::adapters::github::Target;
-use tools_core::config::{ConfigError, RulesConfig, load_or_find};
+use tools_core::config::{ConfigError, load_or_find};
+use tools_core::workflow::{LoadError, Workflow};
 
 use crate::cli::{CONFIG, OWNER, PROJECT, project_flag, repos_of};
 
@@ -13,14 +14,20 @@ use crate::cli::{CONFIG, OWNER, PROJECT, project_flag, repos_of};
 pub const CHECK: &str = "check";
 /// The verb that rewrites issue labels to the configured taxonomy.
 pub const MIGRATE: &str = "migrate";
-const NO_PARENT: &str = "no-parent";
-const NO_MEMBERSHIP: &str = "no-membership";
+/// `--explain <ISSUE>`: print the audit trace of one issue instead of the report.
+pub const EXPLAIN: &str = "explain";
 
 /// An error resolving issue audit configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error("invalid [workflow] block: {0}")]
+    Workflow(#[from] LoadError),
+    #[error(
+        "no [workflow] block in tools.toml: the audit runs its [[workflow.audit]] rules; add `[workflow]` with `extends = \"builtin:cosmo\"` or `\"builtin:tools\"`, or declare your own statuses and rules"
+    )]
+    MissingWorkflow,
     #[error("owner is required (specify via --owner or in tools.toml)")]
     MissingOwner,
     #[error("repository is required (specify via --repo or in tools.toml)")]
@@ -34,22 +41,19 @@ pub struct Arguments {
     owner: Option<String>,
     repos: Vec<String>,
     project: Option<u32>,
-    no_parent: bool,
-    no_membership: bool,
+    explain: Option<String>,
     migrate: bool,
 }
 
-/// Resolved target, audit rules, and label migrations from configuration and CLI overrides.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Resolved target, workflow, and label migrations from configuration and CLI overrides.
+#[derive(Debug)]
 pub struct ResolvedCheck {
     /// Target repository coordinates.
     pub target: Target,
-    /// Issue audit rules.
-    pub rules: RulesConfig,
+    /// The workflow whose `[[workflow.audit]]` rules the audit runs.
+    pub workflow: Workflow,
     /// Resolved legacy-to-canonical label migrations.
     pub migrations: BTreeMap<String, String>,
-    /// Deprecations of the configuration file, to print after the report.
-    pub warnings: Vec<String>,
 }
 
 impl Arguments {
@@ -57,8 +61,6 @@ impl Arguments {
     #[must_use]
     pub fn from_matches(verb: &str, matches: &ArgMatches) -> Self {
         let repos = repos_of(matches);
-        let flag =
-            |name: &str| matches.try_get_one::<bool>(name).ok().flatten().copied() == Some(true);
         Self {
             config_path: matches.get_one::<String>(CONFIG).map(PathBuf::from),
             owner: matches.get_one::<String>(OWNER).cloned(),
@@ -66,8 +68,11 @@ impl Arguments {
             project: matches
                 .get_one::<String>(PROJECT)
                 .and_then(|p| p.parse().ok()),
-            no_parent: flag(NO_PARENT),
-            no_membership: flag(NO_MEMBERSHIP),
+            explain: matches
+                .try_get_one::<String>(EXPLAIN)
+                .ok()
+                .flatten()
+                .cloned(),
             migrate: verb == MIGRATE,
         }
     }
@@ -78,27 +83,23 @@ impl Arguments {
         self.migrate
     }
 
-    /// Resolves the target, rules, and migrations from configuration and CLI overrides.
+    /// The issue `--explain` names, as typed: `57` or `repo#57`.
+    #[must_use]
+    pub fn explain(&self) -> Option<&str> {
+        self.explain.as_deref()
+    }
+
+    /// Resolves the target, workflow, and migrations from configuration and CLI overrides.
     ///
     /// # Errors
     ///
-    /// Fails when configuration cannot be read or target lacks owner/repo.
+    /// Fails when configuration cannot be read, the target lacks owner/repo, or there is no
+    /// valid `[workflow]` block.
     pub fn resolve(&self) -> Result<ResolvedCheck, ResolveError> {
         let loaded = load_or_find(self.config_path.as_deref());
-        let (cfg_target, mut rules, migrations, warnings) = match loaded {
-            Ok(cfg) => {
-                let target = cfg.target();
-                let migrations = cfg.label_migrations();
-                (
-                    Some(target),
-                    cfg.rules().clone(),
-                    migrations,
-                    cfg.warnings().to_vec(),
-                )
-            }
-            Err(ConfigError::NotFound) => {
-                (None, RulesConfig::default(), BTreeMap::new(), Vec::new())
-            }
+        let (cfg_target, workflow, migrations) = match loaded {
+            Ok(cfg) => (Some(cfg.target()), cfg.workflow()?, cfg.label_migrations()),
+            Err(ConfigError::NotFound) => (None, None, BTreeMap::new()),
             Err(err) => return Err(ResolveError::Config(err)),
         };
 
@@ -125,18 +126,11 @@ impl Arguments {
             return Err(ResolveError::MissingRepository);
         };
 
-        if self.no_parent {
-            rules.parent = false;
-        }
-        if self.no_membership || target.project().is_none() {
-            rules.membership = false;
-        }
-
+        let workflow = workflow.ok_or(ResolveError::MissingWorkflow)?;
         Ok(ResolvedCheck {
             target,
-            rules,
+            workflow,
             migrations,
-            warnings,
         })
     }
 }
@@ -149,19 +143,17 @@ pub fn command() -> Command {
         .arg_required_else_help(true)
         .subcommand(
             Command::new(CHECK)
-                .about("Audit issues against the workflow rules and preview label migrations")
+                .about(
+                    "Audit issues against the [[workflow.audit]] rules and preview label migrations",
+                )
                 .arg(project_flag())
                 .arg(
-                    Arg::new(NO_PARENT)
-                        .long(NO_PARENT)
-                        .action(ArgAction::SetTrue)
-                        .help("Disable parent requirement for open issues"),
-                )
-                .arg(
-                    Arg::new(NO_MEMBERSHIP)
-                        .long(NO_MEMBERSHIP)
-                        .action(ArgAction::SetTrue)
-                        .help("Disable Project membership audit"),
+                    Arg::new(EXPLAIN)
+                        .long(EXPLAIN)
+                        .value_name("ISSUE")
+                        .help(
+                            "Print the facts and audit rules of one issue (`57` or `repo#57`) and exit",
+                        ),
                 ),
         )
         .subcommand(

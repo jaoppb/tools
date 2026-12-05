@@ -15,5 +15,4 @@ mod queries;
 mod release;
 mod resolver;
 mod texts_parse;
-mod violation;
 mod workflow;

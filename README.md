@@ -104,7 +104,8 @@ tools config migrate             # rewrite them into [workflow]; --dry-run print
 
 **`tools issues`**: workflow integrity and rule auditor for GitHub issues.
 ```bash
-tools issues check               # milestones, taxonomy, blockers; also previews pending label migrations (exit 1 if any)
+tools issues check               # the [[workflow.audit]] rules; also previews pending label migrations (exit 1 if any)
+tools issues check --explain 57  # the facts and audit rules behind one issue (`57` or `repo#57`)
 tools issues migrate             # rewrite legacy labels (e.g. `bug`, `enhancement`) to the configured taxonomy
 ```
 
@@ -121,7 +122,7 @@ tools actions check                       # exit 1 when a reference breaks an en
 tools actions check --workflows <DIR>     # other directories than .github/workflows and .github/actions
 ```
 
-`tools project` needs a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
+`tools project` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
 
 During development use `cargo run -q -p tools -- <group> <verb>`, or the `just` recipes below.
 
@@ -209,17 +210,23 @@ required_status_checks = { strict = true, checks = ["Flake Check", { context = "
 - **Validation at load:** each `allowed_merge_methods` entry needs its `allow_*_merge = true` in `[github.repository.settings]` (skipped without that table), and `required_linear_history` cannot be combined with merge commits.
 
 ### Workflow (`[workflow]`)
-Statuses, rules and vocabulary of the issue workflow are data in `tools.toml`; `tools project` evaluates them. A preset supplies the defaults and the file overrides what differs:
+Statuses, rules and vocabulary of the issue workflow are data in `tools.toml`; `tools project` evaluates the status rules and `tools issues check` the audit rules. A preset supplies the defaults and the file overrides what differs:
 ```toml
 [workflow]
 extends = "builtin:tools"      # standalone issues; "builtin:cosmo" adds epic/story/task, Priority and Effort
 
 [workflow.params]              # opaque to the engine, read by the preset's facts
 area_prefix = ["area:", "domain:"]   # a list: any prefix counts, ignoring case and accents
-```
-`[workflow.facts]` and `[[workflow.status]]` shadow a preset fact or rule by reusing its name or `id`. See [the workflow engine spec](docs/workflow-engine-spec.md) for the fact schema.
+milestone_format = "semver"          # "semver" (default), "any", or a regular expression
 
-`[github.project.status_mapping]` is removed (board columns must equal `[workflow].statuses`) and fails to load; `[github.issues.rules]` is deprecated, still read by `tools issues check` until the audit moves to the workflow, and loads with a warning. `tools config migrate` converts both.
+[[workflow.audit]]             # one line of `tools issues check` per issue it fires for
+id      = "no-area"            # reusing a preset id shadows that rule; when = 'false' turns it off
+when    = '!has_area'
+message = "no area label"      # text; {cel} holes are filled in, {{ and }} are literal braces
+```
+`[workflow.facts]`, `[[workflow.status]]` and `[[workflow.audit]]` shadow a preset fact or rule by reusing its name or `id`. An audit rule with `each = '<list>'` runs once per element, bound as `it`, and reports each match (`blocks {it.ref}, …`). `builtin:cosmo` also reports the triage gaps of open cards (`no-priority`, `no-effort`, `effort-over-limit`). See [the workflow engine spec](docs/workflow-engine-spec.md) for the fact schema.
+
+`[github.project.status_mapping]` and `[github.issues.rules]` are removed and fail to load; `tools config migrate` converts both (a toggle that was off becomes a `when = 'false'` shadow of the preset rules it switched).
 
 ### Actions (`[actions]`)
 `tools actions check` understands `@vX` and `<sha> # vX` references and skips local (`./`) and `docker://` ones. Every rule is opt-in: without an `[actions]` table nothing is checked, and an enabled rule that fails exits 1. It reads releases and tags through `gh`, so it needs a login or `GH_TOKEN`.

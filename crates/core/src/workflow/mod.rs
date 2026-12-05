@@ -5,20 +5,25 @@
 //! Nothing here knows the words "type", "area" or "epic": the vocabulary lives
 //! in `[workflow.params]`, the facts and the rules of a preset.
 
+mod audit;
 mod config;
 mod contain;
 mod engine;
 mod error;
 mod explain;
 mod expr;
+mod helpers;
 mod params;
 mod schema;
 mod subject;
+mod template;
 
+pub use crate::workflow::audit::{Audit, AuditExplain, Finding, IssueAudit};
 pub use crate::workflow::config::{RuleId, Workflow, WorkflowConfig};
 pub use crate::workflow::engine::{Decision, Engine, Evaluation, Outcome, Violation};
 pub use crate::workflow::error::LoadError;
 pub use crate::workflow::explain::{Explain, RuleResult};
+pub use crate::workflow::helpers::{release, release_after};
 pub use crate::workflow::subject::{FieldValue, ParentResolver, ResolveError, Subject};
 
-pub(crate) use crate::workflow::config::wrappable_params;
+pub(crate) use crate::workflow::config::{preset_audit_ids, wrappable_params};

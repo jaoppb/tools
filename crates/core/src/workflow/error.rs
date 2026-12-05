@@ -61,6 +61,14 @@ pub enum LoadError {
         /// The unknown name.
         name: String,
     },
+    /// A message template is malformed.
+    #[error("{origin}: message: {message}")]
+    Template {
+        /// Where the template is: `audit "x"`.
+        origin: String,
+        /// What is wrong.
+        message: String,
+    },
     /// A fact is named like a root of the schema.
     #[error("fact {0:?} would hide a name of the schema")]
     ReservedFact(String),

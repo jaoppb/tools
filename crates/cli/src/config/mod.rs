@@ -46,16 +46,16 @@ fn check(path: &std::path::Path, contents: &str) -> Result<Exit, Exit> {
     if report.pending.is_empty() {
         load_from_str(contents)
             .map_err(|error| Exit::failed(format!("{}: {error}", path.display())))?;
-        let mut lines = vec![format!("{}: nothing to migrate", path.display())];
-        lines.extend(report.deprecated);
-        return Ok(Exit::new(lines.join("\n"), 0));
+        return Ok(Exit::new(
+            format!("{}: nothing to migrate", path.display()),
+            0,
+        ));
     }
     let mut lines: Vec<String> = report
         .pending
         .iter()
         .map(|item| format!("{}: {item}", path.display()))
         .collect();
-    lines.extend(report.deprecated);
     lines.push("run `tools config migrate` to rewrite the file".to_owned());
     Ok(Exit::new(lines.join("\n"), 1))
 }

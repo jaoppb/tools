@@ -12,7 +12,8 @@ use crate::domain::{StatusName, Statuses, StatusesError};
 use crate::workflow::error::LoadError;
 use crate::workflow::expr::Expr;
 use crate::workflow::params;
-use crate::workflow::schema::{CURRENT, ROOTS, VERSION};
+use crate::workflow::schema::{CURRENT, ELEMENT, ROOTS, VERSION};
+use crate::workflow::template::Template;
 
 const COSMO: &str = include_str!("presets/cosmo.toml");
 const TOOLS: &str = include_str!("presets/tools.toml");
@@ -78,6 +79,17 @@ pub struct WorkflowConfig {
     facts: BTreeMap<String, Spanned<String>>,
     #[serde(default)]
     status: Vec<RawRule>,
+    #[serde(default)]
+    audit: Vec<RawAudit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAudit {
+    id: Spanned<String>,
+    when: Spanned<String>,
+    message: Spanned<String>,
+    each: Option<Spanned<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -113,6 +125,14 @@ struct Block {
     params: BTreeMap<String, At<toml::Value>>,
     facts: BTreeMap<String, At<String>>,
     rules: Vec<RuleDef>,
+    audits: Vec<AuditDef>,
+}
+
+struct AuditDef {
+    id: At<String>,
+    when: At<String>,
+    message: At<String>,
+    each: Option<At<String>>,
 }
 
 struct RuleDef {
@@ -147,6 +167,16 @@ impl Block {
                     set: At::of(&rule.set, located),
                 })
                 .collect(),
+            audits: raw
+                .audit
+                .iter()
+                .map(|rule| AuditDef {
+                    id: At::of(&rule.id, located),
+                    when: At::of(&rule.when, located),
+                    message: At::of(&rule.message, located),
+                    each: rule.each.as_ref().map(|each| At::of(each, located)),
+                })
+                .collect(),
         }
     }
 
@@ -158,6 +188,14 @@ impl Block {
         rules.extend(
             preset
                 .rules
+                .into_iter()
+                .filter(|rule| !shadowed.contains(&rule.id.value)),
+        );
+        let shadowed: BTreeSet<String> = self.audits.iter().map(|r| r.id.value.clone()).collect();
+        let mut audits = self.audits;
+        audits.extend(
+            preset
+                .audits
                 .into_iter()
                 .filter(|rule| !shadowed.contains(&rule.id.value)),
         );
@@ -173,6 +211,7 @@ impl Block {
             params: preset.params.into_iter().chain(self.params).collect(),
             facts: preset.facts.into_iter().chain(self.facts).collect(),
             rules,
+            audits,
         }
     }
 }
@@ -201,7 +240,7 @@ impl Locator<'_> {
     }
 }
 
-/// The id of a status rule, as written in `id = "..."`.
+/// The id of a status or audit rule, as written in `id = "..."`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RuleId(String);
 
@@ -251,6 +290,16 @@ pub(crate) struct Rule {
     pub(crate) set: Set,
 }
 
+/// One compiled audit rule.
+#[derive(Debug)]
+pub(crate) struct AuditRule {
+    pub(crate) id: RuleId,
+    pub(crate) when: Expr,
+    pub(crate) message: Template,
+    /// Evaluate the rule once per element of this list, bound as `it`.
+    pub(crate) each: Option<Expr>,
+}
+
 /// A validated workflow: every expression compiled, every status declared.
 #[derive(Debug)]
 pub struct Workflow {
@@ -259,6 +308,7 @@ pub struct Workflow {
     /// Derived facts in dependency order.
     pub(crate) facts: Vec<(String, Expr)>,
     pub(crate) rules: Vec<Rule>,
+    pub(crate) audits: Vec<AuditRule>,
 }
 
 impl WorkflowConfig {
@@ -316,6 +366,27 @@ impl Workflow {
     pub fn rule_ids(&self) -> Vec<&str> {
         self.rules.iter().map(|rule| rule.id.as_str()).collect()
     }
+
+    /// The ids of the audit rules, in report order.
+    #[must_use]
+    pub fn audit_ids(&self) -> Vec<&str> {
+        self.audits.iter().map(|rule| rule.id.as_str()).collect()
+    }
+}
+
+/// The ids of the audit rules a builtin preset ships, empty for an unknown
+/// preset; for `tools config migrate`, which shadows the disabled ones.
+pub(crate) fn preset_audit_ids(name: &str) -> Vec<String> {
+    preset(name)
+        .and_then(Result::ok)
+        .map(|file| {
+            file.workflow
+                .audit
+                .iter()
+                .map(|rule| rule.id.get_ref().clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn check_schema(block: &Block, at: Locator<'_>) -> Result<(), LoadError> {
@@ -371,10 +442,19 @@ fn build(block: Block, at: Locator<'_>) -> Result<Workflow, LoadError> {
             ));
         }
     }
+    let mut seen = BTreeSet::new();
+    for rule in &block.audits {
+        if !seen.insert(rule.id.value.as_str()) {
+            return Err(at.locate(
+                rule.id.span.as_ref(),
+                LoadError::DuplicateRule(rule.id.value.clone()),
+            ));
+        }
+    }
     if let Some((name, fact)) = block
         .facts
         .iter()
-        .find(|(name, _)| ROOTS.contains(&name.as_str()))
+        .find(|(name, _)| ROOTS.contains(&name.as_str()) || name.as_str() == ELEMENT)
     {
         return Err(at.locate(fact.span.as_ref(), LoadError::ReservedFact(name.clone())));
     }
@@ -412,11 +492,49 @@ fn build(block: Block, at: Locator<'_>) -> Result<Workflow, LoadError> {
             })
         })
         .collect::<Result<Vec<_>, LoadError>>()?;
+    let audits = block
+        .audits
+        .iter()
+        .map(|rule| audit_rule(rule, &known, at))
+        .collect::<Result<Vec<_>, LoadError>>()?;
     Ok(Workflow {
         statuses,
         params: params_value(&block.params, at)?,
         facts,
         rules,
+        audits,
+    })
+}
+
+/// Compiles one audit rule. `when` and the message see `it` only when the
+/// rule has `each`.
+fn audit_rule(
+    rule: &AuditDef,
+    known: &BTreeSet<String>,
+    at: Locator<'_>,
+) -> Result<AuditRule, LoadError> {
+    let origin = format!("audit {:?}", rule.id.value);
+    let each = rule
+        .each
+        .as_ref()
+        .map(|each| {
+            Expr::compile(&origin, &each.value, known)
+                .map_err(|error| at.locate(each.span.as_ref(), error))
+        })
+        .transpose()?;
+    let mut scope = known.clone();
+    if each.is_some() {
+        scope.insert(ELEMENT.to_owned());
+    }
+    let when = Expr::compile(&origin, &rule.when.value, &scope)
+        .map_err(|error| at.locate(rule.when.span.as_ref(), error))?;
+    let message = Template::compile(&origin, &rule.message.value, &scope)
+        .map_err(|error| at.locate(rule.message.span.as_ref(), error))?;
+    Ok(AuditRule {
+        id: RuleId(rule.id.value.clone()),
+        when,
+        message,
+        each,
     })
 }
 

@@ -99,7 +99,7 @@ area_prefix = ["area:"]          # a list; the default, shown for reference
 
 ### The `[workflow]` block
 
-`tools project check|sync` need a `[workflow]` block; `extends` picks `builtin:tools` (standalone issues: type, area, milestone, no open blockers) or `builtin:cosmo` (epic/story/task, parent waits, Priority and Effort required). `[workflow.params]` overrides the vocabulary of the preset (`area_prefix` is a list) without shadowing a rule.
+`tools project check|sync` and `tools issues check` need a `[workflow]` block; `extends` picks `builtin:tools` (standalone issues: type, area, milestone, no open blockers) or `builtin:cosmo` (epic/story/task, parent waits, Priority and Effort required). `[workflow.params]` overrides the vocabulary of the preset (`area_prefix` is a list, `milestone_format` is `semver`, `any` or a regular expression) without shadowing a rule. The issue audit runs the `[[workflow.audit]]` rules of the preset and of the file.
 
 A `tools.toml` written for an earlier release (`[github.project.status_mapping]`, `[github.issues.rules]`) is converted in place:
 
@@ -109,7 +109,7 @@ tools config migrate --dry-run   # prints the migrated file
 tools config migrate             # writes it; comments are kept, a second run changes nothing
 ```
 
-`membership = false` together with `parent = false` selects `builtin:tools`, otherwise `builtin:cosmo`; `area_prefixes` and `milestone_format` become params; with `priority` or `effort` off (the old default) a `triaged` fact is written that keeps the relaxed gate, because `builtin:cosmo` alone requires both. `[github.issues.rules]` stays until the issue audit moves to the workflow. A `status_mapping` that renames board columns cannot be migrated: rename the columns on the board to the `statuses` names.
+`membership = false` together with `parent = false` selects `builtin:tools`, otherwise `builtin:cosmo`; `area_prefixes` and `milestone_format` become params; with `priority` or `effort` off (the old default) a `triaged` fact is written that keeps the relaxed gate, because `builtin:cosmo` alone requires both. Every toggle that was `false` becomes a `[[workflow.audit]]` shadow with `when = 'false'` for the preset rules it switched (`priority`/`effort` off shadow the `builtin:cosmo` triage gaps), and `[github.issues.rules]` is removed. A `status_mapping` that renames board columns cannot be migrated: rename the columns on the board to the `statuses` names.
 
 ### Per-Repository Overrides
 

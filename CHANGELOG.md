@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Breaking
+
+- `tools issues check` runs the `[[workflow.audit]]` rules of `[workflow]` (`id`, `when`, a `message` with `{cel}` holes, optional `each`) through the workflow engine, and `tools issues check --explain <issue>` prints one issue's audit trace. `[github.issues.rules]` is removed and fails to load (`tools config migrate` turns each `false` toggle into a `when = 'false'` shadow and drops the table), `--no-parent` and `--no-membership` are gone, and `issues check` now needs a `[workflow]` block. `builtin:cosmo` also reports the triage gaps of open cards (`no-priority`, `no-effort`, `effort-over-limit`), and an issue whose parent cannot be read is reported as frozen instead of skipped (#59, #166)
+
 ### Added
 
 - `tools --version` (and `-V`) prints the version, then the build commit, target and enabled cargo features; the composite action checks the installed binary's version against the resolved one and fails on a mismatch (skipping, with a warning, a release too old to report one), and the `action-test` job asserts it (#108, #160)
