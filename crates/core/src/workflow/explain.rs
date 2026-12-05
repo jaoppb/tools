@@ -6,7 +6,7 @@ use cel::Value;
 
 use crate::domain::{IssueNumber, StatusName};
 use crate::workflow::config::RuleId;
-use crate::workflow::engine::Violation;
+use crate::workflow::engine::{LabelChange, Violation};
 
 /// What happened to one rule for one issue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +26,10 @@ pub enum RuleResult {
 pub(crate) struct RuleTrace {
     pub(crate) id: RuleId,
     pub(crate) when: String,
-    pub(crate) set: String,
+    /// What the rule does when it fires, as written: `set X`, `labels +a -b`.
+    pub(crate) action: String,
+    /// Whether the rule has a `set`: only those decide the status.
+    pub(crate) sets: bool,
     pub(crate) result: RuleResult,
 }
 
@@ -38,6 +41,7 @@ pub struct Explain {
     pub(crate) destination: StatusName,
     pub(crate) facts: Vec<(String, Value)>,
     pub(crate) rules: Vec<RuleTrace>,
+    pub(crate) labels: Option<LabelChange>,
     pub(crate) violation: Option<Violation>,
 }
 
@@ -66,6 +70,9 @@ impl fmt::Display for Explain {
         for (name, value) in &self.facts {
             writeln!(out, "  {name} = {}", show(value))?;
         }
+        if let Some(change) = &self.labels {
+            writeln!(out, "labels: {change}")?;
+        }
         writeln!(out, "rules:")?;
         for rule in &self.rules {
             let mark = match &rule.result {
@@ -74,7 +81,11 @@ impl fmt::Display for Explain {
                 RuleResult::Error(_) => "ERROR      ".to_owned(),
                 RuleResult::NotReached => "not reached".to_owned(),
             };
-            write!(out, "  [{mark}] {}: {} => {}", rule.id, rule.when, rule.set)?;
+            write!(
+                out,
+                "  [{mark}] {}: {} => {}",
+                rule.id, rule.when, rule.action
+            )?;
             if let RuleResult::Error(message) = &rule.result {
                 write!(out, " ({message})")?;
             }

@@ -132,6 +132,13 @@ impl ProjectState for BrokenProject {
             reason: "read only".to_owned(),
         })
     }
+
+    fn set_labels(&mut self, number: IssueNumber, _labels: &[String]) -> Result<(), SyncError> {
+        Err(SyncError::Labels {
+            number,
+            reason: "read only".to_owned(),
+        })
+    }
 }
 
 #[test]

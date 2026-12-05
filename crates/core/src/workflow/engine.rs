@@ -42,6 +42,15 @@ pub enum Violation {
         /// The interpreter's message.
         message: String,
     },
+    /// Matching rules add and remove the same label of one issue.
+    LabelConflict {
+        /// The label.
+        label: String,
+        /// The rule that adds it.
+        adder: String,
+        /// The rule that removes it.
+        remover: String,
+    },
     /// The interpreter panicked while evaluating a fact or a `when`: a bug of
     /// the interpreter, contained to this issue.
     Panic {
@@ -59,6 +68,14 @@ impl fmt::Display for Violation {
             Self::ParentUnreadable { parent, error } => {
                 write!(out, "parent {parent} cannot be read: {error}")
             }
+            Self::LabelConflict {
+                label,
+                adder,
+                remover,
+            } => write!(
+                out,
+                "rule {adder:?} adds label {label:?} and rule {remover:?} removes it"
+            ),
             Self::ParentFrozen { parent } => write!(out, "parent {parent} is frozen"),
             Self::Eval { origin, message } => write!(out, "{origin} failed: {message}"),
             Self::Panic { origin, message } => {
@@ -66,6 +83,63 @@ impl fmt::Display for Violation {
             }
         }
     }
+}
+
+/// The label changes a run makes to one card: only the labels that differ from
+/// its current ones (adding a present label or removing an absent one is no
+/// change).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LabelChange {
+    added: Vec<String>,
+    removed: Vec<String>,
+    rules: Vec<RuleId>,
+    result: Vec<String>,
+}
+
+impl LabelChange {
+    /// Labels the card gets.
+    #[must_use]
+    pub fn added(&self) -> &[String] {
+        &self.added
+    }
+
+    /// Labels the card loses.
+    #[must_use]
+    pub fn removed(&self) -> &[String] {
+        &self.removed
+    }
+
+    /// The rules that matched and act on labels.
+    #[must_use]
+    pub fn rules(&self) -> &[RuleId] {
+        &self.rules
+    }
+
+    /// The card's labels after the change.
+    #[must_use]
+    pub fn result(&self) -> &[String] {
+        &self.result
+    }
+
+    /// Whether nothing changes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty()
+    }
+}
+
+impl fmt::Display for LabelChange {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts: Vec<String> = self.added.iter().map(|label| format!("+{label}")).collect();
+        parts.extend(self.removed.iter().map(|label| format!("-{label}")));
+        let rules: Vec<&str> = self.rules.iter().map(RuleId::as_str).collect();
+        write!(out, "{} ({})", parts.join(" "), rules.join(", "))
+    }
+}
+
+/// GitHub compares label names without regard to case.
+fn contains(labels: &[String], name: &str) -> bool {
+    labels.iter().any(|label| label.eq_ignore_ascii_case(name))
 }
 
 /// What a run does with one card. Diagnostics (the trace) are separate: see
@@ -124,8 +198,15 @@ impl Decision {
         self.explain
             .rules
             .iter()
-            .find(|rule| rule.result == RuleResult::Fired)
+            .find(|rule| rule.result == RuleResult::Fired && rule.sets)
             .map(|rule| &rule.id)
+    }
+
+    /// The label changes of this card, `None` when there are none (or the card
+    /// is frozen).
+    #[must_use]
+    pub const fn labels(&self) -> Option<&LabelChange> {
+        self.explain.labels.as_ref()
     }
 
     /// What the run does with this card.
@@ -493,13 +574,19 @@ impl<'a> Run<'a> {
             return self.frozen(subject, current, violation, partial);
         }
         let (rules, outcome) = self.eval_rules(&context);
-        let set = match outcome {
-            Ok(rule) => rule.map(|rule| &rule.set),
+        let matched = match outcome {
+            Ok(matched) => matched,
             Err(violation) => {
                 return self.frozen(subject, current, violation, Partial { facts, rules });
             }
         };
-        let next = match set {
+        let labels = match label_change(&matched.labelling, &subject.labels) {
+            Ok(labels) => labels,
+            Err(violation) => {
+                return self.frozen(subject, current, violation, Partial { facts, rules });
+            }
+        };
+        let next = match matched.status.and_then(|rule| rule.set.as_ref()) {
             Some(Set::Status(status)) => status.clone(),
             _ => current.clone(),
         };
@@ -514,7 +601,14 @@ impl<'a> Run<'a> {
         map.insert("next".to_owned(), Value::from(next.as_str()));
         Node {
             value: map.into(),
-            decision: decision(subject, current, &next, Partial { facts, rules }, None),
+            decision: decision(
+                subject,
+                current,
+                &next,
+                Partial { facts, rules },
+                labels,
+                None,
+            ),
             audit,
             audit_failure,
         }
@@ -553,12 +647,13 @@ impl<'a> Run<'a> {
         (facts, None)
     }
 
-    /// Evaluates rules in order until one fires or fails. Returns every
-    /// rule's trace and the rule that fired, if any.
+    /// Evaluates the rules in order. The first firing rule with a `set` decides
+    /// the status; once it has, only rules with `labels` are still evaluated,
+    /// because every firing rule's labels apply. Stops at the first failure.
     fn eval_rules(
         &self,
         context: &Context<'_, '_>,
-    ) -> (Vec<RuleTrace>, Result<Option<&Rule>, Violation>) {
+    ) -> (Vec<RuleTrace>, Result<Matched<'_>, Violation>) {
         let mut traces: Vec<RuleTrace> = self
             .workflow
             .rules
@@ -566,15 +661,26 @@ impl<'a> Run<'a> {
             .map(|rule| RuleTrace {
                 id: rule.id.clone(),
                 when: rule.when.source().to_owned(),
-                set: rule.set.to_string(),
+                action: describe(rule),
+                sets: rule.set.is_some(),
                 result: RuleResult::NotReached,
             })
             .collect();
+        let mut matched = Matched::default();
         for (rule, trace) in self.workflow.rules.iter().zip(&mut traces) {
+            if matched.status.is_some() && rule.labels.is_none() {
+                continue;
+            }
             let failure = match execute(rule.when.program(), context) {
                 Ok(Value::Bool(true)) => {
                     trace.result = RuleResult::Fired;
-                    return (traces, Ok(Some(rule)));
+                    if rule.set.is_some() && matched.status.is_none() {
+                        matched.status = Some(rule);
+                    }
+                    if rule.labels.is_some() {
+                        matched.labelling.push(rule);
+                    }
+                    continue;
                 }
                 Ok(Value::Bool(false)) => {
                     trace.result = RuleResult::NotMatched;
@@ -587,7 +693,7 @@ impl<'a> Run<'a> {
             let violation = failure.violation(format!("rule {:?}", rule.id.as_str()));
             return (traces, Err(violation));
         }
-        (traces, Ok(None))
+        (traces, Ok(matched))
     }
 
     /// A node that changes nothing: `next` is the current status.
@@ -608,11 +714,90 @@ impl<'a> Run<'a> {
         };
         Node {
             value: map.into(),
-            decision: decision(subject, current, current, partial, Some(violation)),
+            decision: decision(subject, current, current, partial, None, Some(violation)),
             audit,
             audit_failure: None,
         }
     }
+}
+
+/// The rules that matched one issue.
+#[derive(Default)]
+struct Matched<'a> {
+    /// The first matching rule with a `set`.
+    status: Option<&'a Rule>,
+    /// Every matching rule with `labels`, in order.
+    labelling: Vec<&'a Rule>,
+}
+
+/// `set X` and `labels +a -b`, as the rule is written.
+fn describe(rule: &Rule) -> String {
+    let mut parts = Vec::new();
+    if let Some(set) = &rule.set {
+        parts.push(format!("set {set}"));
+    }
+    if let Some(action) = &rule.labels {
+        let changes: Vec<String> = action
+            .add
+            .iter()
+            .map(|label| format!("+{label}"))
+            .chain(action.remove.iter().map(|label| format!("-{label}")))
+            .collect();
+        parts.push(format!("labels {}", changes.join(" ")));
+    }
+    parts.join(", ")
+}
+
+/// What the matching rules change on an issue that has `current` labels.
+/// `None` when nothing differs; a violation when one rule adds what another
+/// removes.
+fn label_change(rules: &[&Rule], current: &[String]) -> Result<Option<LabelChange>, Violation> {
+    let mut change = LabelChange::default();
+    let mut adders: Vec<(&str, &str)> = Vec::new();
+    let mut removers: Vec<(&str, &str)> = Vec::new();
+    for rule in rules {
+        let Some(action) = &rule.labels else { continue };
+        adders.extend(
+            action
+                .add
+                .iter()
+                .map(|label| (label.as_str(), rule.id.as_str())),
+        );
+        removers.extend(
+            action
+                .remove
+                .iter()
+                .map(|label| (label.as_str(), rule.id.as_str())),
+        );
+    }
+    for (label, adder) in &adders {
+        if let Some((_, remover)) = removers
+            .iter()
+            .find(|(gone, _)| gone.eq_ignore_ascii_case(label))
+        {
+            return Err(Violation::LabelConflict {
+                label: (*label).to_owned(),
+                adder: (*adder).to_owned(),
+                remover: (*remover).to_owned(),
+            });
+        }
+        if !contains(current, label) && !contains(&change.added, label) {
+            change.added.push((*label).to_owned());
+        }
+    }
+    for (label, _) in &removers {
+        if contains(current, label) && !contains(&change.removed, label) {
+            change.removed.push((*label).to_owned());
+        }
+    }
+    change.rules = rules.iter().map(|rule| rule.id.clone()).collect();
+    change.result = current
+        .iter()
+        .filter(|label| !contains(&change.removed, label))
+        .cloned()
+        .chain(change.added.iter().cloned())
+        .collect();
+    Ok((!change.is_empty()).then_some(change))
 }
 
 /// The trace of an audit rule that was not evaluated.
@@ -758,6 +943,7 @@ fn decision(
     current: &StatusName,
     destination: &StatusName,
     partial: Partial,
+    labels: Option<LabelChange>,
     violation: Option<Violation>,
 ) -> Decision {
     Decision {
@@ -767,6 +953,7 @@ fn decision(
             destination: destination.clone(),
             facts: partial.facts,
             rules: partial.rules,
+            labels,
             violation,
         },
     }
@@ -939,7 +1126,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            outcome.map(|rule| rule.map(|rule| rule.id.to_string())),
+            outcome.map(|matched| matched.status.map(|rule| rule.id.to_string())),
             Err(Violation::Panic {
                 origin: "rule \"second\"".to_owned(),
                 message: "boom".to_owned(),
