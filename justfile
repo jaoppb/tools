@@ -13,12 +13,11 @@ default:
 setup:
     lefthook install
 
-# Run workspace checks, lints, and test suite
+# Run workspace checks, lints, and test suite. The CI jobs run these recipes in parallel (.github/workflows/ci.yml); clippy in `lint` type-checks the workspace, so there is no separate `cargo check`
 check:
     just fmt-check
-    cargo check --workspace
     just lint
-    cargo test --workspace
+    just test
     just check-features
     just workflows-check
 
@@ -27,6 +26,10 @@ workflows-check:
     actionlint
     shellcheck scripts/release-notes-links.sh scripts/tests/release-notes-links.test.sh
     scripts/tests/release-notes-links.test.sh
+
+# Run the workspace tests
+test:
+    cargo test --workspace
 
 # Check Rust formatting
 fmt-check:

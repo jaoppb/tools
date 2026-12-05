@@ -25,3 +25,13 @@ thiserror = "2.0.21"
 toml = "0.8.23"
 toml_edit = "0.22.27"
 tools-core = { path = "crates/core" }
+
+# Debug information dominates the size of dev and test artifacts and the time to link them. Keep
+# line tables (panics and backtraces still name files and lines) and drop variable information,
+# and drop it entirely for dependencies. Debugging a variable locally:
+# CARGO_PROFILE_DEV_DEBUG=2 cargo test (sccache and CI never need it).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

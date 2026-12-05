@@ -81,7 +81,7 @@ bypass_actors = []
 deletion = true
 non_fast_forward = true
 pull_request = { allowed_merge_methods = ["merge"], required_approving_review_count = 0, dismiss_stale_reviews_on_push = true }
-required_status_checks = { strict = true, checks = ["Workspace Check & Test", "Audit Issue Workflow Rules", "Flake Check"] }
+required_status_checks = { strict = true, checks = ["Format & Lint", "Workspace Tests", "Workflow Lint", "Audit Issue Workflow Rules", "Flake Check"] }
 
 [github.issue_templates]
 require_label = true

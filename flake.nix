@@ -57,7 +57,7 @@
           touch $out
         '';
 
-        devShells.default = pkgs.mkShell {
+        devShells.default = pkgs.mkShell ({
           packages = with pkgs; [
             cargo
             rustc
@@ -73,14 +73,20 @@
             shellcheck
             git
             sccache
-          ];
+          ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.mold;
           # Checked by the justfile's `_devshell` guard: recipes run only with this toolchain.
           TOOLS_DEVSHELL = "1";
           # Compiled crates are shared across worktrees and `just check-features` builds. Only the
           # devShell has it: `packages.tools` and the checks build in the sandbox without it. Opt
           # out with `RUSTC_WRAPPER=` (see CONTRIBUTING.md "Build cache (sccache)").
           RUSTC_WRAPPER = "sccache";
-        };
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # Link test and tool binaries with mold through the gcc driver of the devShell. It is
+          # set here, not in a committed .cargo/config.toml: that file would also reach
+          # `action.yml` build-from-source (a plain rustup runner without mold) and the sandbox
+          # builds of `packages.tools`. The variable name is the target triple, upper-cased.
+          "CARGO_TARGET_${pkgs.lib.toUpper (builtins.replaceStrings [ "-" ] [ "_" ] pkgs.stdenv.hostPlatform.rust.rustcTarget)}_RUSTFLAGS" = "-C link-arg=-fuse-ld=mold";
+        });
       }
     );
 }
