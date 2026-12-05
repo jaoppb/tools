@@ -39,7 +39,7 @@ This repository enforces strict issue hygiene and commit conventions as document
 
 ### Prerequisites
 
-- **[Nix](https://nixos.org/) with flakes enabled (required):** the `flake.nix` devShell provides the Rust toolchain, `just`, Lefthook and the GitHub CLI (`gh`), the workflow linters (`actionlint`, `shellcheck`), and `python3` for `scripts/release-tag.sh` at the versions pinned by `flake.lock`. CI runs every `just` job in the same devShell, so `just check` means the same thing locally and in CI. Every `just` recipe fails outside it; only `just --list` works anywhere.
+- **[Nix](https://nixos.org/) with flakes enabled (required):** the `flake.nix` devShell provides the Rust toolchain, `just`, Lefthook and the GitHub CLI (`gh`) and the workflow linters (`actionlint`, `shellcheck`) at the versions pinned by `flake.lock`. CI runs every `just` job in the same devShell, so `just check` means the same thing locally and in CI. Every `just` recipe fails outside it; only `just --list` works anywhere.
 - *(Optional)* **[direnv](https://direnv.net/):** enters the devShell automatically through `.envrc` (`direnv allow`).
 
 ### Initial Setup
@@ -162,7 +162,7 @@ Releases never touch `main` directly:
 2. From an up-to-date `main`, run `just bump-version <major|minor|patch|X.Y.Z> --issue <n>` (add `--dry-run` to preview the version, branch, and PR text without changing anything). It needs an authenticated `gh`, creates `chore/<n>`, commits `chore: bump version to X.Y.Z (#n)`, pushes the branch, and opens the PR.
    The script also rotates the `Unreleased` section of `CHANGELOG.md` into `## [X.Y.Z] - <date>` and stages it with the version files. It refuses an empty section and a leftover `TODO(bump)` line; resolve those on `main` first. The `Release` workflow publishes that section as the GitHub release notes.
    Before pushing, it runs `just check` and `just issues-check` on the bump commit (a failure switches back to `main` and deletes the branch), then pushes with `--no-verify`, since the `pre-push` hook would only repeat `just check`. A failed push and a failed PR creation are reported separately, each quoting the error from `git` or `gh` and the command to retry.
-3. Merge the PR with a merge commit. The `Tag Release` workflow then tags the merge commit `vX.Y.Z` and calls the `Release` workflow, which validates the tag against the `Cargo.toml` version and publishes the GitHub Release with binaries. Pushing a `vX.Y.Z` tag by hand still triggers `Release` directly.
+3. Merge the PR with a merge commit. The `Tag Release` workflow then tags the merge commit `vX.Y.Z` (with `tools release tag push`, through `actions/release-tag`) and calls the `Release` workflow, which validates the tag against the `Cargo.toml` version (`tools release check --tag`) and publishes the GitHub Release with binaries. A release candidate version `X.Y.Z-rc.N` is tagged `vX.Y.Z-rc.N` the same way, as a pre-release. Pushing a `vX.Y.Z` tag by hand still triggers `Release` directly.
 
 **Long `pre-push` hooks.** Git opens the connection to the remote before it runs the `pre-push` hook, and `just check` on a cold cache can take long enough (about 15 minutes) for an idle SSH connection to drop, so the push fails after the hook passes. For such a push, keep the connection alive:
 
@@ -172,15 +172,15 @@ GIT_SSH_COMMAND="ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=60" git pu
 
 or set `ServerAliveInterval 30` and `ServerAliveCountMax 60` for `github.com` in `~/.ssh/config`.
 
-`Tag Release` tags a push to `main` only when that push changed `[workspace.package].version`. A later `Cargo.toml` change that keeps the version never tags, even when the tag is missing: the run logs a notice naming the missing tag. A push it cannot compare (a new branch, or rewritten history) logs a warning and tags nothing.
+`Tag Release` tags a push to `main` only when that push changed the `[release]` version (`[workspace.package].version` here). A later `Cargo.toml` change that keeps the version never tags, even when the tag is missing: the run logs a notice naming the missing tag. A push it cannot compare (a new branch, or rewritten history) logs a warning and tags nothing.
 
 **Recovery.** When a bump was merged but never tagged or released (its run failed or was cancelled), run `Tag Release` by hand (Actions → Tag Release → Run workflow, or `gh workflow run tag-release.yml -f tag=vX.Y.Z -f ref=<merge commit>`):
 
-- **Tag missing:** it creates `vX.Y.Z` at `ref` (default: the commit the run uses, the head of the branch you run it from) after checking that `Cargo.toml` there has version `X.Y.Z`, then calls `Release`. Give the bump's merge commit as `ref` when `main` has moved on since.
+- **Tag missing:** it creates `vX.Y.Z` at `ref` (default: the commit the run uses, the head of the branch you run it from) after checking that `Cargo.toml` there has version `X.Y.Z`, then calls `Release`. The same works locally: `tools release tag dispatch vX.Y.Z <merge commit>` (add `--dry-run` to see what it would do) tags as your git identity and pushes the tag, but does not run `Release`. Give the bump's merge commit as `ref` when `main` has moved on since.
 - **Tag present:** it releases the tag as it is; leave `ref` empty or give the tag's commit. It never moves or recreates a tag, so a tag on the wrong commit must be deleted by hand first.
 - `Release` replaces an existing GitHub Release for the tag (the tag stays) and uploads every binary again, so re-running is safe. "Re-run failed jobs" on the original run still works when only part of `Release` failed.
 
-`scripts/release-tag.sh` holds this logic; `just workflows-check` lints the workflows and runs its tests.
+`tools release tag` (`crates/cli/src/release/tag.rs`) holds this logic and `crates/cli/tests/release_tag.rs` tests it; `just workflows-check` lints the workflows.
 
 ---
 
@@ -194,7 +194,7 @@ or set `ServerAliveInterval 30` and `ServerAliveCountMax 60` for `github.com` in
 4. **Create the patch milestone first.** The milestone must exist on GitHub before the `main` PR that declares it can merge. `main`'s required checks apply to admins too, so "merge, then sync" fails while any required audit is red: create the milestone (`gh api repos/<owner>/<repo>/milestones`, same title, description and state as `tools.toml`), re-run the checks, merge, then run `just milestones-sync` from `main` to confirm it reports in sync. Closing it after the release is the reverse: `repo-check` is not required on `main`, so the closing PR merges and the sync closes it live, and only then is `tools.toml` re-copied to the maintenance branch.
 5. **Backport one fix per PR.** `git cherry-pick -x -m 1 <merge sha>` onto a branch named `<type>/<issue>-v<major>.<minor>`, targeting the maintenance branch, with `Refs #<original issue>` (closing keywords do not fire on a non-default base). A `CHANGELOG.md` conflict resolves to `### Fixed` plus the bullet text as on `main`.
 6. **Bump by hand.** `just bump-version` opens its PR against `main`, so do what it does: change `[workspace.package].version` with the same `sed`, run `cargo check --workspace`, run `scripts/rotate-changelog.sh`, and add the migration guide (`docs/migrations/<version>.md`). Close the bump issue by hand, for the same non-default-base reason.
-7. **Tag.** Run `Tag Release` by hand on the maintenance branch with an explicit `ref=<bump merge sha>` (`gh workflow run tag-release.yml --ref release/v0.3 -f tag=v0.3.1 -f ref=<sha>`). Never move a tag: fix forward with the next patch.
+7. **Tag.** Run `Tag Release` by hand on the maintenance branch with an explicit `ref=<bump merge sha>` (`gh workflow run tag-release.yml --ref release/v0.3 -f tag=v0.3.1 -f ref=<sha>`); it runs that branch's copy of the workflow. Locally, `tools release tag dispatch v0.3.1 <sha>` from a binary that has it creates and pushes the same tag (then run `Tag Release` to release it). Never move a tag: fix forward with the next patch.
 8. **Reconcile `main`.** After the tag, `main` gets the `## [X.Y.Z]` `CHANGELOG.md` section (bullets moved out of `Unreleased`, the migration guide copied, `[Unreleased]` still comparing from the last minor) and the milestone close.
 9. **Freeze it.** When the next minor ships, remove the branch's ref from the ruleset `include` (same `tools.toml` change and `tools repo sync --rulesets` from `main`), so no patch of an older line ever becomes the GitHub "latest" release.
 
@@ -210,7 +210,7 @@ Use `just` recipes to validate changes before pushing:
 # Workspace lints, formatting, unit tests, the partial feature builds, and workflows-check
 just check
 
-# actionlint over .github/workflows, and shellcheck plus tests for scripts/release-tag.sh
+# actionlint over .github/workflows, and shellcheck plus tests for the release scripts
 just workflows-check
 
 # Each cargo feature group (issues, repo, project, changelog, actions) alone, and none

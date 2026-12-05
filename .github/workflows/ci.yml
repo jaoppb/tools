@@ -197,3 +197,61 @@ jobs:
           tools issues check --help
           tools repo check --help
           tools project check --help
+
+  # Exercises actions/release-tag as a consumer would call it, in dry-run mode so nothing is
+  # tagged: the push path compares this run's commit with the one before it, and the dispatch path
+  # checks the version's tag. Not a required check. Builds tools from this checkout until it is
+  # pinned to a released binary (#177).
+  release-tag-dry-run:
+    name: Release Tag Action (dry run)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Both action calls build tools from source: a shared target directory builds it once.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      # Full history: the push path reads the version at the commit before this one.
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Push path (dry run)
+        id: push
+        uses: ./actions/release-tag
+        with:
+          mode: push
+          before: ${{ github.event.pull_request.base.sha || github.event.before }}
+          after: ${{ github.sha }}
+          dry-run: 'true'
+          build-from-source: 'true'
+
+      - name: Read the version's tag
+        id: check
+        run: tools release check
+
+      - name: Dispatch path (dry run)
+        id: dispatch
+        uses: ./actions/release-tag
+        with:
+          mode: dispatch
+          tag: ${{ steps.check.outputs.tag }}
+          dry-run: 'true'
+          build-from-source: 'true'
+
+      - name: Assert a dry run writes no outputs
+        env:
+          PUSH_TAG: ${{ steps.push.outputs.tag }}
+          DISPATCH_TAG: ${{ steps.dispatch.outputs.tag }}
+        run: |
+          if [ -n "$PUSH_TAG$DISPATCH_TAG" ]; then
+            echo "::error::a dry run wrote tag outputs ('$PUSH_TAG', '$DISPATCH_TAG')"
+            exit 1
+          fi

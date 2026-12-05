@@ -127,6 +127,8 @@ tools actions check --workflows <DIR>     # other directories than .github/workf
 ```bash
 tools release check                       # print the version, its tag and whether origin has that tag
 tools release check --tag v1.2.3          # offline: exit 1 unless v1.2.3 is the version's release tag
+tools release tag push <before> <after>   # tag <after> when the push changed the version (never moves a tag)
+tools release tag dispatch <tag> [<ref>]  # recovery: create <tag> at <ref> (default HEAD), or release it as it is
 ```
 
 `tools project` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
@@ -271,9 +273,11 @@ source = "builtin:cargo"             # or builtin:npm, builtin:pnpm, builtin:yar
 | `builtin:pnpm` | `package.json` | `json` | `version` | _(none: `pnpm-lock.yaml` does not record it)_ |
 | `builtin:yarn` | `package.json` | `json` | `version` | _(none: `yarn.lock` does not record it)_ |
 
-Without `source`, `file`, `format` and `key` are required, so any manager whose manifest is TOML or JSON works without a preset (for example `file = "pyproject.toml"`, `format = "toml"`, `key = "project.version"`, `lock = "uv lock"`). A key path walks tables or objects from the top level, so a `"version"` under `dependencies` is never read; the first candidate present must hold a string. Writing the version (by the release verbs that bump it) changes only that value: comments, layout and key order stay. Only a plain `X.Y.Z` version is ever tagged. One manifest per repository: workspaces that version packages separately are not supported. Unknown keys fail to load.
+Without `source`, `file`, `format` and `key` are required, so any manager whose manifest is TOML or JSON works without a preset (for example `file = "pyproject.toml"`, `format = "toml"`, `key = "project.version"`, `lock = "uv lock"`). A key path walks tables or objects from the top level, so a `"version"` under `dependencies` is never read; the first candidate present must hold a string. Writing the version (by the release verbs that bump it) changes only that value: comments, layout and key order stay. Only a release version is ever tagged: `X.Y.Z`, or the release candidate `X.Y.Z-rc.N` (`N` at least 1, no leading zero), released as a pre-release. One manifest per repository: workspaces that version packages separately are not supported. Unknown keys fail to load.
 
-`tools release check` reads the manifest next to `tools.toml` and asks `origin` for the tag with `git ls-remote` (a local tag does not count); `--tag` compares offline. Inside GitHub Actions (`GITHUB_ACTIONS=true`) messages are `::notice::`/`::error::` workflow commands and the outputs `version`, `tag` and `tag-exists` are appended to `$GITHUB_OUTPUT`; elsewhere they are `key=value` lines on standard output.
+`tools release check` reads the manifest next to `tools.toml` and asks `origin` for the tag with `git ls-remote` (a local tag does not count); `--tag` compares offline. Inside GitHub Actions (`GITHUB_ACTIONS=true`) messages are `::notice::`/`::error::` workflow commands and the outputs `version`, `tag`, `tag-exists` and (for a release version) `prerelease` are appended to `$GITHUB_OUTPUT`; elsewhere they are `key=value` lines on standard output.
+
+`tools release tag` creates and pushes the annotated release tag (by `github-actions[bot]` inside GitHub Actions, by your git identity elsewhere), reading the version at each commit with `git show`, so the compared commits must be fetched. It outputs `tag` and `prerelease` only when a release should run, and nothing with `--dry-run`; it exits 1 when it refuses and 2 when it cannot complete. The `jaoppb/tools/actions/release-tag` action runs it in a workflow: see [Release tagging](docs/multi-repo-onboarding.md#release-tagging-jaoppbtoolsactionsrelease-tag).
 
 ---
 
@@ -307,7 +311,7 @@ Workspace recipes are managed with `just`:
 | `just check` | Runs formatting checks, workspace type-check, Clippy lints, unit tests, the feature builds, and `workflows-check` | `just check` |
 | `just fmt-check` | Checks Rust formatting; part of `just check` and the pre-commit hook | `just fmt-check` |
 | `just lint` | Runs Clippy on the workspace, denying warnings; part of `just check` and the pre-commit hook | `just lint` |
-| `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests `scripts/release-tag.sh`; part of `just check` | `just workflows-check` |
+| `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests the release scripts; part of `just check` | `just workflows-check` |
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
 | `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |

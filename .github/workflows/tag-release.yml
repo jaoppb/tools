@@ -1,11 +1,13 @@
 name: Tag Release
 
 # A merged version bump (see scripts/bump-version.sh) changes the workspace version on
-# main. This workflow tags that commit and publishes the release. scripts/release-tag.sh
-# tags only when the push itself changed [workspace.package].version, so a later unrelated
-# Cargo.toml change never releases under a version an earlier commit bumped.
+# main. This workflow tags that commit and publishes the release. `tools release tag push`
+# (through actions/release-tag) tags only when the push itself changed the [release] version,
+# so a later unrelated Cargo.toml change never releases under a version an earlier commit
+# bumped. A release candidate (X.Y.Z-rc.N) is tagged too, as a pre-release.
 # workflow_dispatch is the recovery path: it tags and releases exactly the requested ref.
 # Tags pushed with GITHUB_TOKEN do not trigger release.yml, so it is called directly.
+# tools builds from this checkout (self-hosting) until it is pinned to a released binary (#177).
 
 on:
   push:
@@ -16,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (vX.Y.Z). Created at ref when missing; released as it is when it exists.
+        description: Release tag (vX.Y.Z or vX.Y.Z-rc.N). Created at ref when missing; released as it is when it exists.
         required: true
         type: string
       ref:
@@ -38,6 +40,7 @@ jobs:
       group: tag-release
     outputs:
       tag: ${{ steps.push.outputs.tag || steps.dispatch.outputs.tag }}
+      prerelease: ${{ steps.push.outputs.prerelease || steps.dispatch.outputs.prerelease }}
     steps:
       # Full history: the push path compares with the commit before the push and the
       # dispatch path may tag an older ref.
@@ -49,19 +52,22 @@ jobs:
       - name: Tag a version bump pushed to main
         id: push
         if: github.event_name == 'push'
-        env:
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.sha }}
-        run: scripts/release-tag.sh push "${BEFORE}" "${AFTER}"
+        uses: ./actions/release-tag
+        with:
+          mode: push
+          before: ${{ github.event.before }}
+          after: ${{ github.sha }}
+          build-from-source: 'true'
 
       - name: Tag or verify the requested release
         id: dispatch
         if: github.event_name == 'workflow_dispatch'
-        env:
-          TAG: ${{ inputs.tag }}
-          REF: ${{ inputs.ref }}
-          DEFAULT_REF: ${{ github.sha }}
-        run: scripts/release-tag.sh dispatch "${TAG}" "${REF}" "${DEFAULT_REF}"
+        uses: ./actions/release-tag
+        with:
+          mode: dispatch
+          tag: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
+          build-from-source: 'true'
 
   release:
     name: Release
