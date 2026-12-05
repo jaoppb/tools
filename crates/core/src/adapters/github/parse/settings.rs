@@ -312,13 +312,13 @@ pub fn parse_repository_id(json: &str) -> Result<String, GhError> {
 
 #[derive(Debug, Deserialize)]
 struct Account {
-    id: u64,
     #[serde(rename = "type")]
     kind: String,
 }
 
-/// Where the REST API puts an owner's Projects: `users/<numeric id>` for a user,
-/// `orgs/<login>` for an organization, read from `GET users/<login>`.
+/// Where the REST API puts an owner's Projects: `users/<login>` for a user, `orgs/<login>` for an
+/// organization, read from `GET users/<login>`. (The docs name the user segment `user_id`, but
+/// the API answers 404 for the numeric id and serves the login.)
 ///
 /// # Errors
 ///
@@ -328,7 +328,7 @@ pub fn parse_projects_owner(json: &str, login: &str) -> Result<String, GhError> 
     Ok(if account.kind == "Organization" {
         format!("orgs/{login}")
     } else {
-        format!("users/{}", account.id)
+        format!("users/{login}")
     })
 }
 
@@ -405,7 +405,7 @@ mod tests {
     fn the_projects_owner_is_a_user_id_or_an_organization_login() {
         assert_eq!(
             parse_projects_owner(r#"{"id":61594402,"type":"User"}"#, "jaoppb").expect("parses"),
-            "users/61594402"
+            "users/jaoppb"
         );
         assert_eq!(
             parse_projects_owner(r#"{"id":7,"type":"Organization"}"#, "acme").expect("parses"),
