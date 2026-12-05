@@ -386,6 +386,18 @@ jobs:
 | `repo-args` | Extra CLI flags passed to `tools repo check` | `""` |
 | `project-args` | Extra CLI flags passed to `tools project cards check` and `tools project cards sync` | `""` |
 
+### Install only (`jaoppb/tools/actions/setup`)
+
+`jaoppb/tools/actions/setup@<ref>` installs `tools` and puts it on `PATH`, without running a command. It takes `version`, `install-dir`, `repo`, `build-from-source`, `github-token` and `cache` as above and outputs `installed-version` and `tools-dir`. The root action `jaoppb/tools` and `actions/release-tag` run the same install scripts (`actions/setup/install-tools.sh`, `actions/setup/verify-version.sh`), so the three install identically; use `actions/setup` when you only need the binary.
+
+```yaml
+      - name: Setup Tools CLI
+        uses: jaoppb/tools/actions/setup@v0.4.0
+        with:
+          version: 'v0.4.0'
+      - run: tools repo check
+```
+
 ### Release tagging (`jaoppb/tools/actions/release-tag`)
 
 `actions/release-tag` runs `tools release tag` in a workflow: tag the version when a push to the release branch bumps it, and tag or re-release by hand (`workflow_dispatch`) as recovery. The repository needs a `[release]` table. Pinned to a release tag (`@v0.4.0`, `@v0.4.0-rc.1`), the action installs that release's binary; at another ref it installs the latest release unless `version` is given. Tags pushed with `GITHUB_TOKEN` do not trigger other workflows, so call your release job from the same workflow with the `tag` output:
@@ -480,7 +492,7 @@ nix run github:jaoppb/tools -- repo check
 You can also install the binary directly via the installation script:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/jaoppb/tools/main/scripts/install-tools.sh | bash
+curl -sSL https://raw.githubusercontent.com/jaoppb/tools/main/actions/setup/install-tools.sh | bash
 ```
 
 Or build from source using Cargo (requires a Rust toolchain):

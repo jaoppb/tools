@@ -426,6 +426,8 @@ Release binaries are named `tools-<tag>-<target>`, so `version` must name a rele
           github-token: ${{ secrets.PROJECT_TOKEN }}
 ```
 
+To only install the binary, without running a command, use `jaoppb/tools/actions/setup@<ref>` (inputs `version`, `install-dir`, `repo`, `build-from-source`, `github-token`, `cache`); the root action and `actions/release-tag` run its install scripts.
+
 ### Binary Releases & Installation Script
 
 Pre-compiled binaries for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `apple-silicon`), and Windows (`x86_64`) are published with SHA256 checksums on [GitHub Releases](https://github.com/jaoppb/tools/releases).
@@ -433,14 +435,14 @@ Pre-compiled binaries for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `apple-s
 Install directly via curl:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/jaoppb/tools/main/scripts/install-tools.sh | bash
+curl -sSL https://raw.githubusercontent.com/jaoppb/tools/main/actions/setup/install-tools.sh | bash
 ```
 
 Or install a specific version, or build the checked-out source:
 
 ```bash
-TOOLS_VERSION=v0.2.0 ./scripts/install-tools.sh
-FROM_SOURCE=true ./scripts/install-tools.sh
+TOOLS_VERSION=v0.2.0 ./actions/setup/install-tools.sh
+FROM_SOURCE=true ./actions/setup/install-tools.sh
 ```
 
 ### Nix Flake Packages

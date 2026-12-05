@@ -85,7 +85,7 @@ runs:
             REQUESTED=latest
           fi
         fi
-        bash "${ACTION_PATH}/../../scripts/install-tools.sh" --resolve-version "$REQUESTED"
+        bash "${ACTION_PATH}/../setup/install-tools.sh" --resolve-version "$REQUESTED"
 
     - name: Cache Tools Binary
       if: inputs.build-from-source != 'true'
@@ -108,7 +108,17 @@ runs:
         REPO: ${{ inputs.repo }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        bash "${ACTION_PATH}/../../scripts/install-tools.sh" "$TOOLS_VERSION" "$DEST_DIR"
+        bash "${ACTION_PATH}/../setup/install-tools.sh" "$TOOLS_VERSION" "$DEST_DIR"
+
+    - name: Verify Installed Version
+      if: inputs.build-from-source != 'true'
+      shell: bash
+      env:
+        EXPECTED_VERSION: ${{ steps.resolve-version.outputs.version }}
+        DEST_DIR: ${{ inputs.install-dir }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        bash "${ACTION_PATH}/../setup/verify-version.sh" "$EXPECTED_VERSION" "$DEST_DIR"
 
     - name: Add to PATH
       shell: bash

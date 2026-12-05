@@ -129,7 +129,7 @@ jobs:
       - name: Run nix flake check
         run: nix flake check
 
-  # Tests the consumer path of the root action.yml, which must not need Nix: a plain rustup
+  # Tests the consumer path of the root action.yml and of actions/setup, which must not need Nix: a plain rustup
   # toolchain on the runner, as a consumer would have.
   action-test:
     name: Test Composite Action
@@ -190,6 +190,24 @@ jobs:
           fi
           echo "$output"
           grep -q "project number is required" <<<"$output"
+
+      # The install-only action, from the same checkout; the root action above already put its
+      # own build on PATH, so a distinct install-dir proves this one installs by itself.
+      - name: Test the setup action
+        id: setup
+        uses: ./actions/setup
+        with:
+          build-from-source: 'true'
+          install-dir: ${{ runner.temp }}/setup-bin
+
+      - name: Assert the setup action installed the binary
+        env:
+          INSTALLED: ${{ steps.setup.outputs.installed-version }}
+          TOOLS_DIR: ${{ steps.setup.outputs.tools-dir }}
+        run: |
+          [ "$INSTALLED" = "source" ] || { echo "::error::installed-version is '$INSTALLED', expected 'source'"; exit 1; }
+          [ -x "$TOOLS_DIR/tools" ] || { echo "::error::no tools binary in $TOOLS_DIR"; exit 1; }
+          "$TOOLS_DIR/tools" --version
 
       - name: Verify the installed binary on PATH
         run: |
