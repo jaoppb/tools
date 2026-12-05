@@ -73,9 +73,14 @@
             shellcheck
             python3
             git
+            sccache
           ];
           # Checked by the justfile's `_devshell` guard: recipes run only with this toolchain.
           TOOLS_DEVSHELL = "1";
+          # Compiled crates are shared across worktrees and `just check-features` builds. Only the
+          # devShell has it: `packages.tools` and the checks build in the sandbox without it. Opt
+          # out with `RUSTC_WRAPPER=` (see CONTRIBUTING.md "Build cache (sccache)").
+          RUSTC_WRAPPER = "sccache";
         };
       }
     );
