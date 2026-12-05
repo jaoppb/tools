@@ -52,6 +52,13 @@ just setup
 
 To run one recipe without entering the devShell, prefix it: `nix develop -c just setup`, `nix develop -c just check`.
 
+### Build speed (mold, debug info)
+
+Two more settings keep `just check` fast; each was measured, see the table in the pull request of #95.
+
+- **mold.** The devShell links with mold on Linux through `CARGO_TARGET_<triple>_RUSTFLAGS` (`flake.nix`), not a committed `.cargo/config.toml`: that file would also reach `action.yml` build-from-source and the sandbox builds, which have no mold. Opt out for one command with `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS= just check` (use your target triple, upper-cased).
+- **Debug info.** The workspace `dev` profile keeps line tables only, so backtraces still show files and lines, and none for dependencies. To inspect variables in a debugger, run with `CARGO_PROFILE_DEV_DEBUG=2`.
+
 ### Build cache (sccache)
 
 The devShell sets `RUSTC_WRAPPER=sccache`, so compiled crates are cached in `~/.cache/sccache` and shared by every worktree and every `cargo` run of `just check-features`; a fresh worktree no longer rebuilds the dependency graph from scratch. `sccache --show-stats` prints the hit rate. CI uses the same wrapper with the GitHub Actions cache as its backend. Only the devShell has it: `nix build` and `nix flake check` stay hermetic.

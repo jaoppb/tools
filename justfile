@@ -13,18 +13,21 @@ default:
 setup:
     lefthook install
 
-# Run workspace checks, lints, and test suite
+# Run workspace checks, lints, and test suite. clippy in `lint` type-checks the workspace, so there is no separate `cargo check`
 check:
     just fmt-check
-    cargo check --workspace
     just lint
-    cargo test --workspace
+    just test
     just check-features
     just workflows-check
 
 # Lint the GitHub workflows
 workflows-check:
     actionlint
+
+# Run the workspace tests
+test:
+    cargo test --workspace
 
 # Check Rust formatting
 fmt-check:
