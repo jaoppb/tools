@@ -18,6 +18,14 @@ jobs:
   # so `just check` uses the toolchain pinned by flake.lock, as it does locally. Each job needs
   # `actions: write` because that action purges superseded Nix store caches. rust-cache keys on
   # the runner's rustc, not the devShell's, so its `key` adds flake.lock, which pins the one used.
+  #
+  # Compiled crates are cached by sccache (RUSTC_WRAPPER in the devShell, GitHub Actions backend
+  # set up by the nix-devshell action), which hits per crate across Cargo.lock and toolchain
+  # changes and across jobs, where a whole-`target/` cache missed on any change. rust-cache stays
+  # with `cache-targets: false`: it restores only the cargo registry and git checkouts, which
+  # sccache does not cache, and no longer stores a second copy of the build artifacts. Each job
+  # prints `sccache --show-stats` last, so the hit rate shows in the log. The `action-test` job is
+  # Nix-free like its consumers and keeps rust-cache as it was.
   cargo:
     name: Workspace Check & Test
     runs-on: ubuntu-latest
@@ -35,9 +43,14 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: ${{ hashFiles('flake.lock') }}
+          cache-targets: false
 
       - name: Run workspace checks, lints, and tests
         run: nix develop --command just check
+
+      - name: sccache statistics
+        if: always()
+        run: nix develop --command sccache --show-stats
 
   issues-check:
     name: Audit Issue Workflow Rules
@@ -61,9 +74,14 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: ${{ hashFiles('flake.lock') }}
+          cache-targets: false
 
       - name: Run issues-check
         run: nix develop --command just issues-check
+
+      - name: sccache statistics
+        if: always()
+        run: nix develop --command sccache --show-stats
 
   repo-check:
     name: Audit Repository Configuration
@@ -86,9 +104,14 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           key: ${{ hashFiles('flake.lock') }}
+          cache-targets: false
 
       - name: Run repo-check
         run: nix develop --command just repo-check
+
+      - name: sccache statistics
+        if: always()
+        run: nix develop --command sccache --show-stats
 
   nix:
     name: Flake Check
