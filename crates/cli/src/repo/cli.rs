@@ -18,7 +18,6 @@ pub const SYNC: &str = "sync";
 const SETTINGS: &str = "settings";
 const LABELS: &str = "labels";
 const MILESTONES: &str = "milestones";
-const PROJECT: &str = "project";
 const RULESETS: &str = "rulesets";
 
 /// Internal entity filter from command-line flags.
@@ -27,7 +26,6 @@ struct EntityFilter {
     settings: bool,
     labels: bool,
     milestones: bool,
-    project: bool,
     rulesets: bool,
 }
 
@@ -47,7 +45,6 @@ impl EntityFilter {
                 "milestones",
                 "[github.milestones]",
             )?,
-            project: select_entity(self.project, spec.project, "project", "[github.project]")?,
             rulesets: select_entity(
                 self.rulesets,
                 spec.rulesets,
@@ -67,17 +64,15 @@ pub enum RepoResolveError {
     /// Configuration or reconciliation planning validation error.
     #[error(transparent)]
     Plan(#[from] RepoPlanError),
-    /// No repository settings, labels, milestones, project, or rulesets configured in tools.toml.
-    #[error(
-        "no repository settings, labels, milestones, project, or rulesets configured in tools.toml"
-    )]
+    /// No repository settings, labels, milestones, or rulesets configured in tools.toml.
+    #[error("no repository settings, labels, milestones, or rulesets configured in tools.toml")]
     EmptyConfig,
     /// Requested entity not configured in tools.toml.
     #[error(
         "repository {entity} requested via --{entity}, but not configured in tools.toml under {section}"
     )]
     MissingEntity {
-        /// The entity name (e.g. `settings`, `labels`, `milestones`, `project`).
+        /// The entity name (e.g. `settings`, `labels`, `milestones`, `rulesets`).
         entity: &'static str,
         /// The tools.toml section (e.g. `[github.labels]`).
         section: &'static str,
@@ -132,7 +127,6 @@ impl Arguments {
         let has_filter = matches.get_flag(SETTINGS)
             || matches.get_flag(LABELS)
             || matches.get_flag(MILESTONES)
-            || matches.get_flag(PROJECT)
             || matches.get_flag(RULESETS);
 
         let explicit_entities = if has_filter {
@@ -140,7 +134,6 @@ impl Arguments {
                 settings: matches.get_flag(SETTINGS),
                 labels: matches.get_flag(LABELS),
                 milestones: matches.get_flag(MILESTONES),
-                project: matches.get_flag(PROJECT),
                 rulesets: matches.get_flag(RULESETS),
             })
         } else {
@@ -284,7 +277,7 @@ fn select_entity<T>(
 pub fn command() -> Command {
     Command::new("repo")
         .about(
-            "Audits or synchronizes repository settings, labels, milestones, project, and rulesets with tools.toml",
+            "Audits or synchronizes repository settings, labels, milestones, and rulesets with tools.toml",
         )
         .subcommand_required(true)
         .arg_required_else_help(true)
@@ -319,12 +312,6 @@ fn entity_flags(command: Command) -> Command {
                 .help("Limit to repository milestones"),
         )
         .arg(
-            Arg::new(PROJECT)
-                .long(PROJECT)
-                .action(ArgAction::SetTrue)
-                .help("Limit to the repository project title"),
-        )
-        .arg(
             Arg::new(RULESETS)
                 .long(RULESETS)
                 .action(ArgAction::SetTrue)
@@ -355,7 +342,6 @@ mod tests {
             _ => unreachable!("a repo command line parses to the repo group"),
         }
     }
-    use tools_core::domain::repo::RepoProjectSpec;
 
     #[test]
     fn parses_flags_correctly() {
@@ -439,7 +425,6 @@ mod tests {
             (&["check", "--labels", "--settings"][..], true),
             (&["check", "--settings"][..], false),
             (&["check", "--milestones"][..], false),
-            (&["check", "--project"][..], false),
             (&["check", "--repo", "tools"][..], false),
             (&["check", "--repo", "web"][..], false),
             (&["check", "--org", "other", "--repo", "tools"][..], false),
@@ -548,11 +533,13 @@ mod tests {
         assert!(spec_of(&resolved_all, "tools").settings.is_some());
         assert!(spec_of(&resolved_all, "tools").labels.is_some());
         assert!(spec_of(&resolved_all, "tools").milestones.is_none());
-        assert!(spec_of(&resolved_all, "tools").project.is_none());
     }
 
     #[test]
-    fn resolve_filters_project_entity() {
+    fn the_project_is_no_longer_a_repo_entity() {
+        let failure = parse(["sync".into(), "--project".into()]).expect_err("--project is gone");
+        assert!(failure.to_string().contains("--project"));
+
         let toml_str = r#"
             [github.repository]
             owner = "jaoppb"
@@ -563,16 +550,11 @@ mod tests {
             title = "Tools Roadmap"
         "#;
         let config: Config = toml::from_str(toml_str).unwrap();
-
-        let args = parse(["sync".into(), "--project".into()]).unwrap();
-        let resolved = args.resolve_with_config(config.clone()).unwrap();
-        assert!(spec_of(&resolved, "tools").settings.is_none());
-        assert!(spec_of(&resolved, "tools").labels.is_none());
-        assert!(spec_of(&resolved, "tools").milestones.is_none());
-        assert_eq!(
-            spec_of(&resolved, "tools").project,
-            Some(RepoProjectSpec::new(4, "Tools Roadmap"))
-        );
+        let err = parse(["check".into()])
+            .unwrap()
+            .resolve_with_config(config)
+            .unwrap_err();
+        assert!(matches!(err, RepoResolveError::EmptyConfig), "{err}");
     }
 
     #[test]
@@ -619,27 +601,6 @@ mod tests {
                 section: "[github.rulesets]"
             }
         ));
-    }
-
-    #[test]
-    fn resolve_fails_when_project_title_missing_number() {
-        let toml_str = r#"
-            [github.repository]
-            owner = "jaoppb"
-            name = "tools"
-
-            [github.project]
-            title = "Tools Roadmap"
-        "#;
-        let config: Config = toml::from_str(toml_str).unwrap();
-
-        let args = parse(["sync".into()]).unwrap();
-        let err = args.resolve_with_config(config).unwrap_err();
-        assert!(matches!(
-            err,
-            RepoResolveError::Plan(RepoPlanError::Validation(_))
-        ));
-        assert!(err.to_string().contains("project number is required"));
     }
 
     #[test]

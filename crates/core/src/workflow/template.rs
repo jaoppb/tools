@@ -62,6 +62,14 @@ impl Template {
         &self.source
     }
 
+    /// The compiled holes, in order.
+    pub(crate) fn holes(&self) -> impl Iterator<Item = &Expr> {
+        self.pieces.iter().filter_map(|piece| match piece {
+            Piece::Hole(expr) => Some(expr),
+            Piece::Text(_) => None,
+        })
+    }
+
     /// The text with every hole replaced by its value, or the first failure.
     pub(crate) fn render<E>(
         &self,

@@ -446,6 +446,24 @@ impl Workflow {
         &self.statuses
     }
 
+    /// The Project fields some expression reads as `issue.fields.<Name>`: facts, status rule
+    /// conditions, audit conditions, `each` lists and message holes.
+    #[must_use]
+    pub fn field_reads(&self) -> BTreeSet<String> {
+        let facts = self.facts.iter().map(|(_, expr)| expr);
+        let rules = self.rules.iter().map(|rule| &rule.when);
+        let audits = self.audits.iter().flat_map(|rule| {
+            std::iter::once(&rule.when)
+                .chain(rule.each.as_ref())
+                .chain(rule.message.holes())
+        });
+        facts
+            .chain(rules)
+            .chain(audits)
+            .flat_map(|expr| expr.fields().iter().cloned())
+            .collect()
+    }
+
     /// The ids of the status rules, in evaluation order.
     #[must_use]
     pub fn rule_ids(&self) -> Vec<&str> {

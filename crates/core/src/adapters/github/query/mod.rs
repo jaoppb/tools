@@ -21,7 +21,21 @@ const ITEM_OF_ISSUE: &str = include_str!("item_of_issue.graphql");
 const STATUS_FIELD: &str = include_str!("status_field.graphql");
 const REPO_LABELS: &str = include_str!("repo_labels.graphql");
 const REPO_MILESTONES: &str = include_str!("repo_milestones.graphql");
-const REPO_PROJECT: &str = include_str!("repo_project.graphql");
+const PROJECT_SETTINGS: &str = include_str!("project_settings.graphql");
+const REPOSITORY_ID: &str = include_str!("repository_id.graphql");
+
+/// The mutation that links a repository to a Project. It takes two variables: `project` and
+/// `repository`.
+pub const LINK_PROJECT: &str = include_str!("link_project.graphql");
+
+/// The mutation that creates a Project field. It takes one JSON variable: `input`.
+pub const CREATE_PROJECT_FIELD: &str = include_str!("create_project_field.graphql");
+
+/// The mutation that updates a Project field. It takes one JSON variable: `input`.
+pub const UPDATE_PROJECT_FIELD: &str = include_str!("update_project_field.graphql");
+
+/// The mutation that deletes a Project field. It takes one variable: `field`.
+pub const DELETE_PROJECT_FIELD: &str = include_str!("delete_project_field.graphql");
 
 /// The mutation that updates the Project V2 title. It takes two variables:
 /// `project` and `title`.
@@ -149,10 +163,16 @@ pub fn repo_milestones(target: &Target) -> String {
     fill(REPO_MILESTONES, target)
 }
 
-/// The Project id, number, and title.
+/// The Project settings: title, fields, views, workflows and linked repositories.
 #[must_use]
-pub fn repo_project(target: &Target) -> String {
-    fill(REPO_PROJECT, target)
+pub fn project_settings(target: &Target) -> String {
+    fill(PROJECT_SETTINGS, target)
+}
+
+/// The node id of `repo`.
+#[must_use]
+pub fn repository_id(target: &Target, repo: &Repo) -> String {
+    fill_for_repo(REPOSITORY_ID, target, repo)
 }
 
 /// Additional comments of one issue.

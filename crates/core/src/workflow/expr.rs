@@ -14,6 +14,7 @@ pub struct Expr {
     source: String,
     program: Program,
     reads: BTreeSet<String>,
+    fields: BTreeSet<String>,
 }
 
 impl Expr {
@@ -32,7 +33,11 @@ impl Expr {
         let program = Program::compile(source).map_err(|errors| compile_error(origin, &errors))?;
         let mut walk = Walk::default();
         walk.visit(program.expression(), &mut Vec::new());
-        let Walk { reads, functions } = walk;
+        let Walk {
+            reads,
+            functions,
+            fields,
+        } = walk;
         if let Some(name) = reads.iter().find(|name| !known.contains(*name)) {
             return Err(unknown(origin, "identifier", name));
         }
@@ -46,6 +51,7 @@ impl Expr {
             source: source.to_owned(),
             program,
             reads,
+            fields,
         })
     }
 
@@ -65,6 +71,12 @@ impl Expr {
     #[must_use]
     pub(crate) const fn reads(&self) -> &BTreeSet<String> {
         &self.reads
+    }
+
+    /// The Project fields the expression reads as `issue.fields.<Name>` (also inside `has()`).
+    #[must_use]
+    pub(crate) const fn fields(&self) -> &BTreeSet<String> {
+        &self.fields
     }
 }
 
@@ -125,7 +137,8 @@ fn is_builtin(name: &str) -> bool {
     BUILTINS.contains(&name)
 }
 
-/// What an expression uses: the free identifiers and the functions it calls.
+/// What an expression uses: the free identifiers, the functions it calls and the
+/// `issue.fields.<Name>` selections.
 ///
 /// The walk follows scopes: a comprehension binds its iteration variables
 /// (and the macro accumulator) for its loop and result expressions only, so a
@@ -135,6 +148,7 @@ fn is_builtin(name: &str) -> bool {
 struct Walk {
     reads: BTreeSet<String>,
     functions: BTreeSet<String>,
+    fields: BTreeSet<String>,
 }
 
 impl Walk {
@@ -146,7 +160,12 @@ impl Walk {
                     self.reads.insert(name.clone());
                 }
             }
-            Node::Select(select) => self.visit(&select.operand, scope),
+            Node::Select(select) => {
+                if is_issue_fields(&select.operand, scope) {
+                    self.fields.insert(select.field.clone());
+                }
+                self.visit(&select.operand, scope);
+            }
             Node::Call(call) => {
                 self.functions.insert(call.func_name.clone());
                 if let Some(target) = &call.target {
@@ -194,5 +213,16 @@ impl Walk {
                 self.visit(&pair.value, scope);
             }
         }
+    }
+}
+
+/// Whether `node` is `issue.fields`, with `issue` the free schema root (not a bound variable).
+fn is_issue_fields(node: &IdedExpr, scope: &[String]) -> bool {
+    match &node.expr {
+        Node::Select(select) if select.field == "fields" => matches!(
+            &select.operand.expr,
+            Node::Ident(root) if root == "issue" && !scope.iter().any(|bound| bound == "issue")
+        ),
+        _ => false,
     }
 }

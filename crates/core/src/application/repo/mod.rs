@@ -1,9 +1,9 @@
-//! Synchronizing and auditing repository settings, labels, milestones, project, and rulesets.
+//! Synchronizing and auditing repository settings, labels, milestones, and rulesets.
 
 use std::fmt;
 
 use crate::domain::repo::{
-    LabelDiff, MilestoneDiff, ProjectDiff, RepoPlan, RepoSpec, RepoState, RulesetDiff, SettingDiff,
+    LabelDiff, MilestoneDiff, RepoPlan, RepoSpec, RepoState, RulesetDiff, SettingDiff,
 };
 
 /// Port for querying and modifying repository configuration on GitHub.
@@ -35,13 +35,6 @@ pub trait RepoPort {
     ///
     /// Returns [`RepoSyncError::Write`] if applying the difference fails.
     fn apply_milestone(&self, diff: &MilestoneDiff) -> Result<(), RepoSyncError>;
-
-    /// Applies a repository Project V2 difference (e.g. title update).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RepoSyncError::Write`] if applying the difference fails.
-    fn apply_project(&self, diff: &ProjectDiff) -> Result<(), RepoSyncError>;
 
     /// Applies a repository ruleset difference (create, update, or delete).
     ///
@@ -199,9 +192,6 @@ impl<P: RepoPort> RepoSync<P> {
         for diff in plan.milestone_diffs().iter().filter(|d| d.is_actionable()) {
             self.port.apply_milestone(diff)?;
         }
-        for diff in plan.project_diffs().iter().filter(|d| d.is_actionable()) {
-            self.port.apply_project(diff)?;
-        }
         // After the settings, which the rulesets' merge methods are validated against.
         for diff in plan.ruleset_diffs().iter().filter(|d| d.is_actionable()) {
             self.port.apply_ruleset(diff)?;
@@ -214,8 +204,7 @@ impl<P: RepoPort> RepoSync<P> {
 mod tests {
     use super::*;
     use crate::domain::repo::{
-        RepoLabel, RepoLabelsSpec, RepoProject, RepoProjectSpec, RepoSettings, SettingDiff,
-        Severity, Unmanaged,
+        RepoLabel, RepoLabelsSpec, RepoSettings, SettingDiff, Severity, Unmanaged,
     };
     use std::sync::Mutex;
 
@@ -225,7 +214,6 @@ mod tests {
         applied_settings: Mutex<Vec<Vec<SettingDiff>>>,
         applied_labels: Mutex<Vec<LabelDiff>>,
         applied_milestones: Mutex<Vec<MilestoneDiff>>,
-        applied_projects: Mutex<Vec<ProjectDiff>>,
         applied_rulesets: Mutex<Vec<RulesetDiff>>,
     }
 
@@ -236,7 +224,6 @@ mod tests {
                 applied_settings: Mutex::new(Vec::new()),
                 applied_labels: Mutex::new(Vec::new()),
                 applied_milestones: Mutex::new(Vec::new()),
-                applied_projects: Mutex::new(Vec::new()),
                 applied_rulesets: Mutex::new(Vec::new()),
             }
         }
@@ -265,11 +252,6 @@ mod tests {
             Ok(())
         }
 
-        fn apply_project(&self, diff: &ProjectDiff) -> Result<(), RepoSyncError> {
-            self.applied_projects.lock().unwrap().push(diff.clone());
-            Ok(())
-        }
-
         fn apply_ruleset(&self, diff: &RulesetDiff) -> Result<(), RepoSyncError> {
             self.applied_rulesets.lock().unwrap().push(diff.clone());
             Ok(())
@@ -282,7 +264,7 @@ mod tests {
             name: "random-tag".into(),
             severity: Severity::Warn,
         };
-        let plan = RepoPlan::new(Vec::new(), vec![unmanaged_label], Vec::new(), Vec::new());
+        let plan = RepoPlan::new(Vec::new(), vec![unmanaged_label], Vec::new());
         let outcome = RepoSyncOutcome::new(plan.clone(), RepoSyncMode::Check);
         assert!(outcome.plan().has_diffs());
         assert!(!outcome.plan().has_actionable_drift());
@@ -299,7 +281,7 @@ mod tests {
             current: false,
             desired: true,
         };
-        let drift_plan = RepoPlan::new(vec![setting_diff], Vec::new(), Vec::new(), Vec::new());
+        let drift_plan = RepoPlan::new(vec![setting_diff], Vec::new(), Vec::new());
         let drift_outcome = RepoSyncOutcome::new(drift_plan.clone(), RepoSyncMode::Check);
         assert!(drift_outcome.plan().has_diffs());
         assert!(drift_outcome.plan().has_actionable_drift());
@@ -330,7 +312,6 @@ mod tests {
             }),
             Some(Vec::new()),
             Some(Vec::new()),
-            None,
         ));
         let desired = RepoSettings {
             allow_merge_commit: true,
@@ -340,7 +321,7 @@ mod tests {
             merge_commit_title: Default::default(),
             merge_commit_message: Default::default(),
         };
-        let sync = RepoSync::new(port, RepoSpec::new(Some(desired), None, None, None));
+        let sync = RepoSync::new(port, RepoSpec::new(Some(desired), None, None));
 
         let err = sync.run(RepoSyncMode::Check).unwrap_err();
         assert!(matches!(err, RepoSyncError::Drift(_)));
@@ -348,13 +329,7 @@ mod tests {
 
     #[test]
     fn sync_applies_changes_to_port() {
-        let current_project = RepoProject::new("PVT_1", 4, "Old Roadmap");
-        let port = MockRepoPort::new(RepoState::new(
-            None,
-            Some(Vec::new()),
-            None,
-            Some(current_project),
-        ));
+        let port = MockRepoPort::new(RepoState::new(None, Some(Vec::new()), None));
         let desired_labels = RepoLabelsSpec {
             deprecated: vec!["old-label".into()],
             renames: Default::default(),
@@ -362,17 +337,12 @@ mod tests {
             migrations: Default::default(),
             items: vec![RepoLabel::new("type:feat", "1d76db", "Feature")],
         };
-        let desired_project = RepoProjectSpec::new(4, "Roadmap");
-        let sync = RepoSync::new(
-            port,
-            RepoSpec::new(None, Some(desired_labels), None, Some(desired_project)),
-        );
+        let sync = RepoSync::new(port, RepoSpec::new(None, Some(desired_labels), None));
 
         let outcome = sync.run(RepoSyncMode::Apply).unwrap();
         assert!(outcome.plan().has_diffs());
         assert_eq!(outcome.mode(), RepoSyncMode::Apply);
         assert_eq!(sync.port.applied_labels.lock().unwrap().len(), 1);
-        assert_eq!(sync.port.applied_projects.lock().unwrap().len(), 1);
     }
 
     fn milestone_state(titles: &[&str]) -> RepoState {
@@ -386,7 +356,7 @@ mod tests {
                 state: crate::domain::repo::MilestoneState::Open,
             })
             .collect();
-        RepoState::new(None, None, Some(milestones), None)
+        RepoState::new(None, None, Some(milestones))
     }
 
     fn milestone_spec(policy: Unmanaged) -> RepoSpec {
@@ -399,7 +369,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        RepoSpec::new(None, None, Some(milestones), None)
+        RepoSpec::new(None, None, Some(milestones))
     }
 
     #[test]
@@ -465,7 +435,6 @@ mod tests {
             None,
             Some(Vec::new()),
             milestone_state(&["v0.3.0", "v0.4.0"]).milestones,
-            None,
         );
         let sync = RepoSync::new(MockRepoPort::new(state), spec);
         let Err(RepoSyncError::Drift(outcome)) = sync.run(RepoSyncMode::Apply) else {

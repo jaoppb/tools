@@ -1,0 +1,6 @@
+# Links one repository to a Project.
+mutation($project: ID!, $repository: ID!) {
+  linkProjectV2ToRepository(input: { projectId: $project, repositoryId: $repository }) {
+    clientMutationId
+  }
+}

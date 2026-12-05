@@ -341,3 +341,18 @@ fn a_workflow_without_statuses_or_a_preset_says_so() {
     let error = load("[workflow]\n").expect_err("nothing declared");
     assert!(matches!(error.root(), LoadError::NoStatuses));
 }
+
+#[test]
+fn field_reads_name_every_issue_fields_selection() {
+    let cosmo = Workflow::from_toml("[workflow]\nextends = \"builtin:cosmo\"\n").expect("valid");
+    let reads: Vec<String> = cosmo.field_reads().into_iter().collect();
+    assert_eq!(reads, ["Effort", "Priority"]);
+    let tools = Workflow::from_toml("[workflow]\nextends = \"builtin:tools\"\n").expect("valid");
+    assert!(tools.field_reads().is_empty());
+    let own = Workflow::from_toml(
+        "[workflow]\nextends = \"builtin:tools\"\n\n[[workflow.audit]]\nid = \"size\"\nwhen = 'has(issue.fields.Size)'\nmessage = \"{issue.fields.Team}\"\n",
+    )
+    .expect("valid");
+    let reads: Vec<String> = own.field_reads().into_iter().collect();
+    assert_eq!(reads, ["Size", "Team"]);
+}

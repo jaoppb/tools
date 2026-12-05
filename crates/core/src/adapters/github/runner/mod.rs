@@ -42,6 +42,24 @@ impl GhRunner {
         run(&mut command)
     }
 
+    /// Runs one GraphQL request whose `variables` are JSON (lists and input objects), sent as the
+    /// request body on standard input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] when it fails or exits with an error.
+    pub fn graphql_json(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+    ) -> Result<String, GhError> {
+        let body = serde_json::json!({ "query": query, "variables": variables }).to_string();
+        let mut command = Command::new(&self.program);
+        command.args(["api", "graphql", "--input", "-"]);
+        run_with_input(&mut command, &body)
+    }
+
     /// Runs a REST API GET request against GitHub.
     ///
     /// # Errors
@@ -94,6 +112,26 @@ impl GhRunner {
     /// [`GhError::Failed`] when it fails or exits with an error.
     pub fn rest_post(&self, endpoint: &str, body: &str) -> Result<String, GhError> {
         self.rest_send("POST", endpoint, body)
+    }
+
+    /// Runs a REST API POST request pinned to `api_version` (the `X-GitHub-Api-Version` header),
+    /// with a JSON payload on standard input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] when it fails or exits with an error.
+    pub fn rest_post_versioned(
+        &self,
+        endpoint: &str,
+        body: &str,
+        api_version: &str,
+    ) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .args(["api", "-X", "POST", endpoint, "--input", "-", "-H"])
+            .arg(format!("X-GitHub-Api-Version: {api_version}"));
+        run_with_input(&mut command, body)
     }
 
     fn rest_send(&self, method: &str, endpoint: &str, body: &str) -> Result<String, GhError> {

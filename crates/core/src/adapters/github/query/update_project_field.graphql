@@ -1,0 +1,7 @@
+# Updates one field: its name, its whole option list (options keep their ids), or its iteration
+# configuration.
+mutation($input: UpdateProjectV2FieldInput!) {
+  updateProjectV2Field(input: $input) {
+    clientMutationId
+  }
+}

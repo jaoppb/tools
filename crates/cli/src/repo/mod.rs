@@ -1,4 +1,4 @@
-//! `tools repo check|sync`: repository settings, labels, milestones, project and rulesets against
+//! `tools repo check|sync`: repository settings, labels, milestones and rulesets against
 //! `tools.toml`.
 //!
 //! `check` exits with 0 when everything is in sync, with 1 on drift (an undeclared label,

@@ -72,6 +72,13 @@ message = "the repo domain must not know the shape of tools.toml or of the GitHu
 severity = "error"
 
 [[restrict-use]]
+name = "project-domain-is-serde-free"
+files = ["crates/core/src/domain/project/**"]
+deny = ["serde::**", "serde_json::**", "toml::**"]
+message = "the project domain must not know the shape of tools.toml or of the GitHub wire format; those live in config/schema and adapters/github"
+severity = "error"
+
+[[restrict-use]]
 name = "actions-isolation"
 files = ["crates/cli/src/actions/**", "crates/cli/tests/actions.rs"]
 deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "tools::project::**", "tools::issues::**", "tools::repo::**"]

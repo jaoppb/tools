@@ -6,6 +6,7 @@ pub mod actions;
 pub mod audit;
 pub mod migration;
 pub mod repo;
+pub mod settings;
 
 pub use crate::application::actions::{ActionsError, ActionsPort, audit as audit_actions};
 pub use crate::application::audit::{Audit, AuditError, Report, RepositoryIssues};
@@ -14,6 +15,9 @@ pub use crate::application::migration::{
 };
 pub use crate::application::repo::{
     RepoPort, RepoSync, RepoSyncError, RepoSyncMode, RepoSyncOutcome,
+};
+pub use crate::application::settings::{
+    SettingsError, SettingsMode, SettingsOutcome, SettingsPort, SettingsSync,
 };
 
 use crate::domain::{IssueNumber, Snapshot, StatusName};
