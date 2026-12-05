@@ -33,7 +33,7 @@ This repository is a monorepo for developer tools, repository management utiliti
   - Pull request title: `type: subject (#issue)`.
   - Closing keywords: Use `Closes #issue` in the PR body and the branch's final commit. Use `Refs #issue` for intermediate commits.
   - Merge method: **Merge commit only**. Rebase and squash are disabled; every commit reaches `main`.
-- **Changelog.** `CHANGELOG.md` (Keep a Changelog, `Unreleased` on top) is the single place for what changed per release. A pull request that touches `crates/`, `action.yml`, `scripts/` or `.github/workflows/` adds one `Unreleased` bullet ending `(#issue, #PR)` under Breaking, Added, Changed, Fixed or Removed, or carries the `skip-changelog` label; `tools changelog check` (CI job `changelog`) fails otherwise. `just bump-version` rotates `Unreleased` into the new version heading and refuses an empty one or a leftover `TODO(bump)` line, and the Release workflow publishes that section as the GitHub release notes. Each version section links its migration guide.
+- **Changelog.** `CHANGELOG.md` (Keep a Changelog, `Unreleased` on top) is the single place for what changed per release. A pull request that touches `crates/`, `action.yml`, `scripts/` or `.github/workflows/` adds one `Unreleased` bullet ending `(#issue, #PR)` under Breaking, Added, Changed, Fixed or Removed, or carries the `skip-changelog` label; `tools changelog check` (CI job `changelog`) fails otherwise. `just release-bump` rotates `Unreleased` into the new version heading and refuses an empty one or a leftover `TODO(bump)` line, and the Release workflow publishes that section as the GitHub release notes. Each version section links its migration guide.
 - **Migration guides.** Every release milestone gets `docs/migrations/<version>.md` (for example `docs/migrations/v0.2.0.md`), covering only the step from the previous release: one section per consumer-visible change (what changed, what you must do, and a before/after `tools.toml` snippet where a key is involved) and a forward pointer where a later release changed it again. The version-bump issue's Definition of Done must include "`docs/migrations/<version>.md` exists".
 
 | Issue workflow rule | Enforcer | Status |
@@ -63,7 +63,7 @@ This repository is a monorepo for developer tools, repository management utiliti
 - **Recipes:**
   - `just repo-bootstrap` / `just org-sync [org=...]`: Reconciles repository merge settings, labels, and milestones.
   - `just issues-migrate`: Rewrites legacy issue labels in bulk (writes; `just issues-check` previews the pending migrations).
-- **Sync only from `main`.** Live GitHub configuration (settings, labels, milestones) is reconciled only from an up-to-date `main` checkout: never run `just repo-bootstrap`, `just org-sync`, `just milestones-sync` or another sync recipe from a maintenance branch such as `release/v0.3`, whose `tools.toml` is a copy that can lag behind.
+- **Sync only from `main`.** Live GitHub configuration (settings, labels, milestones) is reconciled only from an up-to-date `main` checkout: never run `just repo-bootstrap`, `just org-sync`, `just repo-milestones-sync` or another sync recipe from a maintenance branch such as `release/v0.3`, whose `tools.toml` is a copy that can lag behind.
 
 ## 4. Repository memory & continuity
 

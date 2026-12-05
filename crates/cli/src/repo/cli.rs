@@ -1,4 +1,5 @@
-//! The command line for `tools repo check|sync`, parsed with clap.
+//! The command line for `tools repo [settings|labels|milestones|rulesets] check|sync`, parsed
+//! with clap.
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use std::path::PathBuf;
@@ -9,49 +10,99 @@ use tools_core::config::{Config, ConfigError, load_or_find};
 use tools_core::domain::repo::{Repo, RepoPlanError, RepoSpec};
 
 use super::consistency::LocalFiles;
-use crate::cli::{CONFIG, OWNER, config_root, repos_of};
+use crate::cli::{CONFIG, OWNER, UsageError, config_root, repos_of};
 
 /// The verb that audits drift without writing.
 pub const CHECK: &str = "check";
 /// The verb that reconciles GitHub to `tools.toml`.
 pub const SYNC: &str = "sync";
-const SETTINGS: &str = "settings";
-const LABELS: &str = "labels";
-const MILESTONES: &str = "milestones";
-const RULESETS: &str = "rulesets";
 
-/// Internal entity filter from command-line flags.
+/// One resource of the repository configuration, the sub-noun that narrows a run to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct EntityFilter {
-    settings: bool,
-    labels: bool,
-    milestones: bool,
-    rulesets: bool,
+pub enum Entity {
+    /// `[github.repository.settings]`.
+    Settings,
+    /// `[github.labels]`.
+    Labels,
+    /// `[github.milestones]`.
+    Milestones,
+    /// `[github.rulesets]`.
+    Rulesets,
 }
 
-impl EntityFilter {
-    fn apply(self, spec: RepoSpec) -> Result<RepoSpec, RepoResolveError> {
-        Ok(RepoSpec {
-            settings: select_entity(
-                self.settings,
-                spec.settings,
-                "settings",
-                "[github.repository.settings]",
-            )?,
-            labels: select_entity(self.labels, spec.labels, "labels", "[github.labels]")?,
-            milestones: select_entity(
-                self.milestones,
-                spec.milestones,
-                "milestones",
-                "[github.milestones]",
-            )?,
-            rulesets: select_entity(
-                self.rulesets,
-                spec.rulesets,
-                "rulesets",
-                "[github.rulesets]",
-            )?,
-        })
+impl Entity {
+    /// Every entity, in the order a bare `sync` applies them.
+    pub const ALL: [Self; 4] = [
+        Self::Settings,
+        Self::Labels,
+        Self::Milestones,
+        Self::Rulesets,
+    ];
+
+    /// The sub-noun on the command line, which was also the name of its removed scope flag.
+    #[must_use]
+    pub const fn noun(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::Labels => "labels",
+            Self::Milestones => "milestones",
+            Self::Rulesets => "rulesets",
+        }
+    }
+
+    /// The `tools.toml` section that declares it.
+    #[must_use]
+    pub const fn section(self) -> &'static str {
+        match self {
+            Self::Settings => "[github.repository.settings]",
+            Self::Labels => "[github.labels]",
+            Self::Milestones => "[github.milestones]",
+            Self::Rulesets => "[github.rulesets]",
+        }
+    }
+
+    fn about(self) -> &'static str {
+        match self {
+            Self::Settings => {
+                "Checks or reconciles the repository settings with [github.repository.settings]"
+            }
+            Self::Labels => "Checks or reconciles the repository labels with [github.labels]",
+            Self::Milestones => {
+                "Checks or reconciles the repository milestones with [github.milestones]"
+            }
+            Self::Rulesets => "Checks or reconciles the repository rulesets with [github.rulesets]",
+        }
+    }
+
+    fn of_noun(noun: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|entity| entity.noun() == noun)
+    }
+
+    /// Keeps only this entity of `spec`, failing when `tools.toml` does not declare it.
+    fn select(self, spec: RepoSpec) -> Result<RepoSpec, RepoResolveError> {
+        let missing = RepoResolveError::MissingEntity {
+            entity: self.noun(),
+            section: self.section(),
+        };
+        let selected = match self {
+            Self::Settings => RepoSpec {
+                settings: Some(spec.settings.ok_or(missing)?),
+                ..RepoSpec::default()
+            },
+            Self::Labels => RepoSpec {
+                labels: Some(spec.labels.ok_or(missing)?),
+                ..RepoSpec::default()
+            },
+            Self::Milestones => RepoSpec {
+                milestones: Some(spec.milestones.ok_or(missing)?),
+                ..RepoSpec::default()
+            },
+            Self::Rulesets => RepoSpec {
+                rulesets: Some(spec.rulesets.ok_or(missing)?),
+                ..RepoSpec::default()
+            },
+        };
+        Ok(selected)
     }
 }
 
@@ -67,10 +118,8 @@ pub enum RepoResolveError {
     /// No repository settings, labels, milestones, or rulesets configured in tools.toml.
     #[error("no repository settings, labels, milestones, or rulesets configured in tools.toml")]
     EmptyConfig,
-    /// Requested entity not configured in tools.toml.
-    #[error(
-        "repository {entity} requested via --{entity}, but not configured in tools.toml under {section}"
-    )]
+    /// The entity a sub-noun names is not configured in tools.toml.
+    #[error("`tools repo {entity}` needs {section} in tools.toml, which declares none")]
     MissingEntity {
         /// The entity name (e.g. `settings`, `labels`, `milestones`, `rulesets`).
         entity: &'static str,
@@ -84,11 +133,11 @@ pub enum RepoResolveError {
     NoRepositoriesForOrg,
 }
 
-/// The parsed command line of `tools repo check|sync`.
+/// The parsed command line of `tools repo [<entity>] check|sync`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Arguments {
     mode: RepoSyncMode,
-    explicit_entities: Option<EntityFilter>,
+    entity: Option<Entity>,
     config_path: Option<PathBuf>,
     owner: Option<String>,
     repos: Vec<String>,
@@ -112,39 +161,82 @@ Before any GitHub call, `check` compares local files next to tools.toml with it:
 templates when [github.issue_templates] is declared, and the label block of each doc listed in
 [github.labels].docs. With neither declared, no file is read. The step runs only when the check
 targets the configured repository alone (no --repo, no --org/--owner, no [github].repositories
-list) and covers labels (no scope flag, or --labels); otherwise it is skipped. A problem exits 1.";
+list) and covers labels (`tools repo check` or `tools repo labels check`); otherwise it is
+skipped. A problem exits 1.";
+
+/// Reads `tools repo [<entity>] <verb>` from the matches of the `repo` group.
+///
+/// # Errors
+///
+/// A [`UsageError`] for a missing entity or verb, and for the removed scope flags
+/// (`--settings`, `--labels`, `--milestones`, `--rulesets`), naming their replacement.
+pub fn parse(group: &ArgMatches) -> Result<Arguments, UsageError> {
+    let Some((word, matches)) = group.subcommand() else {
+        return Err(usage(
+            clap::error::ErrorKind::MissingSubcommand,
+            "a verb is required: `tools repo check|sync`, or `tools repo <settings|labels|milestones|rulesets> check|sync`",
+        ));
+    };
+    let (entity, verb, matches) = match Entity::of_noun(word) {
+        Some(entity) => {
+            let Some((verb, matches)) = matches.subcommand() else {
+                return Err(usage(
+                    clap::error::ErrorKind::MissingSubcommand,
+                    &format!(
+                        "a verb is required: `tools repo {} check|sync`",
+                        entity.noun()
+                    ),
+                ));
+            };
+            (Some(entity), verb, matches)
+        }
+        None => (None, word, matches),
+    };
+    if entity.is_none() {
+        let removed: Vec<String> = Entity::ALL
+            .into_iter()
+            .filter(|entity| {
+                matches
+                    .try_get_one::<bool>(entity.noun())
+                    .ok()
+                    .flatten()
+                    .copied()
+                    == Some(true)
+            })
+            .map(|entity| {
+                format!(
+                    "`--{noun}` was removed: use `tools repo {noun} {verb}`",
+                    noun = entity.noun()
+                )
+            })
+            .collect();
+        if !removed.is_empty() {
+            return Err(usage(
+                clap::error::ErrorKind::UnknownArgument,
+                &removed.join("; "),
+            ));
+        }
+    }
+    Ok(Arguments::from_matches(verb, entity, matches))
+}
+
+fn usage(kind: clap::error::ErrorKind, message: &str) -> UsageError {
+    UsageError::from(crate::cli::command().error(kind, message))
+}
 
 impl Arguments {
-    /// Reads the arguments of the `check` or `sync` verb; the global flags travel with `matches`.
-    #[must_use]
-    pub fn from_matches(verb: &str, matches: &ArgMatches) -> Self {
+    /// Reads the arguments of the `check` or `sync` verb, narrowed to `entity` when one is named;
+    /// the global flags travel with `matches`.
+    fn from_matches(verb: &str, entity: Option<Entity>, matches: &ArgMatches) -> Self {
         let mode = if verb == CHECK {
             RepoSyncMode::Check
         } else {
             RepoSyncMode::Apply
         };
-
-        let has_filter = matches.get_flag(SETTINGS)
-            || matches.get_flag(LABELS)
-            || matches.get_flag(MILESTONES)
-            || matches.get_flag(RULESETS);
-
-        let explicit_entities = if has_filter {
-            Some(EntityFilter {
-                settings: matches.get_flag(SETTINGS),
-                labels: matches.get_flag(LABELS),
-                milestones: matches.get_flag(MILESTONES),
-                rulesets: matches.get_flag(RULESETS),
-            })
-        } else {
-            None
-        };
-
         let repos = repos_of(matches);
-
         Self {
             mode,
-            explicit_entities,
+            entity,
             config_path: matches.get_one::<String>(CONFIG).map(PathBuf::from),
             owner: matches.get_one::<String>(OWNER).cloned(),
             repos,
@@ -157,16 +249,22 @@ impl Arguments {
         self.mode
     }
 
+    /// The entity the run is narrowed to; `None` covers all four.
+    #[must_use]
+    pub const fn entity(&self) -> Option<Entity> {
+        self.entity
+    }
+
     /// Whether this run includes the offline step on the local files: a `check` of the configured
     /// repository alone (no `--repo`, no `--org`/`--owner`, no `[github].repositories` list) that
-    /// covers labels (no scope flag, or `--labels`). The files belong to the checkout holding
+    /// covers labels (no entity, or `labels`). The files belong to the checkout holding
     /// `tools.toml`, which is that repository and no other.
     fn checks_local_files(&self, cfg: &Config) -> bool {
         self.mode == RepoSyncMode::Check
             && self.owner.is_none()
             && self.repos.is_empty()
             && cfg.repositories().is_empty()
-            && self.explicit_entities.is_none_or(|filter| filter.labels)
+            && self.entity.is_none_or(|entity| entity == Entity::Labels)
     }
 
     /// The directory holding `tools.toml` (see [`config_root`]), where the templates and docs live.
@@ -248,10 +346,10 @@ impl Arguments {
         })
     }
 
-    /// Applies the entity filter and validates a resolved specification.
+    /// Narrows a resolved specification to the entity and validates it.
     fn finalize(&self, spec: RepoSpec) -> Result<RepoSpec, RepoResolveError> {
-        let spec = match self.explicit_entities {
-            Some(filter) => filter.apply(spec)?,
+        let spec = match self.entity {
+            Some(entity) => entity.select(spec)?,
             None if spec.is_empty() => return Err(RepoResolveError::EmptyConfig),
             None => spec,
         };
@@ -260,63 +358,50 @@ impl Arguments {
     }
 }
 
-fn select_entity<T>(
-    flag: bool,
-    opt: Option<T>,
-    entity: &'static str,
-    section: &'static str,
-) -> Result<Option<T>, RepoResolveError> {
-    match (flag, opt) {
-        (true, Some(val)) => Ok(Some(val)),
-        (true, None) => Err(RepoResolveError::MissingEntity { entity, section }),
-        (false, _) => Ok(None),
-    }
-}
-
-/// The `repo` noun with its `check` and `sync` verbs.
+/// The `repo` group: `check` and `sync` over every entity, and one sub-noun per entity.
 pub fn command() -> Command {
-    Command::new("repo")
+    let group = Command::new("repo")
         .about(
             "Audits or synchronizes repository settings, labels, milestones, and rulesets with tools.toml",
         )
         .subcommand_required(true)
         .arg_required_else_help(true)
-        .subcommand(entity_flags(
+        .subcommand(removed_flags(
             Command::new(CHECK)
-                .about("Audit GitHub configuration drift without modifying state")
+                .about("Audit the drift of the settings, labels, milestones and rulesets without modifying state")
                 .after_help(LOCAL_FILES_HELP),
         ))
-        .subcommand(entity_flags(
-            Command::new(SYNC).about("Reconcile GitHub repository configuration with tools.toml"),
-        ))
+        .subcommand(removed_flags(Command::new(SYNC).about(
+            "Reconcile the settings, labels, milestones and rulesets with tools.toml (settings before rulesets)",
+        )));
+    Entity::ALL.into_iter().fold(group, |group, entity| {
+        let check = Command::new(CHECK).about("Audit the drift without modifying state");
+        let check = if entity == Entity::Labels {
+            check.after_help(LOCAL_FILES_HELP)
+        } else {
+            check
+        };
+        group.subcommand(
+            Command::new(entity.noun())
+                .about(entity.about())
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(check)
+                .subcommand(Command::new(SYNC).about("Reconcile GitHub with tools.toml")),
+        )
+    })
 }
 
-fn entity_flags(command: Command) -> Command {
-    command
-        .arg(
-            Arg::new(SETTINGS)
-                .long(SETTINGS)
+/// The scope flags v0.3 had, hidden and kept only to name their replacement sub-noun.
+fn removed_flags(verb: Command) -> Command {
+    Entity::ALL.into_iter().fold(verb, |verb, entity| {
+        verb.arg(
+            Arg::new(entity.noun())
+                .long(entity.noun())
                 .action(ArgAction::SetTrue)
-                .help("Limit to repository settings"),
+                .hide(true),
         )
-        .arg(
-            Arg::new(LABELS)
-                .long(LABELS)
-                .action(ArgAction::SetTrue)
-                .help("Limit to repository labels"),
-        )
-        .arg(
-            Arg::new(MILESTONES)
-                .long(MILESTONES)
-                .action(ArgAction::SetTrue)
-                .help("Limit to repository milestones"),
-        )
-        .arg(
-            Arg::new(RULESETS)
-                .long(RULESETS)
-                .action(ArgAction::SetTrue)
-                .help("Limit to the repository rulesets"),
-        )
+    })
 }
 
 #[cfg(test)]
@@ -421,15 +506,14 @@ mod tests {
     fn local_files_are_checked_only_for_a_labels_check_of_the_configured_repository() {
         for (words, runs) in [
             (&["check"][..], true),
-            (&["check", "--labels"][..], true),
-            (&["check", "--labels", "--settings"][..], true),
-            (&["check", "--settings"][..], false),
-            (&["check", "--milestones"][..], false),
+            (&["labels", "check"][..], true),
+            (&["settings", "check"][..], false),
+            (&["milestones", "check"][..], false),
             (&["check", "--repo", "tools"][..], false),
             (&["check", "--repo", "web"][..], false),
             (&["check", "--org", "other", "--repo", "tools"][..], false),
             (&["sync"][..], false),
-            (&["sync", "--labels"][..], false),
+            (&["labels", "sync"][..], false),
         ] {
             assert_eq!(
                 local_files_of(words, LOCAL_FILES_CONFIG).is_some(),
@@ -465,7 +549,7 @@ mod tests {
         "#;
         let config: Config = toml::from_str(toml_str).unwrap();
 
-        let args = parse(["sync".into(), "--labels".into()]).unwrap();
+        let args = parse(["labels".into(), "sync".into()]).unwrap();
         let err = args.resolve_with_config(config.clone()).unwrap_err();
         assert!(matches!(
             err,
@@ -474,19 +558,14 @@ mod tests {
                 section: "[github.labels]"
             }
         ));
+        assert_eq!(
+            err.to_string(),
+            "`tools repo labels` needs [github.labels] in tools.toml, which declares none"
+        );
 
-        let args_all_flags = parse([
-            "sync".into(),
-            "--settings".into(),
-            "--labels".into(),
-            "--milestones".into(),
-        ])
-        .unwrap();
-        let err_all_flags = args_all_flags
-            .resolve_with_config(config.clone())
-            .unwrap_err();
+        let settings = parse(["settings".into(), "check".into()]).unwrap();
         assert!(matches!(
-            err_all_flags,
+            settings.resolve_with_config(config.clone()).unwrap_err(),
             RepoResolveError::MissingEntity {
                 entity: "settings",
                 section: "[github.repository.settings]"
@@ -520,8 +599,8 @@ mod tests {
         "#;
         let config: Config = toml::from_str(toml_str).unwrap();
 
-        // When --labels is passed, settings should be None
-        let args = parse(["sync".into(), "--labels".into()]).unwrap();
+        // `labels sync` leaves the settings out
+        let args = parse(["labels".into(), "sync".into()]).unwrap();
         let resolved = args.resolve_with_config(config.clone()).unwrap();
         assert!(spec_of(&resolved, "tools").settings.is_none());
         assert!(spec_of(&resolved, "tools").labels.is_some());
@@ -573,7 +652,7 @@ mod tests {
             rules = { pull_request = { allowed_merge_methods = ["merge"] } }
         "#;
         let config: Config = toml::from_str(toml_str).unwrap();
-        let args = parse(["check".into(), "--rulesets".into()]).unwrap();
+        let args = parse(["rulesets".into(), "check".into()]).unwrap();
         let resolved = args.resolve_with_config(config).unwrap();
         assert!(spec_of(&resolved, "tools").settings.is_none());
         assert_eq!(
@@ -658,7 +737,7 @@ mod tests {
             items = [{ name = "area:ssr", color = "2ea44f", description = "SSR" }]
         "#;
         let config: Config = toml::from_str(toml_str).unwrap();
-        let args = parse(["sync".into(), "--labels".into()]).unwrap();
+        let args = parse(["labels".into(), "sync".into()]).unwrap();
         let resolved = args.resolve_with_config(config).unwrap();
         assert_eq!(
             spec_of(&resolved, "web")

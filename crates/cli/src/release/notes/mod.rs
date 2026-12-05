@@ -4,7 +4,8 @@
 //! is printed without its heading, to standard output or `--output`, with its relative links made
 //! absolute at the tag (see [`tools_core::domain::release::notes`]). The version is the tag
 //! without `[release]`'s `tag_prefix`, a release version `X.Y.Z` or `X.Y.Z-rc.N`; the links point
-//! at `--repo`, else `$GITHUB_REPOSITORY`, else the `origin` remote. A link to a path that does
+//! at the global `--owner` and `--repo` (a repository name), each one not given taken from
+//! `$GITHUB_REPOSITORY`, else the `origin` remote. A link to a path that does
 //! not exist in the checkout (the directory of `tools.toml`) is a warning and the notes are still
 //! written. Exit 1 is a refusal (a tag that is not a release tag, a missing or empty section, a
 //! malformed repository); exit 2 a run that cannot complete (configuration, reading the
@@ -50,7 +51,8 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
     };
     let text = std::fs::read_to_string(&file)
         .map_err(|error| fail(&format!("cannot read {}: {error}", file.display())))?;
-    let repository = repository(arguments.repo(), &root).map_err(|message| fail(&message))?;
+    let repository = repository(arguments.owner(), arguments.repos(), &root)
+        .map_err(|message| fail(&message))?;
     let found = notes(&text, &version, &repository, tag).map_err(|error| match error {
         NotesError::Missing(_) | NotesError::Empty(_) => {
             refuse(&format!("{}: {error}", file.display()))
@@ -72,11 +74,40 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
     Ok(Exit::new(warnings.join("\n"), 0))
 }
 
-/// `--repo`, else `$GITHUB_REPOSITORY`, else the `origin` remote of the checkout.
-fn repository(given: Option<&str>, root: &Path) -> Result<String, String> {
-    if let Some(repo) = given {
-        return Ok(repo.to_owned());
+/// `<owner>/<name>` from `--owner` and `--repo`, each one not given taken from
+/// `$GITHUB_REPOSITORY`, else the `origin` remote of the checkout. With neither flag the fallback
+/// is returned as it is, for [`notes`] to validate.
+fn repository(owner: Option<&str>, repos: &[String], root: &Path) -> Result<String, String> {
+    let name = match repos {
+        [] => None,
+        [name] if name.contains('/') => {
+            let (owner, name) = name.split_once('/').unwrap_or_default();
+            return Err(format!(
+                "--repo takes a repository name: pass `--owner {owner} --repo {name}`"
+            ));
+        }
+        [name] => Some(name.as_str()),
+        _ => return Err("the release notes link to one repository: pass --repo once".to_owned()),
+    };
+    if let (Some(owner), Some(name)) = (owner, name) {
+        return Ok(format!("{owner}/{name}"));
     }
+    let fallback = fallback(root)?;
+    if owner.is_none() && name.is_none() {
+        return Ok(fallback);
+    }
+    let (found_owner, found_name) = fallback.split_once('/').ok_or_else(|| {
+        format!("no repository: pass --owner and --repo ('{fallback}' is not <owner>/<repo>)")
+    })?;
+    Ok(format!(
+        "{}/{}",
+        owner.unwrap_or(found_owner),
+        name.unwrap_or(found_name)
+    ))
+}
+
+/// `$GITHUB_REPOSITORY`, else the `<owner>/<repo>` of the `origin` remote.
+fn fallback(root: &Path) -> Result<String, String> {
     if let Some(repo) = std::env::var("GITHUB_REPOSITORY")
         .ok()
         .filter(|repo| !repo.is_empty())
@@ -85,9 +116,10 @@ fn repository(given: Option<&str>, root: &Path) -> Result<String, String> {
     }
     let url = Git::new(root)
         .remote_url(REMOTE)
-        .map_err(|error| format!("no repository: pass --repo ({error})"))?;
-    repository_of_url(&url)
-        .ok_or_else(|| format!("no repository: pass --repo ('{url}' is not <owner>/<repo>)"))
+        .map_err(|error| format!("no repository: pass --owner and --repo ({error})"))?;
+    repository_of_url(&url).ok_or_else(|| {
+        format!("no repository: pass --owner and --repo ('{url}' is not <owner>/<repo>)")
+    })
 }
 
 fn write(output: Option<&Path>, text: &str) -> std::io::Result<()> {

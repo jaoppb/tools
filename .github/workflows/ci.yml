@@ -165,14 +165,14 @@ jobs:
           printf '[github.repository]\nowner = "jaoppb"\nname = "tools"\n\n[workflow]\nextends = "builtin:tools"\n' \
             > "$RUNNER_TEMP/no-project.toml"
 
-      - name: Test check-project input (no project configured)
+      - name: Test check-project-cards input (no project configured)
         id: project-check
         continue-on-error: true
         uses: ./
         with:
           build-from-source: 'true'
           config-path: ${{ runner.temp }}/no-project.toml
-          check-project: 'true'
+          check-project-cards: 'true'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Assert the project check ran and failed without a project
@@ -190,6 +190,30 @@ jobs:
           fi
           echo "$output"
           grep -q "project number is required" <<<"$output"
+
+      # The removed v0.3 input fails the action in its first step, before anything is installed.
+      - name: Test the removed check-project input
+        id: removed-input
+        continue-on-error: true
+        uses: ./
+        with:
+          build-from-source: 'true'
+          install-dir: ${{ runner.temp }}/removed-input-bin
+          check-project: 'true'
+
+      - name: Assert the removed input failed before installing
+        env:
+          OUTCOME: ${{ steps.removed-input.outcome }}
+          DEST_DIR: ${{ runner.temp }}/removed-input-bin
+        run: |
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "::error::expected the removed check-project input to fail the action, got '$OUTCOME'"
+            exit 1
+          fi
+          if [ -e "$DEST_DIR/tools" ]; then
+            echo "::error::the action installed tools before rejecting the removed input"
+            exit 1
+          fi
 
       # The install-only action, from the same checkout; the root action above already put its
       # own build on PATH, so a distinct install-dir proves this one installs by itself.
@@ -223,6 +247,8 @@ jobs:
           tools repo check --help
           tools project cards check --help
           tools project settings check --help
+          tools project create --help
+          tools repo labels check --help
 
   # Exercises actions/release-tag as a consumer would call it, in dry-run mode so nothing is
   # tagged: the push path compares this run's commit with the one before it, and the dispatch path

@@ -1,4 +1,4 @@
-//! `tools repo check|sync`: repository settings, labels, milestones and rulesets against
+//! `tools repo [<entity>] check|sync`: repository settings, labels, milestones and rulesets against
 //! `tools.toml`.
 //!
 //! `check` exits with 0 when everything is in sync, with 1 on drift (an undeclared label,
@@ -15,7 +15,7 @@ use tools_core::application::{RepoSync, RepoSyncError};
 use crate::Exit;
 use cli::Arguments;
 
-/// Runs `tools repo check|sync`.
+/// Runs `tools repo [<entity>] check|sync`.
 ///
 /// # Errors
 ///

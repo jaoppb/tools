@@ -80,7 +80,7 @@ impl ProjectConfig {
     }
 
     /// The declared settings, `None` when the table declares nothing. Without a `number` the
-    /// Project does not exist yet: `tools project settings create` makes it from them.
+    /// Project does not exist yet: `tools project create` makes it from them.
     ///
     /// # Errors
     ///

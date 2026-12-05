@@ -20,23 +20,27 @@ fn arguments(words: &[&str]) -> tools::release::notes::cli::Arguments {
 }
 
 #[test]
-fn notes_takes_a_tag_and_optional_repo_changelog_and_output() {
+fn notes_takes_a_tag_and_optional_owner_repo_changelog_and_output() {
     let plain = arguments(&["notes", "v1.0.0"]);
     assert_eq!(plain.tag(), "v1.0.0");
-    assert_eq!(plain.repo(), None);
+    assert_eq!(plain.owner(), None);
+    assert!(plain.repos().is_empty());
     assert_eq!(plain.changelog(), None);
     assert_eq!(plain.output(), None);
     let full = arguments(&[
         "notes",
         "v1.0.0",
+        "--owner",
+        "a",
         "--repo",
-        "a/b",
+        "b",
         "--changelog",
         "C.md",
         "--output",
         "n.md",
     ]);
-    assert_eq!(full.repo(), Some("a/b"));
+    assert_eq!(full.owner(), Some("a"));
+    assert_eq!(full.repos(), ["b"]);
     assert_eq!(full.changelog(), Some(Path::new("C.md")));
     assert_eq!(full.output(), Some(Path::new("n.md")));
 }
@@ -87,7 +91,10 @@ fn stderr(output: &Output) -> String {
 #[test]
 fn prints_a_release_candidate_section_with_absolute_links_and_warns_on_a_missing_target() {
     let root = checkout("rc", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
-    let output = notes(&root, &["v1.2.3-rc.1", "--repo", "acme/tools"]);
+    let output = notes(
+        &root,
+        &["v1.2.3-rc.1", "--owner", "acme", "--repo", "tools"],
+    );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
@@ -126,7 +133,7 @@ fn writes_to_the_output_file_and_workflow_commands_in_github_actions() {
 #[test]
 fn a_missing_section_is_a_refusal() {
     let root = checkout("missing", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
-    let output = notes(&root, &["v1.2.3", "--repo", "acme/tools"]);
+    let output = notes(&root, &["v1.2.3", "--owner", "acme", "--repo", "tools"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), "");
     assert!(
@@ -139,7 +146,7 @@ fn a_missing_section_is_a_refusal() {
 #[test]
 fn a_tag_without_the_prefix_is_a_refusal() {
     let root = checkout("prefix", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
-    let output = notes(&root, &["1.2.3-rc.1", "--repo", "acme/tools"]);
+    let output = notes(&root, &["1.2.3-rc.1", "--owner", "acme", "--repo", "tools"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("not a release tag"));
 }
@@ -147,15 +154,20 @@ fn a_tag_without_the_prefix_is_a_refusal() {
 #[test]
 fn without_a_changelog_setting_the_flag_is_required() {
     let root = checkout("flag", "");
-    let refused = notes(&root, &["v1.2.3-rc.1", "--repo", "acme/tools"]);
+    let refused = notes(
+        &root,
+        &["v1.2.3-rc.1", "--owner", "acme", "--repo", "tools"],
+    );
     assert_eq!(refused.status.code(), Some(2));
     assert!(stderr(&refused).contains("--changelog"));
     let given = notes(
         &root,
         &[
             "v1.2.3-rc.1",
+            "--owner",
+            "acme",
             "--repo",
-            "acme/tools",
+            "tools",
             "--changelog",
             "CHANGELOG.md",
         ],
@@ -166,7 +178,49 @@ fn without_a_changelog_setting_the_flag_is_required() {
 #[test]
 fn a_malformed_repository_is_a_refusal() {
     let root = checkout("repo", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
-    let output = notes(&root, &["v1.2.3-rc.1", "--repo", "nope"]);
+    let output = Command::new(env!("CARGO_BIN_EXE_tools"))
+        .current_dir(&root)
+        .env_remove("GITHUB_ACTIONS")
+        .env("GITHUB_REPOSITORY", "nope")
+        .args(["release", "notes", "v1.2.3-rc.1"])
+        .output()
+        .expect("runs");
     assert_eq!(output.status.code(), Some(1));
     assert!(stderr(&output).contains("<owner>/<repo>"));
+}
+
+#[test]
+fn an_owner_slash_name_repo_exits_2_with_the_split_flags() {
+    let root = checkout("slash", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let output = notes(&root, &["v1.2.3-rc.1", "--repo", "acme/tools"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("--owner acme --repo tools"),
+        "{}",
+        stderr(&output)
+    );
+    let twice = notes(&root, &["v1.2.3-rc.1", "--repo", "a", "--repo", "b"]);
+    assert_eq!(twice.status.code(), Some(2));
+}
+
+#[test]
+fn a_flag_not_given_comes_from_github_repository() {
+    let root = checkout("partial", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let run = |words: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_tools"))
+            .current_dir(&root)
+            .env_remove("GITHUB_ACTIONS")
+            .env("GITHUB_REPOSITORY", "acme/tools")
+            .args(["release", "notes", "v1.2.3-rc.1"])
+            .args(words)
+            .output()
+            .expect("runs")
+    };
+    let fork = run(&["--owner", "fork"]);
+    assert_eq!(fork.status.code(), Some(0), "{}", stderr(&fork));
+    assert!(stdout(&fork).contains("https://github.com/fork/tools/blob/v1.2.3-rc.1/"));
+    let renamed = run(&["--repo", "other"]);
+    assert_eq!(renamed.status.code(), Some(0), "{}", stderr(&renamed));
+    assert!(stdout(&renamed).contains("https://github.com/acme/other/blob/v1.2.3-rc.1/"));
 }

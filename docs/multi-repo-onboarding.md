@@ -117,8 +117,8 @@ A GitHub Project (v2) belongs to the owner, so `[github.project]` is declared on
 
 ```toml
 [github.project]
-number = 10                      # absent until `settings create` has made the Project and written it here
-title = "Tools"                  # sync renames the Project; required by `settings create`
+number = 10                      # absent until `tools project create` has made the Project and written it here
+title = "Tools"                  # sync renames the Project; required by `tools project create`
 visibility = "public"            # public or private; set by create, drift in check, fixed by sync (undeclared: GitHub's value is kept)
 unmanaged = "warn"               # undeclared custom fields and options: ignore, warn (default), error or prune
 deprecated = ["Old field"]       # custom fields sync deletes, with their values on every card
@@ -155,7 +155,7 @@ name = "Item closed"
 enabled = true
 ```
 
-- **Creating the Project.** GitHub assigns the number, so a new repository declares `[github.project]` with a `title` and no `number`, and runs `tools project settings create` (`--dry-run` prints the plan and writes nothing). It creates the Project under `[github.repository].owner` (a user or an organization), writes `number = N` as the first key of `[github.project]` in `tools.toml` (comments and the rest of the file untouched; if that write fails the Project exists, so the error prints the number to add by hand), then reconciles the new Project like `settings sync` (fields, options, links, views; a manual step exits 1). It refuses, with exit 2, when `[github.project]` already has a `number` and when the owner already has a Project with that title (the error names its number: set it, or change the title); it never adopts an existing Project. Until the number is there, `settings check|sync` and `cards` exit 2 and name `settings create`.
+- **Creating the Project.** GitHub assigns the number, so a new repository declares `[github.project]` with a `title` and no `number`, and runs `tools project create` (`--dry-run` prints the plan and writes nothing). It creates the Project under `[github.repository].owner` (a user or an organization), writes `number = N` as the first key of `[github.project]` in `tools.toml` (comments and the rest of the file untouched; if that write fails the Project exists, so the error prints the number to add by hand), then reconciles the new Project like `settings sync` (fields, options, links, views; a manual step exits 1). It refuses, with exit 2, when `[github.project]` already has a `number` and when the owner already has a Project with that title (the error names its number: set it, or change the title); it never adopts an existing Project. Until the number is there, `settings check|sync` and `cards` exit 2 and name `tools project create`.
 - **Linked repositories.** The repositories the run targets (`[github.repository]`, `[github].repositories` or `--repo`) must be linked to the Project; `sync` links a missing one. A linked repository outside the targets is a warning and is never unlinked.
 - **Fields and options.** `sync` creates a missing field, renames (through `renames`) and updates a field in place, and writes a select field's whole option list in the declared order, undeclared options kept after the declared ones; an option keeps its id, so the cards keep their value. A declared `color` or `description` is compared; an undeclared one keeps GitHub's (a new option is gray with no description). GitHub's own fields (Title, Assignees, Labels, Status, ...) are never reported or deleted. A field whose kind differs on GitHub cannot be changed: it is a manual step.
 - **Removal.** `deprecated` fields and options are removed by `sync`; undeclared ones only under `unmanaged = "prune"`. Removing an option or a field clears it on every card, and the line says so.
@@ -241,7 +241,7 @@ Each reported item is named with its fix, for example `milestone 'v0.4.0' exists
 `repo check` is the preview: it reports every addition, update or removal that `repo sync` would make (exit code 1 when there is any, and for an undeclared item whose `unmanaged` is `error`) and writes nothing. Run it as in Step 3.1.
 
 ### Step 3.3: Apply Provisioning Across All Repositories
-Reconcile settings, labels, and milestones across all member repositories:
+Reconcile settings, labels, milestones and rulesets across all member repositories:
 
 ```bash
 just repo-bootstrap
@@ -249,10 +249,11 @@ just repo-bootstrap
 just org-sync gatuno-manga
 ```
 
-You can also scope synchronization to specific components if needed:
-- `just settings-sync` — Repository merge settings only
-- `just labels-sync` — Label taxonomy only
-- `just milestones-sync` — Milestones only
+You can also narrow synchronization to one resource with its sub-noun, `tools repo <settings|labels|milestones|rulesets> check|sync` (the v0.3 `--settings`, `--labels`, `--milestones` and `--rulesets` flags exit 2 naming it):
+- `just repo-settings-sync` — Repository merge settings only
+- `just repo-labels-sync` — Label taxonomy only
+- `just repo-milestones-sync` — Milestones only
+- `just repo-rulesets-sync` — Rulesets only
 
 ---
 
@@ -382,8 +383,8 @@ jobs:
 | `config-path` | `tools.toml` passed as `--config` to every command the action runs | `""` |
 | `check-issues` | Run `tools issues check` immediately after install | `false` |
 | `check-repo` | Run `tools repo check` immediately after install | `false` |
-| `check-project` | Run `tools project cards check` immediately after install | `false` |
-| `sync-project` | Run `tools project cards sync` (writes) immediately after install | `false` |
+| `check-project-cards` | Run `tools project cards check` immediately after install (was `check-project`, which now fails the action) | `false` |
+| `sync-project-cards` | Run `tools project cards sync` (writes) immediately after install (was `sync-project`, which now fails the action) | `false` |
 | `issues-args` | Extra CLI flags passed to `tools issues check` | `""` |
 | `repo-args` | Extra CLI flags passed to `tools repo check` | `""` |
 | `project-args` | Extra CLI flags passed to `tools project cards check` and `tools project cards sync` | `""` |
@@ -460,7 +461,7 @@ Outputs: `tag` (empty when nothing should be released) and `prerelease` (`true` 
 
 ### Release notes and the release page (`tools release notes`)
 
-A release page resolves a relative link of the notes against `/<owner>/<repo>/releases/tag/`, so `[guide](docs/migrations/v0.4.0.md)` that works in `CHANGELOG.md` breaks there. `tools release notes <tag>` prints the `## [<version>]` section of the changelog (`--changelog`, else `[release.changelog] file`) with those links made absolute at the tag, to standard output or `--output`; the repository comes from `--repo`, `$GITHUB_REPOSITORY` or the `origin` remote. A missing or empty section exits 1, and a link to a path missing at the tag is a warning. A release candidate (`vX.Y.Z-rc.N`) uses its own `## [X.Y.Z-rc.N]` section, which `tools release bump` writes.
+A release page resolves a relative link of the notes against `/<owner>/<repo>/releases/tag/`, so `[guide](docs/migrations/v0.4.0.md)` that works in `CHANGELOG.md` breaks there. `tools release notes <tag>` prints the `## [<version>]` section of the changelog (`--changelog`, else `[release.changelog] file`) with those links made absolute at the tag, to standard output or `--output`; the repository comes from the global `--owner` and `--repo` (a repository name), each one not given taken from `$GITHUB_REPOSITORY`, else the `origin` remote. A missing or empty section exits 1, and a link to a path missing at the tag is a warning. A release candidate (`vX.Y.Z-rc.N`) uses its own `## [X.Y.Z-rc.N]` section, which `tools release bump` writes.
 
 A release job then needs the notes and one `gh release create`; a release candidate must be a pre-release and never the "latest" release:
 
