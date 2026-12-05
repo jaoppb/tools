@@ -1,9 +1,9 @@
-//! Synchronizing and auditing repository settings, labels, and milestones.
+//! Synchronizing and auditing repository settings, labels, milestones, project, and rulesets.
 
 use std::fmt;
 
 use crate::domain::repo::{
-    LabelDiff, MilestoneDiff, ProjectDiff, RepoPlan, RepoSpec, RepoState, SettingDiff,
+    LabelDiff, MilestoneDiff, ProjectDiff, RepoPlan, RepoSpec, RepoState, RulesetDiff, SettingDiff,
 };
 
 /// Port for querying and modifying repository configuration on GitHub.
@@ -42,6 +42,13 @@ pub trait RepoPort {
     ///
     /// Returns [`RepoSyncError::Write`] if applying the difference fails.
     fn apply_project(&self, diff: &ProjectDiff) -> Result<(), RepoSyncError>;
+
+    /// Applies a repository ruleset difference (create, update, or delete).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepoSyncError::Write`] if applying the difference fails.
+    fn apply_ruleset(&self, diff: &RulesetDiff) -> Result<(), RepoSyncError>;
 }
 
 /// Execution mode for repository synchronization.
@@ -195,6 +202,10 @@ impl<P: RepoPort> RepoSync<P> {
         for diff in plan.project_diffs().iter().filter(|d| d.is_actionable()) {
             self.port.apply_project(diff)?;
         }
+        // After the settings, which the rulesets' merge methods are validated against.
+        for diff in plan.ruleset_diffs().iter().filter(|d| d.is_actionable()) {
+            self.port.apply_ruleset(diff)?;
+        }
         Ok(())
     }
 }
@@ -215,6 +226,7 @@ mod tests {
         applied_labels: Mutex<Vec<LabelDiff>>,
         applied_milestones: Mutex<Vec<MilestoneDiff>>,
         applied_projects: Mutex<Vec<ProjectDiff>>,
+        applied_rulesets: Mutex<Vec<RulesetDiff>>,
     }
 
     impl MockRepoPort {
@@ -225,6 +237,7 @@ mod tests {
                 applied_labels: Mutex::new(Vec::new()),
                 applied_milestones: Mutex::new(Vec::new()),
                 applied_projects: Mutex::new(Vec::new()),
+                applied_rulesets: Mutex::new(Vec::new()),
             }
         }
     }
@@ -254,6 +267,11 @@ mod tests {
 
         fn apply_project(&self, diff: &ProjectDiff) -> Result<(), RepoSyncError> {
             self.applied_projects.lock().unwrap().push(diff.clone());
+            Ok(())
+        }
+
+        fn apply_ruleset(&self, diff: &RulesetDiff) -> Result<(), RepoSyncError> {
+            self.applied_rulesets.lock().unwrap().push(diff.clone());
             Ok(())
         }
     }
@@ -460,5 +478,69 @@ mod tests {
             text.contains("undeclared items remain (sync failed)"),
             "{text}"
         );
+    }
+
+    fn ruleset(name: &str, deletion: bool) -> crate::domain::repo::RepoRulesetSpec {
+        crate::domain::repo::RepoRulesetSpec {
+            name: name.into(),
+            target: crate::domain::repo::RulesetTarget::Branch,
+            enforcement: crate::domain::repo::Enforcement::Active,
+            include: vec!["~DEFAULT_BRANCH".into()],
+            exclude: Vec::new(),
+            bypass_actors: Vec::new(),
+            rules: crate::domain::repo::RulesetRules {
+                deletion,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn ruleset_state(deletion: bool, unmodeled: &[&str]) -> RepoState {
+        RepoState::default().with_rulesets(Some(vec![crate::domain::repo::RepoRuleset {
+            id: 9,
+            spec: ruleset("main", deletion),
+            unmodeled_rules: unmodeled.iter().map(|rule| (*rule).to_owned()).collect(),
+        }]))
+    }
+
+    fn ruleset_spec() -> RepoSpec {
+        RepoSpec::default().with_rulesets(Some(crate::domain::repo::RepoRulesetsSpec {
+            unmanaged: Unmanaged::Warn,
+            items: vec![ruleset("main", true)],
+        }))
+    }
+
+    #[test]
+    fn unmodeled_ruleset_rules_warn_without_failing_check() {
+        let sync = RepoSync::new(
+            MockRepoPort::new(ruleset_state(true, &["code_scanning"])),
+            ruleset_spec(),
+        );
+        let outcome = sync.run(RepoSyncMode::Check).unwrap();
+        let text = outcome.to_string();
+        assert!(text.contains("Rulesets:"), "{text}");
+        assert!(text.contains("code_scanning"), "{text}");
+        assert!(text.contains("warnings only"), "{text}");
+    }
+
+    #[test]
+    fn ruleset_drift_fails_check_and_sync_applies_only_actionable_diffs() {
+        let check = RepoSync::new(
+            MockRepoPort::new(ruleset_state(false, &["code_scanning"])),
+            ruleset_spec(),
+        );
+        assert!(matches!(
+            check.run(RepoSyncMode::Check),
+            Err(RepoSyncError::Drift(_))
+        ));
+
+        let sync = RepoSync::new(
+            MockRepoPort::new(ruleset_state(false, &["code_scanning"])),
+            ruleset_spec(),
+        );
+        sync.run(RepoSyncMode::Apply).unwrap();
+        let applied = sync.port.applied_rulesets.lock().unwrap();
+        assert_eq!(applied.len(), 1);
+        assert!(matches!(applied[0], RulesetDiff::Update { id: 9, .. }));
     }
 }

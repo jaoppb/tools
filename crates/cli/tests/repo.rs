@@ -62,6 +62,7 @@ fn accepts_entity_filtering_flags_on_both_verbs() {
         assert!(parse(&[verb, "--labels"]).is_ok());
         assert!(parse(&[verb, "--milestones"]).is_ok());
         assert!(parse(&[verb, "--project"]).is_ok());
+        assert!(parse(&[verb, "--rulesets"]).is_ok());
         assert!(parse(&[verb, "--settings", "--labels", "--milestones", "--project"]).is_ok());
     }
 }

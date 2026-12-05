@@ -2,8 +2,8 @@
 
 use crate::domain::repo::{
     LabelDiff, MilestoneDiff, ProjectDiff, RepoLabel, RepoLabelsSpec, RepoMilestone,
-    RepoMilestonesSpec, RepoProject, RepoProjectSpec, RepoSettings, SettingDiff,
-    validate_collection_spec,
+    RepoMilestonesSpec, RepoProject, RepoProjectSpec, RepoRuleset, RepoRulesetsSpec, RepoSettings,
+    RulesetDiff, SettingDiff, validate_collection_spec,
 };
 
 /// Reason why a label or milestone is marked for deletion.
@@ -47,6 +47,11 @@ pub enum RepoPlanError {
         "missing repository project state: project requested in desired specification but absent from snapshot"
     )]
     MissingProject,
+    /// Rulesets requested in desired specification but absent from repository state snapshot.
+    #[error(
+        "missing repository rulesets state: rulesets requested in desired specification but absent from snapshot"
+    )]
+    MissingRulesets,
     /// Invalid repository configuration (e.g. cycle, duplicate, or missing reference).
     #[error("invalid repository configuration: {0}")]
     Validation(String),
@@ -66,6 +71,8 @@ pub struct RepoSpec {
     pub milestones: Option<RepoMilestonesSpec>,
     /// Desired repository Project V2, if configured.
     pub project: Option<RepoProjectSpec>,
+    /// Desired repository rulesets, if configured.
+    pub rulesets: Option<RepoRulesetsSpec>,
 }
 
 impl RepoSpec {
@@ -82,7 +89,15 @@ impl RepoSpec {
             labels,
             milestones,
             project,
+            rulesets: None,
         }
+    }
+
+    /// The same specification with `rulesets` desired.
+    #[must_use]
+    pub fn with_rulesets(mut self, rulesets: Option<RepoRulesetsSpec>) -> Self {
+        self.rulesets = rulesets;
+        self
     }
 
     /// Whether any entity is configured.
@@ -92,6 +107,7 @@ impl RepoSpec {
             && self.labels.is_none()
             && self.milestones.is_none()
             && self.project.is_none()
+            && self.rulesets.is_none()
     }
 
     /// Validates static configuration consistency across configured entities.
@@ -121,17 +137,21 @@ impl RepoSpec {
                 "project title cannot be empty".into(),
             ));
         }
+        if let Some(rulesets) = self.rulesets.as_ref() {
+            rulesets.validate(self.settings.as_ref())?;
+        }
         Ok(())
     }
 }
 
-/// Complete reconciliation plan for repository settings, labels, milestones, and project.
+/// Complete reconciliation plan for repository settings, labels, milestones, project, and rulesets.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RepoPlan {
     setting_diffs: Vec<SettingDiff>,
     label_diffs: Vec<LabelDiff>,
     milestone_diffs: Vec<MilestoneDiff>,
     project_diffs: Vec<ProjectDiff>,
+    ruleset_diffs: Vec<RulesetDiff>,
 }
 
 impl RepoPlan {
@@ -148,7 +168,15 @@ impl RepoPlan {
             label_diffs,
             milestone_diffs,
             project_diffs,
+            ruleset_diffs: Vec::new(),
         }
+    }
+
+    /// The same plan with `ruleset_diffs`.
+    #[must_use]
+    pub fn with_ruleset_diffs(mut self, ruleset_diffs: Vec<RulesetDiff>) -> Self {
+        self.ruleset_diffs = ruleset_diffs;
+        self
     }
 
     /// Whether any differences were detected across any entity.
@@ -158,6 +186,7 @@ impl RepoPlan {
             || !self.label_diffs.is_empty()
             || !self.milestone_diffs.is_empty()
             || !self.project_diffs.is_empty()
+            || !self.ruleset_diffs.is_empty()
     }
 
     /// Whether actionable drift was detected (settings drift or items to create, update, or delete).
@@ -170,9 +199,10 @@ impl RepoPlan {
                 .iter()
                 .any(MilestoneDiff::is_actionable)
             || self.project_diffs.iter().any(ProjectDiff::is_actionable)
+            || self.ruleset_diffs.iter().any(RulesetDiff::is_actionable)
     }
 
-    /// Whether an undeclared label or milestone whose policy is `error` was found.
+    /// Whether an undeclared label, milestone or ruleset whose policy is `error` was found.
     #[must_use]
     pub fn has_unmanaged_errors(&self) -> bool {
         self.label_diffs.iter().any(LabelDiff::is_unmanaged_error)
@@ -180,6 +210,10 @@ impl RepoPlan {
                 .milestone_diffs
                 .iter()
                 .any(MilestoneDiff::is_unmanaged_error)
+            || self
+                .ruleset_diffs
+                .iter()
+                .any(RulesetDiff::is_unmanaged_error)
     }
 
     /// Setting differences detected.
@@ -204,6 +238,12 @@ impl RepoPlan {
     #[must_use]
     pub fn project_diffs(&self) -> &[ProjectDiff] {
         &self.project_diffs
+    }
+
+    /// Ruleset differences detected.
+    #[must_use]
+    pub fn ruleset_diffs(&self) -> &[RulesetDiff] {
+        &self.ruleset_diffs
     }
 }
 
@@ -237,6 +277,13 @@ impl std::fmt::Display for RepoPlan {
             }
         }
 
+        if !self.ruleset_diffs.is_empty() {
+            writeln!(formatter, "Rulesets:")?;
+            for diff in &self.ruleset_diffs {
+                writeln!(formatter, "  • {diff}")?;
+            }
+        }
+
         Ok(())
     }
 }
@@ -252,6 +299,8 @@ pub struct RepoState {
     pub milestones: Option<Vec<RepoMilestone>>,
     /// Current repository Project V2, if queried.
     pub project: Option<RepoProject>,
+    /// Current repository-level rulesets, if queried.
+    pub rulesets: Option<Vec<RepoRuleset>>,
 }
 
 impl RepoState {
@@ -268,7 +317,15 @@ impl RepoState {
             labels,
             milestones,
             project,
+            rulesets: None,
         }
+    }
+
+    /// The same snapshot with `rulesets` read.
+    #[must_use]
+    pub fn with_rulesets(mut self, rulesets: Option<Vec<RepoRuleset>>) -> Self {
+        self.rulesets = rulesets;
+        self
     }
 
     /// Computes the reconciliation plan against desired configuration specification.
@@ -330,12 +387,21 @@ impl RepoState {
             None => Vec::new(),
         };
 
-        Ok(RepoPlan::new(
-            setting_diffs,
-            label_diffs,
-            milestone_diffs,
-            project_diffs,
-        ))
+        let ruleset_diffs = match desired.rulesets.as_ref() {
+            Some(desired_rulesets) => {
+                let current_rulesets = self
+                    .rulesets
+                    .as_ref()
+                    .ok_or(RepoPlanError::MissingRulesets)?;
+                RepoRuleset::diff(current_rulesets, desired_rulesets)?
+            }
+            None => Vec::new(),
+        };
+
+        Ok(
+            RepoPlan::new(setting_diffs, label_diffs, milestone_diffs, project_diffs)
+                .with_ruleset_diffs(ruleset_diffs),
+        )
     }
 }
 
@@ -475,6 +541,12 @@ mod tests {
         assert_eq!(
             current_empty.plan(&desired_project).unwrap_err(),
             RepoPlanError::MissingProject
+        );
+
+        let desired_rulesets = RepoSpec::default().with_rulesets(Some(RepoRulesetsSpec::default()));
+        assert_eq!(
+            current_empty.plan(&desired_rulesets).unwrap_err(),
+            RepoPlanError::MissingRulesets
         );
     }
 }

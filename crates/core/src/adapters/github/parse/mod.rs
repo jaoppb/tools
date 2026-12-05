@@ -16,7 +16,7 @@ pub use crate::adapters::github::parse::items::{ItemsPage, parse_items, parse_su
 pub use crate::adapters::github::parse::pulls::{PullsPage, parse_pulls};
 pub use crate::adapters::github::parse::repo::{
     RepoLabelsPage, RepoMilestonesPage, parse_repo_labels, parse_repo_milestones,
-    parse_repo_project, parse_repo_settings,
+    parse_repo_project, parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings,
 };
 pub use crate::adapters::github::parse::texts::{
     CutOff, ParsedTextsPage, Tail, TextsPage, parse_issue_page, parse_issue_texts,

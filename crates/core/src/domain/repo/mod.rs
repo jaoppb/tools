@@ -1,4 +1,4 @@
-//! Repository merge and branch settings, labels, milestones, and project enforced on GitHub.
+//! Repository merge and branch settings, labels, milestones, project, and rulesets enforced on GitHub.
 
 mod coord;
 mod label;
@@ -6,6 +6,7 @@ mod milestone;
 mod plan;
 mod project;
 mod reconcile;
+mod ruleset;
 mod settings;
 mod unmanaged;
 
@@ -21,5 +22,10 @@ pub use self::milestone::{
 };
 pub use self::plan::{DeleteReason, RepoPlan, RepoPlanError, RepoSpec, RepoState};
 pub use self::project::{ProjectDiff, RepoProject, RepoProjectSpec};
+pub use self::ruleset::{
+    BypassActor, Enforcement, GITHUB_ACTIONS_APP_ID, MergeMethod, PullRequestRule, RepoRuleset,
+    RepoRulesetSpec, RepoRulesetsOverlay, RepoRulesetsSpec, RulesetDiff, RulesetRules,
+    RulesetTarget, StatusCheck, StatusChecksRule,
+};
 pub use self::settings::{MergeCommitMessage, MergeCommitTitle, RepoSettings, SettingDiff};
 pub use self::unmanaged::{Severity, Unmanaged};
