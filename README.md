@@ -116,7 +116,7 @@ tools project cards check              # print the planned moves and frozen card
 tools project cards check --explain 57 # the facts and rules behind one issue (`57` or `repo#57`)
 tools project cards sync               # write the moves
 tools project settings check           # drift of title, linked repositories, fields, options, views, workflows (exit 1 on drift)
-tools project settings sync            # write title, links, fields and options; exit 1 while a manual step remains
+tools project settings sync            # write title, links, fields, options and missing views; exit 1 while a manual step remains
 ```
 
 **`tools actions`**: audit of the `uses:` references in `.github/workflows/`.
@@ -137,7 +137,7 @@ tools release notes v0.4.0                # the changelog section of a tag, link
 
 `tools project cards` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
 
-`tools project settings` reads `[github.project]`: the `title`, the custom `[[github.project.fields]]` with their `options` (created, renamed and reordered by `sync`; undeclared ones reported per `unmanaged`), and the read-only `[[github.project.views]]` and `[[github.project.workflows]]` (compared; `sync` prints a `manual:` step). The repositories it runs on must be linked to the Project; `sync` links a missing one. When `Status` is declared its options must hold every board column of `[workflow].statuses`, and once fields are declared every `issue.fields.<Name>` the workflow reads must be declared too. The section is documented in [Multi-Repository Organization Onboarding](docs/multi-repo-onboarding.md#project-settings).
+`tools project settings` reads `[github.project]`: the `title`, the custom `[[github.project.fields]]` with their `options` (created, renamed and reordered by `sync`; undeclared ones reported per `unmanaged`), the `[[github.project.views]]` (`sync` creates a missing one; GitHub cannot update a view, so other differences are `manual:` steps) and the read-only `[[github.project.workflows]]`. The repositories it runs on must be linked to the Project; `sync` links a missing one. When `Status` is declared its options must hold every board column of `[workflow].statuses`, and once fields are declared every `issue.fields.<Name>` the workflow reads must be declared too. The section is documented in [Multi-Repository Organization Onboarding](docs/multi-repo-onboarding.md#project-settings).
 
 During development use `cargo run -q -p tools -- <group> <verb>`, or the `just` recipes below.
 

@@ -244,7 +244,7 @@ fn verbs(noun: Command, explain: bool) -> Command {
     let sync = Command::new(SYNC).arg(project_flag()).about(if explain {
         "Write the planned moves to the Project"
     } else {
-        "Write the title, links, fields and options; exits 1 while a manual step or an undeclared item at `error` remains"
+        "Write the title, links, fields, options and missing views; exits 1 while a manual step or an undeclared item at `error` remains"
     });
     noun.subcommand_required(true)
         .arg_required_else_help(true)

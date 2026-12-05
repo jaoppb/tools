@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::domain::Repo;
 use crate::domain::project::{
-    FieldDiff, LinkDiff, ProjectPlan, ProjectPlanError, ProjectSpec, ProjectState,
+    FieldDiff, LinkDiff, ProjectPlan, ProjectPlanError, ProjectSpec, ProjectState, ViewSpec,
 };
 
 /// Port for reading and writing the settings of one Project.
@@ -36,6 +36,13 @@ pub trait SettingsPort {
     ///
     /// [`SettingsError::Write`] when the write fails.
     fn apply_field(&self, project: &ProjectState, diff: &FieldDiff) -> Result<(), SettingsError>;
+
+    /// Creates one view; `project` holds every field the view names.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Write`] when the write fails.
+    fn create_view(&self, project: &ProjectState, view: &ViewSpec) -> Result<(), SettingsError>;
 }
 
 /// Whether a run writes.
@@ -164,7 +171,8 @@ impl<P: SettingsPort> SettingsSync<P> {
         Ok(outcome)
     }
 
-    /// Title, then links, then field creates and updates, then deletions last.
+    /// Title, then links, then field creates and updates, then deletions, then views (on a fresh
+    /// read when fields changed, so a view can name a field this run created).
     fn apply(&self, state: &ProjectState, plan: &ProjectPlan) -> Result<(), SettingsError> {
         if let Some(title) = plan.title() {
             self.port.set_title(state, &title.desired)?;
@@ -179,8 +187,20 @@ impl<P: SettingsPort> SettingsSync<P> {
             .iter()
             .filter(|diff| diff.is_actionable())
             .partition(|diff| matches!(diff, FieldDiff::Delete { .. }));
+        let changed = !writes.is_empty() || !deletes.is_empty();
         for diff in writes.into_iter().chain(deletes) {
             self.port.apply_field(state, diff)?;
+        }
+        if plan.views().is_empty() {
+            return Ok(());
+        }
+        let fresh = if changed {
+            self.port.read()?
+        } else {
+            state.clone()
+        };
+        for view in plan.views() {
+            self.port.create_view(&fresh, &view.0)?;
         }
         Ok(())
     }
@@ -240,6 +260,14 @@ mod tests {
                 .lock()
                 .expect("unpoisoned")
                 .push(diff.to_string());
+            Ok(())
+        }
+
+        fn create_view(&self, _: &ProjectState, view: &ViewSpec) -> Result<(), SettingsError> {
+            self.writes
+                .lock()
+                .expect("unpoisoned")
+                .push(format!("view {}", view.name));
             Ok(())
         }
     }
@@ -311,14 +339,10 @@ mod tests {
         current.views.push(ProjectView {
             name: "Board".into(),
             layout: Some(Layout::Table),
-            filter: String::new(),
+            ..ProjectView::default()
         });
         let mut declared = spec();
-        declared.views.push(ViewSpec {
-            name: "Board".into(),
-            layout: Layout::Board,
-            filter: None,
-        });
+        declared.views.push(ViewSpec::new("Board", Layout::Board));
         let fake = Fake::new(current);
         let sync = SettingsSync::new(&fake, declared, vec![Repo::new("o", "tools")]);
         let Err(SettingsError::Drift(outcome)) = sync.run(SettingsMode::Apply) else {
@@ -327,12 +351,32 @@ mod tests {
         assert_eq!(fake.writes().len(), 4);
         let text = outcome.to_string();
         assert!(
-            text.contains("manual: view 'Board': change layout table -> board"),
+            text.contains("manual: view 'Board': change layout 'table' -> 'board'"),
             "{text}"
         );
         assert!(
             text.ends_with("manual steps remain (sync failed)\n"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn sync_creates_a_missing_view_last_with_board_columns_from_status() {
+        let mut declared = spec();
+        declared.views.push(ViewSpec::new("Board", Layout::Board));
+        let fake = Fake::new(state());
+        let outcome = SettingsSync::new(&fake, declared, vec![Repo::new("o", "tools")])
+            .run(SettingsMode::Apply)
+            .expect("a created view leaves nothing manual");
+        assert_eq!(fake.writes().last().map(String::as_str), Some("view Board"));
+        assert_eq!(
+            outcome.plan().views()[0].0.vertical_group_by.as_deref(),
+            Some("Status")
+        );
+        assert!(
+            outcome
+                .to_string()
+                .contains("create view 'Board' (board layout, columns from Status)")
         );
     }
 

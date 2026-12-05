@@ -6,8 +6,8 @@ use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::bad_reply;
 use crate::domain::Repo;
 use crate::domain::project::{
-    Color, FieldKind, FieldOption, Iteration, IterationConfig, Layout, ProjectField, ProjectState,
-    ProjectView, ProjectWorkflow,
+    Color, Direction, FieldKind, FieldOption, Iteration, IterationConfig, Layout, ProjectField,
+    ProjectState, ProjectView, ProjectWorkflow, SortBy,
 };
 
 #[derive(Debug, Deserialize)]
@@ -54,6 +54,8 @@ struct RawProject {
 #[serde(rename_all = "camelCase")]
 struct RawField {
     id: String,
+    #[serde(default)]
+    database_id: Option<u64>,
     name: String,
     data_type: String,
     #[serde(default)]
@@ -94,11 +96,66 @@ struct RawIteration {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawView {
     name: String,
     layout: String,
     #[serde(default)]
     filter: Option<String>,
+    #[serde(default)]
+    fields: Option<Nodes<RawNamed>>,
+    #[serde(default)]
+    sort_by_fields: Option<Nodes<RawSort>>,
+    #[serde(default)]
+    group_by_fields: Option<Nodes<RawNamed>>,
+    #[serde(default)]
+    vertical_group_by_fields: Option<Nodes<RawNamed>>,
+}
+
+/// A field reference: a field the token can see has a name, any other is an empty object.
+#[derive(Debug, Deserialize)]
+struct RawNamed {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawSort {
+    direction: String,
+    field: Option<RawNamed>,
+}
+
+fn names(nodes: Option<Nodes<RawNamed>>) -> Vec<String> {
+    nodes
+        .into_iter()
+        .flat_map(Nodes::into_items)
+        .filter_map(|named| named.name)
+        .collect()
+}
+
+fn view(raw: RawView) -> ProjectView {
+    ProjectView {
+        layout: layout(&raw.layout),
+        name: raw.name,
+        filter: raw.filter.unwrap_or_default(),
+        visible_fields: names(raw.fields),
+        sort_by: raw
+            .sort_by_fields
+            .into_iter()
+            .flat_map(Nodes::into_items)
+            .filter_map(|sort| {
+                let field = sort.field.and_then(|field| field.name)?;
+                let direction = if sort.direction.eq_ignore_ascii_case("DESC") {
+                    Direction::Desc
+                } else {
+                    Direction::Asc
+                };
+                Some(SortBy { field, direction })
+            })
+            .collect(),
+        group_by: names(raw.group_by_fields),
+        vertical_group_by: names(raw.vertical_group_by_fields),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,6 +224,7 @@ fn field(raw: RawField) -> ProjectField {
     };
     ProjectField {
         id: raw.id,
+        database_id: raw.database_id,
         name: raw.name,
         kind: kind(&raw.data_type),
         options: options.into_iter().map(option).collect(),
@@ -204,15 +262,7 @@ pub fn parse_project_settings(json: &str) -> Result<ProjectState, GhError> {
         number: project.number,
         title: project.title,
         fields: project.fields.into_items().map(field).collect(),
-        views: project
-            .views
-            .into_items()
-            .map(|view| ProjectView {
-                layout: layout(&view.layout),
-                name: view.name,
-                filter: view.filter.unwrap_or_default(),
-            })
-            .collect(),
+        views: project.views.into_items().map(view).collect(),
         workflows: project
             .workflows
             .into_items()
@@ -260,6 +310,28 @@ pub fn parse_repository_id(json: &str) -> Result<String, GhError> {
         })
 }
 
+#[derive(Debug, Deserialize)]
+struct Account {
+    id: u64,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+/// Where the REST API puts an owner's Projects: `users/<numeric id>` for a user,
+/// `orgs/<login>` for an organization, read from `GET users/<login>`.
+///
+/// # Errors
+///
+/// [`GhError::BadReply`] when the reply cannot be read.
+pub fn parse_projects_owner(json: &str, login: &str) -> Result<String, GhError> {
+    let account: Account = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    Ok(if account.kind == "Organization" {
+        format!("orgs/{login}")
+    } else {
+        format!("users/{}", account.id)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,9 +348,14 @@ mod tests {
                 "startDay":"2026-01-05","duration":14,
                 "iterations":[{"id":"i2","title":"Sprint 2","startDate":"2026-01-19","duration":14}],
                 "completedIterations":[{"id":"i1","title":"Sprint 1","startDate":"2026-01-05","duration":14}]}},
-            {"id":"F5","name":"Effort","dataType":"NUMBER"}
+            {"id":"F5","databaseId":55,"name":"Effort","dataType":"NUMBER"}
         ]},
-        "views":{"nodes":[{"name":"View 1","layout":"TABLE_LAYOUT","filter":null}]},
+        "views":{"nodes":[{"name":"View 1","layout":"TABLE_LAYOUT","filter":null},
+            {"name":"Board","layout":"BOARD_LAYOUT","filter":"is:open",
+             "fields":{"nodes":[{"name":"Title"},{}]},
+             "sortByFields":{"nodes":[{"direction":"DESC","field":{"name":"Effort"}}]},
+             "groupByFields":{"nodes":[]},
+             "verticalGroupByFields":{"nodes":[{"name":"Status"}]}}]},
         "workflows":{"nodes":[{"name":"Item closed","enabled":true}]},
         "repositories":{"nodes":[{"nameWithOwner":"jaoppb/tools"}]}
     }}}}"#;
@@ -302,6 +379,17 @@ mod tests {
         assert_eq!(ids, ["i1", "i2"]);
         assert_eq!(state.views[0].layout, Some(Layout::Table));
         assert_eq!(state.views[0].filter, "");
+        let board = &state.views[1];
+        assert_eq!(board.visible_fields, ["Title"]);
+        assert_eq!(
+            board.sort_by,
+            [SortBy {
+                field: "Effort".into(),
+                direction: Direction::Desc
+            }]
+        );
+        assert_eq!(board.vertical_group_by, ["Status"]);
+        assert_eq!(state.fields[4].database_id, Some(55));
         assert!(state.workflows[0].enabled);
         assert_eq!(state.repositories, [Repo::new("jaoppb", "tools")]);
     }
@@ -311,6 +399,18 @@ mod tests {
         let failure = parse_project_settings(r#"{"data":{"repositoryOwner":{"projectV2":null}}}"#)
             .expect_err("no project");
         assert!(failure.to_string().contains("does not exist"));
+    }
+
+    #[test]
+    fn the_projects_owner_is_a_user_id_or_an_organization_login() {
+        assert_eq!(
+            parse_projects_owner(r#"{"id":61594402,"type":"User"}"#, "jaoppb").expect("parses"),
+            "users/61594402"
+        );
+        assert_eq!(
+            parse_projects_owner(r#"{"id":7,"type":"Organization"}"#, "acme").expect("parses"),
+            "orgs/acme"
+        );
     }
 
     #[test]

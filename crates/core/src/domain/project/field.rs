@@ -303,6 +303,8 @@ pub struct Iteration {
 pub struct ProjectField {
     /// Field id.
     pub id: String,
+    /// The numeric field id the REST API names fields by, when read.
+    pub database_id: Option<u64>,
     /// Field name.
     pub name: String,
     /// The custom kind, or the GitHub data type (`TITLE`, `ASSIGNEES`, ...) of a built-in field.
@@ -321,6 +323,7 @@ impl ProjectField {
     pub fn new(id: impl Into<String>, name: impl Into<String>, kind: FieldKind) -> Self {
         Self {
             id: id.into(),
+            database_id: None,
             name: name.into(),
             kind: Ok(kind),
             options: Vec::new(),

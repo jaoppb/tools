@@ -3,13 +3,20 @@
 use serde_json::{Value, json};
 
 use crate::adapters::github::error::GhError;
-use crate::adapters::github::parse::{parse_project_settings, parse_repository_id};
+use crate::adapters::github::parse::{
+    parse_project_settings, parse_projects_owner, parse_repository_id,
+};
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
 use crate::adapters::github::target::Target;
 use crate::application::{SettingsError, SettingsPort};
 use crate::domain::Repo;
-use crate::domain::project::{FieldDiff, FieldKind, IterationConfig, OptionWrite, ProjectState};
+use crate::domain::project::{
+    FieldDiff, FieldKind, IterationConfig, Layout, OptionWrite, ProjectState, ViewSpec,
+};
+
+/// The REST API version that can create Project views.
+const VIEWS_API_VERSION: &str = "2026-03-10";
 
 /// Reads and writes the settings of one Project through a `gh` runner.
 #[derive(Debug, Clone)]
@@ -46,6 +53,19 @@ impl GhProjectSettings {
     }
 }
 
+impl GhProjectSettings {
+    /// `POST <owner>/projectsV2/<number>/views`, the owner being `users/<id>` or `orgs/<login>`.
+    fn views_endpoint(&self) -> Result<String, GhError> {
+        let login = self.target.owner();
+        let account = self.runner.rest_get(&format!("users/{login}"))?;
+        let owner = parse_projects_owner(&account, login)?;
+        Ok(format!(
+            "{owner}/projectsV2/{}/views",
+            self.target.required_project()?
+        ))
+    }
+}
+
 impl SettingsPort for GhProjectSettings {
     fn read(&self) -> Result<ProjectState, SettingsError> {
         self.read_state().map_err(|error| {
@@ -77,6 +97,17 @@ impl SettingsPort for GhProjectSettings {
             format!("repository={id}"),
         ];
         self.write(&what, self.runner.graphql(query::LINK_PROJECT, &fields))
+    }
+
+    fn create_view(&self, project: &ProjectState, view: &ViewSpec) -> Result<(), SettingsError> {
+        let what = format!("create view '{}'", view.name);
+        let body = view_body(project, view)
+            .map_err(|reason| SettingsError::Write(format!("failed to {what}: {reason}")))?;
+        let posted = self.views_endpoint().and_then(|endpoint| {
+            self.runner
+                .rest_post_versioned(&endpoint, &body.to_string(), VIEWS_API_VERSION)
+        });
+        self.write(&what, posted)
     }
 
     fn apply_field(&self, project: &ProjectState, diff: &FieldDiff) -> Result<(), SettingsError> {
@@ -159,6 +190,48 @@ pub(crate) fn field_input(project: &str, diff: &FieldDiff) -> Option<(&'static s
     }
 }
 
+/// The REST body that creates `view`, its fields named by their numeric ids.
+pub(crate) fn view_body(project: &ProjectState, view: &ViewSpec) -> Result<Value, String> {
+    let id = |name: &str| -> Result<u64, String> {
+        project
+            .fields
+            .iter()
+            .find(|field| field.name.eq_ignore_ascii_case(name))
+            .and_then(|field| field.database_id)
+            .ok_or_else(|| format!("field '{name}' is not on the Project"))
+    };
+    let layout = match view.layout {
+        Layout::Board => "board",
+        Layout::Table => "table",
+        Layout::Roadmap => "roadmap",
+    };
+    let mut body = json!({ "name": view.name, "layout": layout });
+    if let Some(filter) = &view.filter {
+        body["filter"] = json!(filter);
+    }
+    if let Some(fields) = &view.visible_fields {
+        let ids = fields
+            .iter()
+            .map(|name| id(name))
+            .collect::<Result<Vec<_>, _>>()?;
+        body["visible_fields"] = json!(ids);
+    }
+    if let Some(sort) = &view.sort_by {
+        let pairs = sort
+            .iter()
+            .map(|criterion| Ok(json!([id(&criterion.field)?, criterion.direction.as_str()])))
+            .collect::<Result<Vec<_>, String>>()?;
+        body["sort_by"] = Value::Array(pairs);
+    }
+    if let Some(group) = &view.group_by {
+        body["group_by"] = json!([id(group)?]);
+    }
+    if let Some(column) = &view.vertical_group_by {
+        body["vertical_group_by"] = json!([id(column)?]);
+    }
+    Ok(body)
+}
+
 const fn data_type(kind: FieldKind) -> &'static str {
     match kind {
         FieldKind::Text => "TEXT",
@@ -201,6 +274,39 @@ fn iteration(config: &IterationConfig, iterations: &[Value]) -> Value {
 mod tests {
     use super::*;
     use crate::domain::project::{Color, FieldSpec, OptionSpec};
+
+    #[test]
+    fn a_view_body_names_fields_by_their_numeric_ids() {
+        let mut project = ProjectState::new("PVT", 10, "Tools");
+        let mut status =
+            crate::domain::project::ProjectField::new("S", "Status", FieldKind::SingleSelect);
+        status.database_id = Some(71);
+        let mut effort =
+            crate::domain::project::ProjectField::new("E", "Effort", FieldKind::Number);
+        effort.database_id = Some(72);
+        project.fields = vec![status, effort];
+        let mut view = ViewSpec::new("Board", Layout::Board);
+        view.filter = Some("is:open".into());
+        view.visible_fields = Some(vec!["Effort".into()]);
+        view.sort_by = Some(vec![crate::domain::project::SortBy {
+            field: "effort".into(),
+            direction: crate::domain::project::Direction::Desc,
+        }]);
+        let body = view_body(&project, &view.for_creation()).expect("resolves");
+        assert_eq!(
+            body,
+            json!({
+                "name": "Board",
+                "layout": "board",
+                "filter": "is:open",
+                "visible_fields": [72],
+                "sort_by": [[72, "desc"]],
+                "vertical_group_by": [71],
+            })
+        );
+        view.group_by = Some("Nope".into());
+        assert!(view_body(&project, &view).is_err());
+    }
 
     #[test]
     fn a_created_select_field_carries_its_options_with_defaults() {

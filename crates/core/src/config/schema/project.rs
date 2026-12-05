@@ -6,8 +6,8 @@ use serde::{Deserialize, Deserializer};
 
 use super::UnmanagedConfig;
 use crate::domain::project::{
-    Color, FieldKind, FieldSpec, IterationConfig, Layout, OptionSpec, ProjectPlanError,
-    ProjectSpec, ViewSpec, WorkflowSpec,
+    Color, Direction, FieldKind, FieldSpec, IterationConfig, Layout, OptionSpec, ProjectPlanError,
+    ProjectSpec, SortBy, ViewSpec, WorkflowSpec,
 };
 
 /// The `[github.project]` table.
@@ -244,6 +244,23 @@ struct ViewConfig {
     layout: LayoutConfig,
     #[serde(default)]
     filter: Option<String>,
+    #[serde(default)]
+    visible_fields: Option<Vec<String>>,
+    /// `[["Priority", "desc"], ["Title", "asc"]]`.
+    #[serde(default)]
+    sort_by: Option<Vec<(String, DirectionConfig)>>,
+    #[serde(default)]
+    group_by: Option<String>,
+    #[serde(default)]
+    vertical_group_by: Option<String>,
+}
+
+/// A sort direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DirectionConfig {
+    Asc,
+    Desc,
 }
 
 impl ViewConfig {
@@ -256,6 +273,21 @@ impl ViewConfig {
                 LayoutConfig::Roadmap => Layout::Roadmap,
             },
             filter: self.filter.clone(),
+            visible_fields: self.visible_fields.clone(),
+            sort_by: self.sort_by.as_ref().map(|criteria| {
+                criteria
+                    .iter()
+                    .map(|(field, direction)| SortBy {
+                        field: field.clone(),
+                        direction: match direction {
+                            DirectionConfig::Asc => Direction::Asc,
+                            DirectionConfig::Desc => Direction::Desc,
+                        },
+                    })
+                    .collect()
+            }),
+            group_by: self.group_by.clone(),
+            vertical_group_by: self.vertical_group_by.clone(),
         }
     }
 }
@@ -306,6 +338,10 @@ mod tests {
             name = "Board"
             layout = "board"
             filter = "is:open"
+            visible_fields = ["Title", "Effort"]
+            sort_by = [["Effort", "desc"]]
+            group_by = "Status"
+            vertical_group_by = "Status"
 
             [[workflows]]
             name = "Auto-add to project"
@@ -322,6 +358,16 @@ mod tests {
         assert_eq!(status.renames["Todo"], "Backlog");
         assert_eq!(spec.fields[2].iteration.as_ref().expect("set").duration, 14);
         assert_eq!(spec.views[0].layout, Layout::Board);
+        assert_eq!(
+            spec.views[0].sort_by.as_deref(),
+            Some(
+                &[SortBy {
+                    field: "Effort".into(),
+                    direction: Direction::Desc
+                }][..]
+            )
+        );
+        assert_eq!(spec.views[0].vertical_group_by.as_deref(), Some("Status"));
         assert!(spec.workflows[0].enabled);
     }
 

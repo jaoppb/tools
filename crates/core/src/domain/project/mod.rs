@@ -14,7 +14,10 @@ pub use self::field::{
     OptionSpec, OptionWrite, ProjectField,
 };
 pub use self::plan::{LinkDiff, ProjectPlan, ProjectState, TitleDiff};
-pub use self::view::{Layout, ManualDiff, ProjectView, ProjectWorkflow, ViewSpec, WorkflowSpec};
+pub use self::view::{
+    Direction, Layout, ManualDiff, ProjectView, ProjectWorkflow, SortBy, ViewCreate, ViewSpec,
+    WorkflowSpec,
+};
 
 use std::collections::BTreeMap;
 
@@ -118,6 +121,7 @@ impl ProjectSpec {
         }
         let mut views = std::collections::BTreeSet::new();
         for view in &self.views {
+            view.validate()?;
             if !views.insert(view.name.as_str()) {
                 return Err(ProjectPlanError::Validation(format!(
                     "view '{}' is declared twice",

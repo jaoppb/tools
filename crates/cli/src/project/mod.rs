@@ -3,8 +3,8 @@
 //! `cards check` prints the planned Status moves and the frozen cards and exits with 1 when there
 //! are any; `cards sync` writes the moves. `settings check` prints the drift of the Project
 //! settings against `[github.project]` and exits with 1 on drift; `settings sync` writes the
-//! title, links, fields and options and exits with 1 while a manual step (a view, a workflow, a
-//! field's kind) or an undeclared item at `error` remains.
+//! title, links, fields, options and missing views and exits with 1 while a manual step (a view
+//! difference, a workflow, a field's kind) or an undeclared item at `error` remains.
 
 pub mod cli;
 

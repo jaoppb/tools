@@ -140,10 +140,14 @@ kind = "iteration"
 start_date = "2026-01-05"        # optional, with duration (days); the iterations themselves are GitHub's
 duration = 14
 
-[[github.project.views]]         # read-only: compared, never written
+[[github.project.views]]         # created by sync when missing; never updated or deleted
 name = "Board"
 layout = "board"                 # board, table or roadmap
-filter = "is:open"               # compared only when declared
+filter = "is:open"               # each key below is compared only when declared
+visible_fields = ["Title", "Status", "Effort"]   # field names (not on a roadmap)
+sort_by = [["Effort", "desc"]]   # [field, "asc" | "desc"], in order
+group_by = "Milestone"
+vertical_group_by = "Status"     # board columns; a created board defaults to Status
 
 [[github.project.workflows]]     # read-only: the built-in workflows, compared by enabled state
 name = "Item closed"
@@ -153,8 +157,9 @@ enabled = true
 - **Linked repositories.** The repositories the run targets (`[github.repository]`, `[github].repositories` or `--repo`) must be linked to the Project; `sync` links a missing one. A linked repository outside the targets is a warning and is never unlinked.
 - **Fields and options.** `sync` creates a missing field, renames (through `renames`) and updates a field in place, and writes a select field's whole option list in the declared order, undeclared options kept after the declared ones; an option keeps its id, so the cards keep their value. A declared `color` or `description` is compared; an undeclared one keeps GitHub's (a new option is gray with no description). GitHub's own fields (Title, Assignees, Labels, Status, ...) are never reported or deleted. A field whose kind differs on GitHub cannot be changed: it is a manual step.
 - **Removal.** `deprecated` fields and options are removed by `sync`; undeclared ones only under `unmanaged = "prune"`. Removing an option or a field clears it on every card, and the line says so.
-- **Views and workflows.** GitHub has no API to write them: a missing view, another layout or filter, or a workflow in the other state is printed as `manual: ...`.
-- **Exit codes.** `check` exits 1 on any drift, manual step or undeclared item at `error` (warnings alone exit 0); `sync` writes the title, links and fields, then exits 1 while a manual step or an undeclared item at `error` remains. A Project that does not exist, or that the token cannot read, exits 2: create it, then rerun.
+- **Views.** `sync` creates a declared view that is missing, through the REST API (`X-GitHub-Api-Version: 2026-03-10`), with its fields resolved to their ids; a board without `vertical_group_by` gets `Status` as its columns. GitHub cannot update or delete a view, so a declared part that differs on an existing view (layout, filter, visible fields, sort, grouping) is printed as `manual: ...`. Undeclared views are ignored. A view naming a field that is neither on the Project nor declared fails before any write.
+- **Workflows.** The built-in workflows have no write API: a missing one, or one in the other state, is printed as `manual: ...`.
+- **Exit codes.** `check` exits 1 on any drift, manual step or undeclared item at `error` (warnings alone exit 0); `sync` writes the title, links, fields and missing views, then exits 1 while a manual step or an undeclared item at `error` remains. A Project that does not exist, or that the token cannot read, exits 2: create it, then rerun.
 - **Load-time checks.** When `Status` is declared it is a `single_select` whose options include every board column of `[workflow].statuses` (the `column` alias when one is set); extra options such as `Triage` are fine. Once any field is declared, `Status` and every `issue.fields.<Name>` the workflow reads (the `builtin:cosmo` facts read `Priority` and `Effort`) must be declared, and `Priority` must be a `single_select` and `Effort` a `number`, as the engine reads them.
 
 Reading a private user Project needs a token with project access; the default `github.token` of Actions cannot read one, and `tools issues check` reads the Project for card membership once `number` is set.

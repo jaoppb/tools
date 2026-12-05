@@ -7,7 +7,7 @@ use crate::domain::project::field::reconcile_fields;
 use crate::domain::project::view::{diff_views, diff_workflows};
 use crate::domain::project::{
     FieldDiff, ManualDiff, ProjectField, ProjectPlanError, ProjectSpec, ProjectView,
-    ProjectWorkflow,
+    ProjectWorkflow, ViewCreate,
 };
 
 /// The Project settings on GitHub.
@@ -87,13 +87,15 @@ impl ProjectState {
             &spec.renames,
             spec.unmanaged,
         )?;
-        let mut manual = diff_views(&self.views, &spec.views);
+        let declared: Vec<String> = spec.fields.iter().map(|field| field.name.clone()).collect();
+        let (views, mut manual) = diff_views(&self.views, &spec.views, &self.fields, &declared)?;
         manual.extend(diff_workflows(&self.workflows, &spec.workflows));
         Ok(ProjectPlan {
             number: self.number,
             title,
             links,
             fields,
+            views,
             manual,
         })
     }
@@ -150,6 +152,7 @@ pub struct ProjectPlan {
     title: Option<TitleDiff>,
     links: Vec<LinkDiff>,
     fields: Vec<FieldDiff>,
+    views: Vec<ViewCreate>,
     manual: Vec<ManualDiff>,
 }
 
@@ -172,6 +175,12 @@ impl ProjectPlan {
         &self.fields
     }
 
+    /// Views to create.
+    #[must_use]
+    pub fn views(&self) -> &[ViewCreate] {
+        &self.views
+    }
+
     /// View and workflow differences, which need a person.
     #[must_use]
     pub fn manual(&self) -> &[ManualDiff] {
@@ -184,6 +193,7 @@ impl ProjectPlan {
         self.title.is_some()
             || !self.links.is_empty()
             || !self.fields.is_empty()
+            || !self.views.is_empty()
             || !self.manual.is_empty()
     }
 
@@ -196,6 +206,7 @@ impl ProjectPlan {
                 .iter()
                 .any(|link| matches!(link, LinkDiff::Link(_)))
             || self.fields.iter().any(FieldDiff::is_actionable)
+            || !self.views.is_empty()
     }
 
     /// Whether drift remains that only a person can fix (views, workflows, a field's kind).
@@ -239,8 +250,11 @@ impl fmt::Display for ProjectPlan {
                 writeln!(formatter, "  • {field}")?;
             }
         }
-        if !self.manual.is_empty() {
+        if !self.views.is_empty() || !self.manual.is_empty() {
             writeln!(formatter, "Views and workflows:")?;
+            for view in &self.views {
+                writeln!(formatter, "  • {view}")?;
+            }
             for diff in &self.manual {
                 writeln!(formatter, "  • {diff}")?;
             }
@@ -287,16 +301,12 @@ mod tests {
             FieldSpec::new("Status", FieldKind::SingleSelect)
                 .with_options(vec![OptionSpec::named("Backlog")]),
         ];
-        spec.views = vec![ViewSpec {
-            name: "Board".into(),
-            layout: Layout::Board,
-            filter: None,
-        }];
+        spec.views = vec![ViewSpec::new("Board", Layout::Board)];
         let mut current = state();
         current.views.push(ProjectView {
             name: "Board".into(),
             layout: Some(Layout::Table),
-            filter: String::new(),
+            ..ProjectView::default()
         });
         let plan = current
             .plan(
@@ -308,7 +318,7 @@ mod tests {
         assert!(plan.fails_after_sync());
         assert_eq!(
             plan.to_string(),
-            "Project #10:\n  • update title 'Tools' -> 'Tools v2'\nRepositories:\n  • link repository jaoppb/app\n  • repository jaoppb/old is linked but not a target (warning; never unlinked)\nFields:\n  • field 'Status': add option 'Backlog'\nViews and workflows:\n  • manual: view 'Board': change layout table -> board\n"
+            "Project #10:\n  • update title 'Tools' -> 'Tools v2'\nRepositories:\n  • link repository jaoppb/app\n  • repository jaoppb/old is linked but not a target (warning; never unlinked)\nFields:\n  • field 'Status': add option 'Backlog'\nViews and workflows:\n  • manual: view 'Board': change layout 'table' -> 'board' (GitHub cannot update a view)\n"
         );
     }
 }

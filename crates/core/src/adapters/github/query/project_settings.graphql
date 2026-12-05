@@ -6,11 +6,11 @@ fragment ProjectSettings on ProjectV2 {
   title
   fields(first: 100) {
     nodes {
-      ... on ProjectV2Field { id name dataType }
-      ... on ProjectV2SingleSelectField { id name dataType options { id name color description } }
-      ... on ProjectV2MultiSelectField { id name dataType multiSelectOptions { id name color description } }
+      ... on ProjectV2Field { id databaseId name dataType }
+      ... on ProjectV2SingleSelectField { id databaseId name dataType options { id name color description } }
+      ... on ProjectV2MultiSelectField { id databaseId name dataType multiSelectOptions { id name color description } }
       ... on ProjectV2IterationField {
-        id name dataType
+        id databaseId name dataType
         configuration {
           startDay duration
           iterations { id title startDate duration }
@@ -19,7 +19,17 @@ fragment ProjectSettings on ProjectV2 {
       }
     }
   }
-  views(first: 100) { nodes { name layout filter } }
+  views(first: 100) {
+    nodes {
+      name
+      layout
+      filter
+      fields(first: 50) { nodes { ... on ProjectV2FieldCommon { name } } }
+      sortByFields(first: 20) { nodes { direction field { ... on ProjectV2FieldCommon { name } } } }
+      groupByFields(first: 5) { nodes { ... on ProjectV2FieldCommon { name } } }
+      verticalGroupByFields(first: 5) { nodes { ... on ProjectV2FieldCommon { name } } }
+    }
+  }
   workflows(first: 100) { nodes { name enabled } }
   repositories(first: 100) { nodes { nameWithOwner } }
 }
