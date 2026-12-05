@@ -119,6 +119,24 @@ runs:
       run: |
         bash "${ACTION_PATH}/scripts/install-tools.sh" "$TOOLS_VERSION" "$DEST_DIR"
 
+    - name: Verify Installed Version
+      if: inputs.build-from-source != 'true'
+      shell: bash
+      env:
+        EXPECTED_VERSION: ${{ steps.resolve-version.outputs.version }}
+        DEST_DIR: ${{ inputs.install-dir }}
+      run: |
+        # Releases before the one adding `--version` cannot report one: warn and skip those.
+        if ! output="$("${DEST_DIR}/tools" --version 2>&1)"; then
+          echo "::warning::the installed tools binary does not support --version; skipping the version check"
+          exit 0
+        fi
+        actual="$(head -n 1 <<<"$output" | awk '{print $2}')"
+        if [ "${actual#v}" != "${EXPECTED_VERSION#v}" ]; then
+          echo "::error::installed tools reports version '${actual}', expected '${EXPECTED_VERSION}'"
+          exit 1
+        fi
+
     - name: Add to PATH
       shell: bash
       env:
