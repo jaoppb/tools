@@ -88,10 +88,10 @@ pub enum Invocation {
     /// `tools issues check|migrate`.
     #[cfg(feature = "issues")]
     Issues(crate::issues::cli::Arguments),
-    /// `tools repo check|sync`.
+    /// `tools repo [settings|labels|milestones|rulesets] check|sync`.
     #[cfg(feature = "repo")]
     Repo(crate::repo::cli::Arguments),
-    /// `tools project cards|settings check|sync`.
+    /// `tools project create` and `tools project cards|settings check|sync`.
     #[cfg(feature = "project")]
     Project(crate::project::cli::Arguments),
     /// `tools release check`.
@@ -192,15 +192,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
             },
         ),
         #[cfg(feature = "repo")]
-        Some(("repo", group)) => group.subcommand().map_or_else(
-            || Err(missing_verb()),
-            |(verb, verb_matches)| {
-                Ok(Invocation::Repo(crate::repo::cli::Arguments::from_matches(
-                    verb,
-                    verb_matches,
-                )))
-            },
-        ),
+        Some(("repo", group)) => crate::repo::cli::parse(group).map(Invocation::Repo),
         #[cfg(feature = "project")]
         Some(("project", group)) => crate::project::cli::parse(group).map(Invocation::Project),
         #[cfg(feature = "release")]
