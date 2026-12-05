@@ -90,11 +90,11 @@ cargo build -p tools --no-default-features --features repo
 
 Exit codes: `0` clean (or `--help`), `1` a `check` found something to fix, `2` the run could not complete.
 
-**`tools repo`**: declarative repository configuration. Audits or reconciles GitHub settings, labels, and milestones across single repositories or entire organizations.
+**`tools repo`**: declarative repository configuration. Audits or reconciles GitHub settings, labels, milestones and rulesets across single repositories or entire organizations. Bare `check` and `sync` cover everything `tools.toml` declares (`sync` applies the settings before the rulesets); a sub-noun narrows the run to one resource.
 ```bash
 tools repo check                 # drift report, writes nothing (exit 1 on drift)
 tools repo sync                  # reconcile everything configured in tools.toml
-tools repo sync --settings       # or --labels, --milestones, --rulesets
+tools repo labels sync           # one resource: settings, labels, milestones or rulesets, with check or sync
 ```
 
 **`tools config`**: `tools.toml` itself.
@@ -117,8 +117,8 @@ tools project cards check --explain 57 # the facts and rules behind one issue (`
 tools project cards sync               # write the moves
 tools project settings check           # drift of title, linked repositories, fields, options, views, workflows (exit 1 on drift)
 tools project settings sync            # write title, visibility, links, fields, options and missing views; exit 1 while a manual step remains
-tools project settings create          # create the Project [github.project] declares (no `number`), write its number into tools.toml, then sync it
-tools project settings create --dry-run  # print what would be created and planned, write nothing
+tools project create                   # create the Project [github.project] declares (no `number`), write its number into tools.toml, then sync it
+tools project create --dry-run         # print what would be created and planned, write nothing
 ```
 
 **`tools actions`**: audit of the `uses:` references in `.github/workflows/`.
@@ -139,7 +139,7 @@ tools release notes v0.4.0                # the changelog section of a tag, link
 
 `tools project cards` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
 
-`tools project settings` reads `[github.project]`: the `title`, the `visibility` (`public` or `private`), the custom `[[github.project.fields]]` with their `options` (created, renamed and reordered by `sync`; undeclared ones reported per `unmanaged`), the `[[github.project.views]]` (`sync` creates a missing one; GitHub cannot update a view, so other differences are `manual:` steps) and the read-only `[[github.project.workflows]]`. The repositories it runs on must be linked to the Project; `sync` links a missing one. When `Status` is declared its options must hold every board column of `[workflow].statuses`, and once fields are declared every `issue.fields.<Name>` the workflow reads must be declared too. A Project that does not exist yet is declared without a `number`: `tools project settings create` creates it from the `title`, writes its `number` into `tools.toml` and reconciles it. The section is documented in [Multi-Repository Organization Onboarding](docs/multi-repo-onboarding.md#project-settings).
+`tools project settings` reads `[github.project]`: the `title`, the `visibility` (`public` or `private`), the custom `[[github.project.fields]]` with their `options` (created, renamed and reordered by `sync`; undeclared ones reported per `unmanaged`), the `[[github.project.views]]` (`sync` creates a missing one; GitHub cannot update a view, so other differences are `manual:` steps) and the read-only `[[github.project.workflows]]`. The repositories it runs on must be linked to the Project; `sync` links a missing one. When `Status` is declared its options must hold every board column of `[workflow].statuses`, and once fields are declared every `issue.fields.<Name>` the workflow reads must be declared too. A Project that does not exist yet is declared without a `number`: `tools project create` creates it from the `title`, writes its `number` into `tools.toml` and reconciles it. The section is documented in [Multi-Repository Organization Onboarding](docs/multi-repo-onboarding.md#project-settings).
 
 During development use `cargo run -q -p tools -- <group> <verb>`, or the `just` recipes below.
 
@@ -166,7 +166,7 @@ merge_commit_message = "PR_BODY"
 ```
 
 ### Labels Schema
-Specifies canonical labels and marks deprecated legacy labels for automated cleanup or migration. Two offline checks of `tools repo check` are opt-in: `docs` lists the files (relative to `tools.toml`) whose `<!-- labels:start -->` … `<!-- labels:end -->` block must list exactly these labels, and a `[github.issue_templates]` table maps each file in `.github/ISSUE_TEMPLATE/` to the label and title prefix it must carry. They run before any GitHub call, only when the check targets the configured repository alone (no `--repo`, `--owner` or `[github].repositories` list) and covers labels (no scope flag, or `--labels`); see `tools repo check --help`:
+Specifies canonical labels and marks deprecated legacy labels for automated cleanup or migration. Two offline checks of `tools repo check` are opt-in: `docs` lists the files (relative to `tools.toml`) whose `<!-- labels:start -->` … `<!-- labels:end -->` block must list exactly these labels, and a `[github.issue_templates]` table maps each file in `.github/ISSUE_TEMPLATE/` to the label and title prefix it must carry. They run before any GitHub call, only when the check targets the configured repository alone (no `--repo`, `--owner` or `[github].repositories` list) and covers labels (`tools repo check` or `tools repo labels check`); see `tools repo check --help`:
 ```toml
 [github.labels]
 docs = ["AGENTS.md", "CONTRIBUTING.md"]
@@ -301,7 +301,7 @@ Without `source`, `file`, `format` and `key` are required, so any manager whose 
 
 The rotation moves `## [Unreleased]` under `## [<version>] - <date>`, refusing an empty section, a leftover `TODO(bump)` line, a version that already has a section, or a missing `[Unreleased]: <repo>/compare/<tag>...HEAD` link; the compare links follow, using `tag_prefix`. A release candidate gets its own section. The final release folds every `## [X.Y.Z-rc.N]` section and `Unreleased` into `## [X.Y.Z]` (lines before the first `###` kept once, `###` categories in the order they first appear) and drops the candidates' sections and links, so its notes cover the whole cycle.
 
-`tools release notes <tag>` prints the release notes of a tag: the `## [<version>]` section of the changelog (`--changelog <file>`, else `[release.changelog] file`; a release candidate has its own section) without its heading, to standard output or `--output <file>`. Its relative links (`[text](path)`, `[id]: path`; images use `raw/`) become `https://github.com/<owner>/<repo>/blob/<tag>/<path>`, because a release page resolves them against `/releases/tag/`; code spans and fenced code are left alone, and footnotes, `<bracketed>` targets, links split over lines and fences indented four spaces or more are not handled. The repository is `--repo <owner>/<repo>`, else `$GITHUB_REPOSITORY`, else the `origin` remote. A missing or empty section exits 1 (a release is never published with blank notes) and so does a tag without the `tag_prefix`; a link to a path that does not exist in the checkout is a warning, and the notes are still written.
+`tools release notes <tag>` prints the release notes of a tag: the `## [<version>]` section of the changelog (`--changelog <file>`, else `[release.changelog] file`; a release candidate has its own section) without its heading, to standard output or `--output <file>`. Its relative links (`[text](path)`, `[id]: path`; images use `raw/`) become `https://github.com/<owner>/<repo>/blob/<tag>/<path>`, because a release page resolves them against `/releases/tag/`; code spans and fenced code are left alone, and footnotes, `<bracketed>` targets, links split over lines and fences indented four spaces or more are not handled. The repository is the global `--owner` and `--repo` (a repository name, as everywhere else), each one not given taken from `$GITHUB_REPOSITORY`, else the `origin` remote; a `--repo <owner>/<name>` value exits 2. A missing or empty section exits 1 (a release is never published with blank notes) and so does a tag without the `tag_prefix`; a link to a path that does not exist in the checkout is a warning, and the notes are still written.
 
 ---
 
@@ -339,20 +339,22 @@ Workspace recipes are managed with `just`:
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
 | `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
-| `just repo-check` | Verifies GitHub repository settings, labels, and milestones against `tools.toml` | `just repo-check` |
+| `just repo-check` | Verifies GitHub repository settings, labels, milestones and rulesets against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |
-| `just repo-sync` | Reconciles repository settings, labels, and milestones to match `tools.toml` | `just repo-sync` |
-| `just settings-sync` | Synchronizes repository merge settings only | `just settings-sync` |
-| `just labels-sync` | Synchronizes repository labels only | `just labels-sync` |
-| `just milestones-sync`| Synchronizes repository milestones only | `just milestones-sync` |
-| `just rulesets-sync` | Synchronizes repository rulesets only | `just rulesets-sync` |
+| `just repo-sync` | Reconciles repository settings, labels, milestones and rulesets to match `tools.toml` | `just repo-sync` |
+| `just repo-settings-sync` | Synchronizes repository merge settings only (`tools repo settings sync`) | `just repo-settings-sync` |
+| `just repo-labels-sync` | Synchronizes repository labels only (`tools repo labels sync`) | `just repo-labels-sync` |
+| `just repo-milestones-sync` | Synchronizes repository milestones only (`tools repo milestones sync`) | `just repo-milestones-sync` |
+| `just repo-rulesets-sync` | Synchronizes repository rulesets only (`tools repo rulesets sync`) | `just repo-rulesets-sync` |
 | `just repo-bootstrap` | Reconciles repository configuration (alias for `repo-sync`) | `just repo-bootstrap` |
 | `just org-sync` | Synchronizes configuration across an organization | `just org-sync org="my-org"` |
 | **Migration & Releases** | | |
 | `just issues-migrate` | Rewrites legacy labels to the configured taxonomy (writes; `just issues-check` previews) | `just issues-migrate` |
-| `just project-check` | Prints the planned Project Status moves, writes nothing (`tools project cards check`) | `just project-check` |
-| `just project-sync` | Writes the planned Project Status moves (`tools project cards sync`) | `just project-sync` |
-| `just bump-version` | Runs `tools release bump`: opens a PR that bumps the version, `Cargo.lock` and `CHANGELOG.md` (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just bump-version patch --issue 90` |
+| `just project-cards-check` | Prints the planned Project Status moves, writes nothing (`tools project cards check`) | `just project-cards-check` |
+| `just project-cards-sync` | Writes the planned Project Status moves (`tools project cards sync`) | `just project-cards-sync` |
+| `just project-settings-check` | Prints the drift of the Project settings, writes nothing (`tools project settings check`) | `just project-settings-check` |
+| `just project-settings-sync` | Reconciles the Project settings with `[github.project]` (`tools project settings sync`) | `just project-settings-sync` |
+| `just release-bump` | Runs `tools release bump`: opens a PR that bumps the version, `Cargo.lock` and `CHANGELOG.md` (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just release-bump patch --issue 90` |
 
 ---
 
@@ -388,7 +390,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-Alternatively, omit the `check-*` and `sync-project` inputs to install `tools` onto `$GITHUB_PATH` for customized command execution:
+Alternatively, omit the `check-*` and `sync-project-cards` inputs to install `tools` onto `$GITHUB_PATH` for customized command execution:
 
 ```yaml
       - name: Setup Tools CLI
@@ -410,21 +412,21 @@ Alternatively, omit the `check-*` and `sync-project` inputs to install `tools` o
 | `config-path` | _(empty)_ | `tools.toml` passed as `--config` to every command the action runs. Empty means upward search from the working directory. |
 | `check-issues` / `issues-args` | `false` / _(empty)_ | Run `tools issues check` and pass extra arguments. |
 | `check-repo` / `repo-args` | `false` / _(empty)_ | Run `tools repo check` and pass extra arguments. |
-| `check-project` / `project-args` | `false` / _(empty)_ | Run `tools project cards check` (read-only; fails when moves are pending) and pass extra arguments. |
+| `check-project-cards` / `project-args` | `false` / _(empty)_ | Run `tools project cards check` (read-only; fails when moves are pending) and pass extra arguments. |
 | `check-actions` / `actions-args` | `false` / _(empty)_ | Run `tools actions check` and pass extra arguments. |
-| `sync-project` | `false` | Run `tools project cards sync` (writes); `project-args` applies to it too. |
+| `sync-project-cards` | `false` | Run `tools project cards sync` (writes); `project-args` applies to it too. |
 | `github-token` | `${{ github.token }}` | Token for release downloads and the tools. |
 
-Release binaries are named `tools-<tag>-<target>`, so `version` must name a release published after this change (earlier tags only carry the old binaries); use `build-from-source` before then. Since v0.3.0 the input names follow the commands: `tools` (the binary list) is gone, `issues-check-args`, `repo-sync-args` and `project-sync-args` became `issues-args`, `repo-args` and `project-args`, and `project-sync-args: '--dry-run'` is now `check-project: 'true'`.
+Release binaries are named `tools-<tag>-<target>`, so `version` must name a release published after this change (earlier tags only carry the old binaries); use `build-from-source` before then. Since v0.3.0 the input names follow the commands: `tools` (the binary list) is gone, `issues-check-args`, `repo-sync-args` and `project-sync-args` became `issues-args`, `repo-args` and `project-args`, and `project-sync-args: '--dry-run'` is now `check-project: 'true'`. Since v0.4.0 `check-project` and `sync-project` are `check-project-cards` and `sync-project-cards`; the old names fail the action, naming the new input.
 
-`sync-project` writes. Moving cards in a GitHub Project (v2) needs a personal access token or GitHub App token with project write access passed as `github-token`; the default `github.token` cannot write Projects v2. `tools project cards` fails when no project number is configured (`[github.project]` in `tools.toml` or `--project`), so leave `check-project` and `sync-project` off in repositories without a project.
+`sync-project-cards` writes. Moving cards in a GitHub Project (v2) needs a personal access token or GitHub App token with project write access passed as `github-token`; the default `github.token` cannot write Projects v2. `tools project cards` fails when no project number is configured (`[github.project]` in `tools.toml` or `--project`), so leave `check-project-cards` and `sync-project-cards` off in repositories without a project.
 
 ```yaml
       - name: Sync Project Status
-        uses: jaoppb/tools@v0.2.0
+        uses: jaoppb/tools@v0.4.0
         with:
           config-path: 'config/tools.toml'
-          sync-project: 'true'
+          sync-project-cards: 'true'
           github-token: ${{ secrets.PROJECT_TOKEN }}
 ```
 

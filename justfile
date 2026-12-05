@@ -59,31 +59,31 @@ changelog-check $base $labels="":
 issues-check:
     cargo run -q -p tools -- issues check
 
-# Audit GitHub repository settings, labels, and milestones against tools.toml
+# Audit GitHub repository settings, labels, milestones and rulesets against tools.toml
 repo-check:
     cargo run -q -p tools -- repo check
 
-# Synchronize all GitHub repository configuration (settings, labels, milestones) to match tools.toml
+# Synchronize all GitHub repository configuration (settings, labels, milestones, rulesets) to match tools.toml
 repo-sync:
     cargo run -q -p tools -- repo sync
 
 # Synchronize GitHub repository settings only to match tools.toml
-settings-sync:
-    cargo run -q -p tools -- repo sync --settings
+repo-settings-sync:
+    cargo run -q -p tools -- repo settings sync
 
 # Synchronize GitHub repository labels only to match tools.toml
-labels-sync:
-    cargo run -q -p tools -- repo sync --labels
+repo-labels-sync:
+    cargo run -q -p tools -- repo labels sync
 
 # Synchronize GitHub repository milestones only to match tools.toml
-milestones-sync:
-    cargo run -q -p tools -- repo sync --milestones
+repo-milestones-sync:
+    cargo run -q -p tools -- repo milestones sync
 
-# Synchronize repository rulesets only
-rulesets-sync:
-    cargo run -q -p tools -- repo sync --rulesets
+# Synchronize GitHub repository rulesets only to match tools.toml
+repo-rulesets-sync:
+    cargo run -q -p tools -- repo rulesets sync
 
-# Bootstrap and reconcile all repository configuration (settings, labels, milestones)
+# Bootstrap and reconcile all repository configuration (settings, labels, milestones, rulesets)
 repo-bootstrap: repo-sync
 
 # Synchronize all GitHub repository configuration across an organization (or override owner)
@@ -95,13 +95,21 @@ issues-migrate *args:
     cargo run -q -p tools -- issues migrate {{ args }}
 
 # Print the planned Project Status moves without writing (exits 1 when there are any)
-project-check:
+project-cards-check:
     cargo run -q -p tools -- project cards check
 
 # Write the planned Project Status moves
-project-sync:
+project-cards-sync:
     cargo run -q -p tools -- project cards sync
 
-# Open a PR bumping the version (major, minor, patch [--rc], rc, final, or X.Y.Z[-rc.N]) with `tools release bump`: `just bump-version minor --issue 90 [--dry-run]`
-bump-version target *args:
+# Print the drift of the Project settings against [github.project] without writing (exits 1 on drift)
+project-settings-check:
+    cargo run -q -p tools -- project settings check
+
+# Reconcile the Project settings with [github.project]
+project-settings-sync:
+    cargo run -q -p tools -- project settings sync
+
+# Open a PR bumping the version (major, minor, patch [--rc], rc, final, or X.Y.Z[-rc.N]) with `tools release bump`: `just release-bump minor --issue 90 [--dry-run]`
+release-bump target *args:
     cargo run -q -p tools -- release bump {{target}} {{args}}
