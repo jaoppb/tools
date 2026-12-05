@@ -21,12 +21,41 @@
           buildAndTestSubdir = "crates/cli";
           # The changelog test builds a repository with git, and the binary it runs calls git diff.
           nativeCheckInputs = [ pkgs.git ];
+          # `tools changelog check` runs `git diff`: put git on the installed binary's PATH, ahead of
+          # the caller's own, so the package works where git is not installed (minimal containers).
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          postFixup = ''
+            wrapProgram $out/bin/tools --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.git ]}
+          '';
         };
       in rec {
         packages.tools = tools;
         packages.default = tools;
         # `nix flake check` only evaluates packages; as a check it builds and tests in the sandbox.
         checks.tools = tools;
+        # Runs the packaged binary with a PATH that has no git: it fails on an unwrapped binary
+        # ("failed to run git"), so the runtime `git` of the package stays covered.
+        checks.tools-runtime-git = pkgs.runCommand "tools-runtime-git" {} ''
+          export HOME=$TMPDIR GIT_CONFIG_NOSYSTEM=1
+          git=${pkgs.git}/bin/git
+          mkdir repo && cd repo
+          $git init --quiet --initial-branch=main
+          $git config user.email ci@example.com
+          $git config user.name ci
+          $git commit --quiet --allow-empty -m base
+          $git checkout --quiet -b change
+          mkdir crates && echo x > crates/lib.rs
+          $git add . && $git commit --quiet -m code
+          # PATH holds coreutils only, so any git the binary finds is the one the wrapper adds.
+          export PATH=${pkgs.coreutils}/bin
+          status=0
+          ${tools}/bin/tools changelog check --base main --skip-label skip \
+            --watch crates/ --changelog CHANGELOG.md 2> err || status=$?
+          cat err
+          # Exit 1 is the verdict ("touches crates/ without CHANGELOG.md"); 2 means git is missing.
+          [ "$status" -eq 1 ] || { echo "expected exit 1, got $status" >&2; exit 1; }
+          touch $out
+        '';
 
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [

@@ -8,11 +8,13 @@
 mod actions;
 mod labels;
 mod milestones;
+mod rulesets;
 mod settings;
 
 pub use actions::ActionsConfig;
 pub use labels::{LabelsConfig, LabelsOverlayConfig};
 pub use milestones::{MilestonesConfig, MilestonesOverlayConfig};
+pub use rulesets::{RulesetsConfig, RulesetsOverlayConfig};
 pub use settings::RepositorySettingsConfig;
 
 use crate::domain::repo::Unmanaged;
@@ -49,4 +51,8 @@ const fn default_labels() -> UnmanagedConfig {
 
 const fn default_milestones() -> UnmanagedConfig {
     UnmanagedConfig::Error
+}
+
+const fn default_rulesets() -> UnmanagedConfig {
+    UnmanagedConfig::Warn
 }
