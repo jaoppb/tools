@@ -13,7 +13,7 @@ default:
 setup:
     lefthook install
 
-# Run workspace checks, lints, and test suite. The CI jobs run these recipes in parallel (.github/workflows/ci.yml); clippy in `lint` type-checks the workspace, so there is no separate `cargo check`
+# Run workspace checks, lints, and test suite. clippy in `lint` type-checks the workspace, so there is no separate `cargo check`
 check:
     just fmt-check
     just lint

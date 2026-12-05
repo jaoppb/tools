@@ -26,12 +26,8 @@ jobs:
   # sccache does not cache, and no longer stores a second copy of the build artifacts. Each job
   # prints `sccache --show-stats` last, so the hit rate shows in the log. The `action-test` job is
   # Nix-free like its consumers and keeps rust-cache as it was.
-  #
-  # `just check` runs on one machine locally; here its recipes run as the parallel jobs `lint`,
-  # `test` and `workflows`, which together cover exactly what `just check` runs. Their names are
-  # required status checks (`tools.toml` [github.rulesets]): rename one only together with the ruleset.
-  lint:
-    name: Format & Lint
+  cargo:
+    name: Workspace Check & Test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,54 +45,12 @@ jobs:
           key: ${{ hashFiles('flake.lock') }}
           cache-targets: false
 
-      - name: Check formatting, lints and the feature builds
-        run: nix develop --command just fmt-check lint check-features
+      - name: Run workspace checks, lints, and tests
+        run: nix develop --command just check
 
       - name: sccache statistics
         if: always()
         run: nix develop --command sccache --show-stats
-
-  test:
-    name: Workspace Tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up the flake devShell
-        uses: ./.github/actions/nix-devshell
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          key: ${{ hashFiles('flake.lock') }}
-          cache-targets: false
-
-      - name: Run the workspace tests
-        run: nix develop --command just test
-
-      - name: sccache statistics
-        if: always()
-        run: nix develop --command sccache --show-stats
-
-  workflows:
-    name: Workflow Lint
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up the flake devShell
-        uses: ./.github/actions/nix-devshell
-
-      - name: Lint the workflows and test the release scripts
-        run: nix develop --command just workflows-check
 
   issues-check:
     name: Audit Issue Workflow Rules
