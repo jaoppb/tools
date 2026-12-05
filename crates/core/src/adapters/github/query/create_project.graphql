@@ -1,0 +1,6 @@
+# Creates one empty Project V2 under an owner.
+mutation($owner: ID!, $title: String!) {
+  createProjectV2(input: { ownerId: $owner, title: $title }) {
+    projectV2 { number }
+  }
+}

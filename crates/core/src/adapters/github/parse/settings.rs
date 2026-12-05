@@ -44,6 +44,8 @@ struct RawProject {
     id: String,
     number: u32,
     title: String,
+    #[serde(default)]
+    public: bool,
     fields: Nodes<RawField>,
     views: Nodes<RawView>,
     workflows: Nodes<RawWorkflow>,
@@ -258,6 +260,7 @@ pub fn parse_project_settings(json: &str) -> Result<ProjectState, GhError> {
             reason: "the Project does not exist or the token cannot read it".into(),
         })?;
     Ok(ProjectState {
+        public: project.public,
         id: project.id,
         number: project.number,
         title: project.title,
@@ -330,6 +333,85 @@ pub fn parse_projects_owner(json: &str, login: &str) -> Result<String, GhError> 
     } else {
         format!("users/{login}")
     })
+}
+
+#[derive(Debug, Deserialize)]
+struct OwnerReply {
+    data: OwnerData,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnerData {
+    repository_owner: Option<RawOwner>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawOwner {
+    id: String,
+    #[serde(default)]
+    projects_v2: Option<Nodes<RawProjectSummary>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProjectSummary {
+    number: u32,
+    title: String,
+}
+
+/// The node id of an owner and the `(number, title)` of its Projects (the first page).
+///
+/// # Errors
+///
+/// [`GhError::BadReply`] when the reply cannot be read or the owner does not exist.
+pub fn parse_owner_projects(json: &str) -> Result<(String, Vec<(u32, String)>), GhError> {
+    let reply: OwnerReply = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    let owner = reply
+        .data
+        .repository_owner
+        .ok_or_else(|| GhError::BadReply {
+            reason: "the owner does not exist".into(),
+        })?;
+    let projects = owner
+        .projects_v2
+        .into_iter()
+        .flat_map(Nodes::into_items)
+        .map(|project| (project.number, project.title))
+        .collect();
+    Ok((owner.id, projects))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreatedReply {
+    data: CreatedData,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedData {
+    create_project_v2: CreatedPayload,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatedPayload {
+    project_v2: RawProjectSummaryNumber,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProjectSummaryNumber {
+    number: u32,
+}
+
+/// The number of the Project `createProjectV2` made.
+///
+/// # Errors
+///
+/// [`GhError::BadReply`] when the reply cannot be read.
+pub fn parse_created_project(json: &str) -> Result<u32, GhError> {
+    let reply: CreatedReply = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    Ok(reply.data.create_project_v2.project_v2.number)
 }
 
 #[cfg(test)]
@@ -420,5 +502,25 @@ mod tests {
             "R_1"
         );
         assert!(parse_repository_id(r#"{"data":{"repository":null}}"#).is_err());
+    }
+
+    #[test]
+    fn an_owner_and_its_projects_and_a_created_project_are_read() {
+        let json = r#"{"data":{"repositoryOwner":{"id":"U_1","projectsV2":{"nodes":[
+            {"number":3,"title":"Tools"},{"number":7,"title":"Other"}]}}}}"#;
+        let (owner, projects) = parse_owner_projects(json).expect("parses");
+        assert_eq!(owner, "U_1");
+        assert_eq!(projects, vec![(3, "Tools".into()), (7, "Other".into())]);
+        assert!(parse_owner_projects(r#"{"data":{"repositoryOwner":null}}"#).is_err());
+        let created = r#"{"data":{"createProjectV2":{"projectV2":{"number":12}}}}"#;
+        assert_eq!(parse_created_project(created).expect("parses"), 12);
+        assert!(parse_created_project("{}").is_err());
+    }
+
+    #[test]
+    fn the_public_flag_is_read() {
+        let json = SETTINGS.replacen("\"number\":10,", "\"number\":10,\"public\":true,", 1);
+        assert!(parse_project_settings(&json).expect("parses").public);
+        assert!(!parse_project_settings(SETTINGS).expect("parses").public);
     }
 }

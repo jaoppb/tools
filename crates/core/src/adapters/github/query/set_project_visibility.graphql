@@ -1,0 +1,6 @@
+# Makes one Project V2 public or private. `public` is a JSON boolean.
+mutation($input: UpdateProjectV2Input!) {
+  updateProjectV2(input: $input) {
+    clientMutationId
+  }
+}

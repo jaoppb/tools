@@ -19,6 +19,8 @@ pub struct ProjectState {
     pub number: u32,
     /// Title.
     pub title: String,
+    /// Whether anyone can see the Project.
+    pub public: bool,
     /// Every field, built-in ones included.
     pub fields: Vec<ProjectField>,
     /// Views.
@@ -37,6 +39,7 @@ impl ProjectState {
             id: id.into(),
             number,
             title: title.into(),
+            public: false,
             fields: Vec::new(),
             views: Vec::new(),
             workflows: Vec::new(),
@@ -63,6 +66,13 @@ impl ProjectState {
             .map(|title| TitleDiff {
                 current: self.title.clone(),
                 desired: title.clone(),
+            });
+        let visibility = spec
+            .visibility
+            .filter(|visibility| visibility.is_public() != self.public)
+            .map(|desired| VisibilityDiff {
+                current: Visibility::of(self.public),
+                desired,
             });
         let mut links: Vec<LinkDiff> = targets
             .iter()
@@ -93,6 +103,7 @@ impl ProjectState {
         Ok(ProjectPlan {
             number: self.number,
             title,
+            visibility,
             links,
             fields,
             views,
@@ -113,6 +124,47 @@ pub struct TitleDiff {
     pub current: String,
     /// Declared title.
     pub desired: String,
+}
+
+/// Who can see a Project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    /// Anyone can see it.
+    Public,
+    /// Only people with access can.
+    Private,
+}
+
+impl Visibility {
+    /// The visibility of a Project whose `public` flag is this.
+    #[must_use]
+    pub const fn of(public: bool) -> Self {
+        if public { Self::Public } else { Self::Private }
+    }
+
+    /// Whether this is [`Visibility::Public`].
+    #[must_use]
+    pub const fn is_public(self) -> bool {
+        matches!(self, Self::Public)
+    }
+}
+
+impl fmt::Display for Visibility {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Public => "public",
+            Self::Private => "private",
+        })
+    }
+}
+
+/// The visibility differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VisibilityDiff {
+    /// Visibility on GitHub.
+    pub current: Visibility,
+    /// Declared visibility.
+    pub desired: Visibility,
 }
 
 /// A difference in the repositories linked to the Project.
@@ -150,6 +202,7 @@ impl fmt::Display for LinkDiff {
 pub struct ProjectPlan {
     number: u32,
     title: Option<TitleDiff>,
+    visibility: Option<VisibilityDiff>,
     links: Vec<LinkDiff>,
     fields: Vec<FieldDiff>,
     views: Vec<ViewCreate>,
@@ -161,6 +214,12 @@ impl ProjectPlan {
     #[must_use]
     pub const fn title(&self) -> Option<&TitleDiff> {
         self.title.as_ref()
+    }
+
+    /// The visibility change, if any.
+    #[must_use]
+    pub const fn visibility(&self) -> Option<&VisibilityDiff> {
+        self.visibility.as_ref()
     }
 
     /// Link differences.
@@ -191,6 +250,7 @@ impl ProjectPlan {
     #[must_use]
     pub fn has_diffs(&self) -> bool {
         self.title.is_some()
+            || self.visibility.is_some()
             || !self.links.is_empty()
             || !self.fields.is_empty()
             || !self.views.is_empty()
@@ -201,6 +261,7 @@ impl ProjectPlan {
     #[must_use]
     pub fn has_actionable_drift(&self) -> bool {
         self.title.is_some()
+            || self.visibility.is_some()
             || self
                 .links
                 .iter()
@@ -230,12 +291,21 @@ impl ProjectPlan {
 
 impl fmt::Display for ProjectPlan {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(title) = &self.title {
+        if self.title.is_some() || self.visibility.is_some() {
             writeln!(formatter, "Project #{}:", self.number)?;
+        }
+        if let Some(title) = &self.title {
             writeln!(
                 formatter,
                 "  • update title '{}' -> '{}'",
                 title.current, title.desired
+            )?;
+        }
+        if let Some(visibility) = &self.visibility {
+            writeln!(
+                formatter,
+                "  • make the Project {} (now {})",
+                visibility.desired, visibility.current
             )?;
         }
         if !self.links.is_empty() {
@@ -290,6 +360,43 @@ mod tests {
         assert_eq!(
             plan.to_string(),
             "Repositories:\n  • repository jaoppb/old is linked but not a target (warning; never unlinked)\n"
+        );
+    }
+
+    #[test]
+    fn a_declared_visibility_that_differs_is_planned_and_an_undeclared_one_is_kept() {
+        let mut spec = ProjectSpec::new(10);
+        let targets = [Repo::new("jaoppb", "tools")];
+        assert!(
+            state()
+                .plan(&spec, &targets)
+                .expect("plans")
+                .visibility()
+                .is_none()
+        );
+        spec.visibility = Some(Visibility::Public);
+        let plan = state().plan(&spec, &targets).expect("plans");
+        assert!(plan.has_actionable_drift());
+        assert!(
+            plan.to_string()
+                .starts_with("Project #10:\n  • make the Project public (now private)\n")
+        );
+        let mut public = state();
+        public.public = true;
+        assert!(
+            public
+                .plan(&spec, &targets)
+                .expect("plans")
+                .visibility()
+                .is_none()
+        );
+        spec.visibility = Some(Visibility::Private);
+        assert!(
+            public
+                .plan(&spec, &targets)
+                .expect("plans")
+                .visibility()
+                .is_some()
         );
     }
 

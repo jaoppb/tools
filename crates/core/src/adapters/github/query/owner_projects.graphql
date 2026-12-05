@@ -1,0 +1,8 @@
+# The node id of an owner (user or organization) and the first page of its Projects.
+query {
+  repositoryOwner(login: "@OWNER@") {
+    id
+    ... on User { projectsV2(first: 100) { nodes { number title } } }
+    ... on Organization { projectsV2(first: 100) { nodes { number title } } }
+  }
+}

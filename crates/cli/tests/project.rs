@@ -63,6 +63,52 @@ fn settings_parse_both_verbs() {
 }
 
 #[test]
+fn create_is_a_settings_verb_with_a_dry_run_and_no_project_flag() {
+    let create = group(&["settings", "create"]).expect("valid");
+    assert_eq!(create.part(), Part::Settings);
+    assert!(create.creates());
+    assert!(!create.dry_run());
+    assert!(
+        group(&["settings", "create", "--dry-run"])
+            .expect("valid")
+            .dry_run()
+    );
+    let project = group(&["settings", "create", "--project", "3"]).expect_err("no number");
+    assert!(project.to_string().contains("--project"));
+    assert!(group(&["cards", "create"]).is_err(), "cards cannot create");
+    assert!(!group(&["settings", "sync"]).expect("valid").creates());
+}
+
+#[test]
+fn create_resolves_the_declaration_without_a_project_and_the_file_to_write() {
+    let config = config_file(
+        "create",
+        "[github.repository]\nowner = \"jaoppb\"\nname = \"tools\"\n\n[github.project]\ntitle = \"Tools\"\n",
+    );
+    let path = config.to_str().expect("a utf-8 path");
+    let (target, spec, repos, file) = group(&["settings", "create", "--config", path])
+        .expect("valid")
+        .resolve_create()
+        .expect("resolves");
+    assert_eq!(target.project(), None);
+    assert_eq!(spec.number, None);
+    assert_eq!(spec.title.as_deref(), Some("Tools"));
+    assert_eq!(repos.len(), 1);
+    assert_eq!(file, config);
+
+    let failure = group(&["settings", "check", "--config", path])
+        .expect("valid")
+        .resolve_settings()
+        .expect_err("no Project yet");
+    assert!(
+        failure
+            .to_string()
+            .contains("tools project settings create"),
+        "{failure}"
+    );
+}
+
+#[test]
 fn cards_is_the_card_moves() {
     assert_eq!(parse(&["check"]).expect("valid").part(), Part::Cards);
 }
@@ -98,7 +144,7 @@ fn settings_resolve_the_declared_project_and_the_targets_to_link() {
     .expect("valid")
     .resolve_settings()
     .expect("resolves");
-    assert_eq!(spec.number, 11);
+    assert_eq!(spec.number, Some(11));
     assert_eq!(repos.len(), 2);
 }
 
