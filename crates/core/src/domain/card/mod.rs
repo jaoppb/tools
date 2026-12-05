@@ -1,7 +1,6 @@
 //! A card of the Project: one issue with its status, facts and links.
 
-use crate::config::RulesConfig;
-use crate::domain::facts::{Facts, Missing};
+use crate::domain::facts::Facts;
 use crate::domain::issue::{IssueNumber, Lifecycle, StatusName};
 use crate::domain::links::Links;
 
@@ -90,18 +89,6 @@ impl Card {
     #[must_use]
     pub fn unblocked(&self) -> bool {
         self.links.unblocked()
-    }
-
-    /// What triage still has to set under the given rule configuration.
-    #[must_use]
-    pub fn missing_for(&self, rules: &RulesConfig) -> Vec<Missing> {
-        self.facts.missing_for(rules)
-    }
-
-    /// What triage still has to set.
-    #[must_use]
-    pub fn missing(&self) -> Vec<Missing> {
-        self.facts.missing()
     }
 
     /// The facts triage set on this card.

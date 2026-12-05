@@ -12,11 +12,10 @@ pub mod repo;
 pub mod snapshot;
 
 pub use crate::domain::audit::{
-    BlockedBy, Cycle, IssueTree, Members, Placement, Release, Rule, Surface, Survey, Text,
-    TextItem, Texts, TreeIssue, Violation, Violations,
+    BlockedBy, IssueTree, Placement, Surface, Text, TextItem, Texts, TreeIssue,
 };
 pub use crate::domain::card::{Card, Cards, Standing};
-pub use crate::domain::facts::{Effort, Facts, Label, Labels, Milestone, Missing, Priority};
+pub use crate::domain::facts::{Effort, Facts, Label, Labels, Milestone, Priority};
 pub use crate::domain::issue::{
     IssueMigrationAction, IssueMigrationPlan, IssueNumber, Lifecycle, Role, StatusName, Statuses,
     StatusesError, UnknownStatus,

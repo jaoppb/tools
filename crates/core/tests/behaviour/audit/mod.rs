@@ -2,8 +2,8 @@
 
 use tools_core::adapters::memory::{MemoryIssues, MemoryProject};
 use tools_core::application::{Audit, ProjectState, SyncError};
-use tools_core::config::RulesConfig;
 use tools_core::domain::{IssueNumber, IssueTree, Snapshot, StatusName, TreeIssue};
+use tools_core::workflow::Workflow;
 
 use crate::support::audit::{epic, labelled, story};
 use crate::support::{number, open_card, snapshot};
@@ -18,14 +18,19 @@ fn project_of(issues: &[TreeIssue]) -> MemoryProject {
     MemoryProject::new(snapshot(cards, &[]))
 }
 
-type MemoryAudit = Audit<MemoryIssues, MemoryProject>;
+type MemoryAudit = Audit<MemoryIssues, MemoryProject, MemoryProject>;
+
+fn cosmo() -> Workflow {
+    crate::support::audit::cosmo_with("")
+}
 
 fn audit_of(issues: Vec<TreeIssue>) -> MemoryAudit {
     let project = project_of(&issues);
     Audit::new(
         MemoryIssues::new(IssueTree::new(issues)),
         Some(project),
-        RulesConfig::default(),
+        MemoryProject::new(Snapshot::default()),
+        cosmo(),
     )
 }
 
@@ -86,7 +91,8 @@ fn reports_an_issue_missing_from_the_project() {
     let audit = Audit::new(
         MemoryIssues::new(IssueTree::new(issues)),
         Some(project),
-        RulesConfig::default(),
+        MemoryProject::new(Snapshot::default()),
+        cosmo(),
     );
     let report = audit.run().expect(ANSWERS);
     assert_eq!(
@@ -100,7 +106,8 @@ fn stops_with_an_error_when_the_issues_cannot_be_read() {
     let audit = Audit::new(
         MemoryIssues::failing("gh failed"),
         Some(project_of(&clean())),
-        RulesConfig::default(),
+        MemoryProject::new(Snapshot::default()),
+        cosmo(),
     );
     let failure = audit.run().expect_err("the issues are unreadable");
     assert_eq!(
@@ -132,7 +139,8 @@ fn stops_with_an_error_when_the_project_cannot_be_read() {
     let audit = Audit::new(
         MemoryIssues::new(IssueTree::new(clean())),
         Some(BrokenProject),
-        RulesConfig::default(),
+        MemoryProject::new(Snapshot::default()),
+        cosmo(),
     );
     let failure = audit.run().expect_err("the Project is unreadable");
     assert_eq!(failure.to_string(), "cannot read the Project: no login");
@@ -145,7 +153,8 @@ fn a_run_leaves_the_project_as_it_found_it() {
     let audit = Audit::new(
         MemoryIssues::new(IssueTree::new(clean())),
         Some(project.clone()),
-        RulesConfig::default(),
+        MemoryProject::new(Snapshot::default()),
+        cosmo(),
     );
     audit.run().expect(ANSWERS);
     assert_eq!(project.snapshot().expect(ANSWERS), before);

@@ -63,6 +63,7 @@ pub fn outside(number: IssueNumber, labels: &[&str]) -> Subject {
         blockers: Vec::new(),
         parent: None,
         prs: Vec::new(),
+        in_project: Some(false),
     }
 }
 

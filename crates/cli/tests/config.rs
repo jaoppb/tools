@@ -70,7 +70,12 @@ fn check_exits_one_while_a_migration_is_pending_and_zero_after_it() {
     assert_eq!(migrated, 0);
     let (text, code) = go(&["check"], &path);
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("deprecated"));
+    assert!(text.contains("nothing to migrate"), "{text}");
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("[github.issues")
+    );
 }
 
 #[test]

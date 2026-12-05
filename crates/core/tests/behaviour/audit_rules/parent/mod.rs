@@ -46,7 +46,12 @@ fn does_not_report_a_closed_issue_under_a_closed_parent() {
     assert!(lines(&history).is_empty());
 }
 
+/// The audit reads a parent outside the tree through the resolver; one that
+/// cannot be read freezes the issue (it used to be skipped).
 #[test]
-fn skips_a_parent_that_is_not_in_the_tree() {
-    assert!(lines(&survey(vec![story(10, 77)])).is_empty());
+fn freezes_an_issue_whose_parent_cannot_be_read() {
+    assert_eq!(
+        lines(&survey(vec![story(10, 77)])),
+        ["#10 frozen: parent #77 cannot be read: not found"]
+    );
 }

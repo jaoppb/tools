@@ -9,5 +9,9 @@ pub const CURRENT: &str = "@current";
 /// Top-level names every expression sees besides the derived facts.
 pub const ROOTS: &[&str] = &["issue", "params", "repo"];
 
-/// The fixed helper set of schema v1. Helpers are generic string functions.
-pub const HELPERS: &[&str] = &["fold"];
+/// The fixed helper set of schema v1. Helpers are generic string and version
+/// functions.
+pub const HELPERS: &[&str] = &["fold", "release", "release_after"];
+
+/// The element an audit rule with `each` is evaluated for.
+pub const ELEMENT: &str = "it";

@@ -94,13 +94,5 @@ items = [
     { file = "spike.yml", label = "type:spike", title = "spike: " },
 ]
 
-[github.issues.rules]
-cycle = true
-labels = true
-membership = false
-milestone = true
-parent = false
-release = true
-
 [workflow]
 extends = "builtin:tools"
