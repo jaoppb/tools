@@ -4,7 +4,14 @@
 
 use std::process::Command;
 
-const FEATURES: [&str; 5] = ["issues", "repo", "project", "changelog", "actions"];
+const FEATURES: [&str; 6] = [
+    "issues",
+    "repo",
+    "project",
+    "changelog",
+    "actions",
+    "release",
+];
 
 fn main() {
     let commit = Command::new("git")

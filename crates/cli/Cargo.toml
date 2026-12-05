@@ -14,12 +14,13 @@ name = "tools"
 path = "src/main.rs"
 
 [features]
-default = ["issues", "repo", "project", "changelog", "actions"]
+default = ["issues", "repo", "project", "changelog", "actions", "release"]
 issues = []
 repo = []
 project = []
 changelog = []
 actions = []
+release = []
 
 [dependencies]
 clap.workspace = true

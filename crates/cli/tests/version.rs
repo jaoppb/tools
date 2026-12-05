@@ -30,3 +30,17 @@ fn long_flag_prints_the_version_first_then_the_build_metadata() {
     assert!(rest[1].starts_with("target: "), "{rest:?}");
     assert!(rest[2].starts_with("features: "), "{rest:?}");
 }
+
+#[cfg(feature = "release")]
+#[test]
+fn the_features_line_lists_the_release_group() {
+    let text = output("--version");
+    let features = text
+        .lines()
+        .find_map(|line| line.strip_prefix("features: "))
+        .expect("a features line");
+    assert!(
+        features.split(", ").any(|feature| feature == "release"),
+        "{features}"
+    );
+}

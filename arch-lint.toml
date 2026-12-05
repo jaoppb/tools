@@ -84,3 +84,17 @@ files = ["crates/core/src/domain/actions/**"]
 deny = ["serde::**", "serde_json::**", "toml::**"]
 message = "the actions domain must not know the shape of tools.toml or of the GitHub wire format; those live in config/schema and adapters/github"
 severity = "error"
+
+[[restrict-use]]
+name = "release-isolation"
+files = ["crates/cli/src/release/**", "crates/cli/tests/release.rs"]
+deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**"]
+message = "the release group must not depend on the other groups"
+severity = "error"
+
+[[restrict-use]]
+name = "release-domain-is-serde-free"
+files = ["crates/core/src/domain/release/**"]
+deny = ["serde::**", "serde_json::**", "toml::**", "toml_edit::**"]
+message = "the release domain must not know the shape of tools.toml or of manifest files; those live in config/schema and adapters/manifest"
+severity = "error"

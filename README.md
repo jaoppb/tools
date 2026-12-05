@@ -21,6 +21,7 @@ A monorepo for developer tools, declarative repository management utilities, and
   - [Milestones Definition](#milestones-definition)
   - [Workflow (`[workflow]`)](#workflow-workflow)
   - [Actions (`[actions]`)](#actions-actions)
+  - [Release (`[release]`)](#release-release)
 - [Developer Quickstart & Tooling](#developer-quickstart--tooling)
   - [Prerequisites](#prerequisites)
   - [Local Environment Setup](#local-environment-setup)
@@ -81,7 +82,7 @@ Shared foundation library providing domain models, adapters, and configuration p
 #### [crates/cli](crates/cli) (`tools`)
 One binary, `tools <group> <verb>`. Read-only verbs are always `check`; verbs that write are `sync` or `migrate`. `--config`, `--owner` (alias `--org`) and `--repo` are global flags accepted on every verb.
 
-Each group is a cargo feature (`issues`, `repo`, `project`), all on by default, so a build can carry only what it needs:
+Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`), all on by default, so a build can carry only what it needs:
 
 ```bash
 cargo build -p tools --no-default-features --features repo
@@ -120,6 +121,12 @@ tools project sync               # write the moves
 ```bash
 tools actions check                       # exit 1 when a reference breaks an enabled rule
 tools actions check --workflows <DIR>     # other directories than .github/workflows and .github/actions
+```
+
+**`tools release`**: the release version declared under `[release]` and the tag it is released under.
+```bash
+tools release check                       # print the version, its tag and whether origin has that tag
+tools release check --tag v1.2.3          # offline: exit 1 unless v1.2.3 is the version's release tag
 ```
 
 `tools project` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
@@ -243,6 +250,31 @@ ignore = ["owner/repo"]              # exempt from every rule
 
 `latest_major` reads `v`-prefixed versions (`v4`, `v1.2.3`) when the repository has any; a bare number such as `1.2.3` counts only in a repository with no `v`-prefixed version at all. Known limit: a repository with `v`-prefixed CalVer tags (`v2024.05.01`) next to real majors (`v4`) reports the CalVer year as the latest major, so every reference to it fails. No heuristic is planned: list that repository under `ignore` (for example `JetBrains/qodana-action`).
 
+### Release (`[release]`)
+`tools release` needs a `[release]` table naming where the version lives; without one it exits 2 and says what to declare. `source` picks a preset, and every field of the preset can be overridden:
+```toml
+[release]
+tag_prefix = "v"                     # the default: version 1.2.3 is released as tag v1.2.3
+
+[release.version]
+source = "builtin:cargo"             # or builtin:npm, builtin:pnpm, builtin:yarn (Yarn Berry)
+# file = "Cargo.toml"                # manifest, relative to tools.toml
+# format = "toml"                    # or "json"
+# key = ["workspace.package.version", "package.version"]   # dotted paths, the first present wins
+# lock = "cargo update --workspace"  # run after the version is written; "" turns it off
+```
+
+| Preset | `file` | `format` | `key` | `lock` |
+|--------|--------|----------|-------|--------|
+| `builtin:cargo` | `Cargo.toml` | `toml` | `workspace.package.version`, then `package.version` | `cargo update --workspace` |
+| `builtin:npm` | `package.json` | `json` | `version` | `npm install --package-lock-only --ignore-scripts` |
+| `builtin:pnpm` | `package.json` | `json` | `version` | _(none: `pnpm-lock.yaml` does not record it)_ |
+| `builtin:yarn` | `package.json` | `json` | `version` | _(none: `yarn.lock` does not record it)_ |
+
+Without `source`, `file`, `format` and `key` are required, so any manager whose manifest is TOML or JSON works without a preset (for example `file = "pyproject.toml"`, `format = "toml"`, `key = "project.version"`, `lock = "uv lock"`). A key path walks tables or objects from the top level, so a `"version"` under `dependencies` is never read; the first candidate present must hold a string. Writing the version (by the release verbs that bump it) changes only that value: comments, layout and key order stay. Only a plain `X.Y.Z` version is ever tagged. One manifest per repository: workspaces that version packages separately are not supported. Unknown keys fail to load.
+
+`tools release check` reads the manifest next to `tools.toml` and asks `origin` for the tag with `git ls-remote` (a local tag does not count); `--tag` compares offline. Inside GitHub Actions (`GITHUB_ACTIONS=true`) messages are `::notice::`/`::error::` workflow commands and the outputs `version`, `tag` and `tag-exists` are appended to `$GITHUB_OUTPUT`; elsewhere they are `key=value` lines on standard output.
+
 ---
 
 ## Developer Quickstart & Tooling
@@ -277,7 +309,7 @@ Workspace recipes are managed with `just`:
 | `just lint` | Runs Clippy on the workspace, denying warnings; part of `just check` and the pre-commit hook | `just lint` |
 | `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests `scripts/release-tag.sh`; part of `just check` | `just workflows-check` |
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
-| `just check-features` | Builds each feature group (`issues`, `repo`, `project`) alone, and none, with Clippy; part of `just check` | `just check-features` |
+| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
 | `just repo-check` | Verifies GitHub repository settings, labels, and milestones against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |

@@ -94,6 +94,9 @@ pub enum Invocation {
     /// `tools project check|sync`.
     #[cfg(feature = "project")]
     Project(crate::project::cli::Arguments),
+    /// `tools release check`.
+    #[cfg(feature = "release")]
+    Release(crate::release::cli::Arguments),
 }
 
 /// The whole command tree: the shared flags and one subcommand per enabled group.
@@ -139,6 +142,8 @@ pub fn command() -> Command {
     let root = root.subcommand(crate::repo::cli::command());
     #[cfg(feature = "project")]
     let root = root.subcommand(crate::project::cli::command());
+    #[cfg(feature = "release")]
+    let root = root.subcommand(crate::release::cli::command());
     root
 }
 
@@ -202,6 +207,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
             |(verb, verb_matches)| {
                 Ok(Invocation::Project(
                     crate::project::cli::Arguments::from_matches(verb, verb_matches),
+                ))
+            },
+        ),
+        #[cfg(feature = "release")]
+        Some(("release", group)) => group.subcommand().map_or_else(
+            || Err(missing_verb()),
+            |(verb, verb_matches)| {
+                Ok(Invocation::Release(
+                    crate::release::cli::Arguments::from_matches(verb, verb_matches),
                 ))
             },
         ),

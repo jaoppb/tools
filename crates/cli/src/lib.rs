@@ -1,7 +1,8 @@
 //! The `tools` command line: `tools <noun> <verb>` over the issue, repository and project
 //! workflows.
 //!
-//! Each noun is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, all on by default), so a
+//! Each noun is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, all on
+//! by default), so a
 //! build can carry only the groups it needs; `config`, which only rewrites `tools.toml`, is always
 //! built. Read-only verbs are always `check`; verbs that write are `sync` and `migrate`.
 
@@ -16,6 +17,8 @@ mod exit;
 pub mod issues;
 #[cfg(feature = "project")]
 pub mod project;
+#[cfg(feature = "release")]
+pub mod release;
 #[cfg(feature = "repo")]
 pub mod repo;
 
@@ -42,5 +45,7 @@ pub fn run(invocation: Invocation) -> Result<Exit, Exit> {
         Invocation::Repo(arguments) => repo::run(&arguments),
         #[cfg(feature = "project")]
         Invocation::Project(arguments) => project::run(&arguments),
+        #[cfg(feature = "release")]
+        Invocation::Release(arguments) => release::run(&arguments),
     }
 }
