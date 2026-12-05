@@ -182,7 +182,7 @@ just check
 # actionlint over .github/workflows, and shellcheck plus tests for scripts/release-tag.sh
 just workflows-check
 
-# Each cargo feature group (issues, repo, project) alone, and none
+# Each cargo feature group (issues, repo, project, changelog, actions) alone, and none
 just check-features
 
 # Architecture boundaries lint via arch-lint

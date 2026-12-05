@@ -1,6 +1,11 @@
-//! One page of the repository's labels or milestones.
+//! One page of the repository's labels or milestones, its settings, project and rulesets.
 
 use serde::Deserialize;
+
+mod ruleset;
+#[cfg(test)]
+pub(crate) use ruleset::MAIN as RULESET_FIXTURE;
+pub use ruleset::{parse_repo_ruleset, parse_repo_ruleset_ids};
 
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{PageCursor, bad_reply};

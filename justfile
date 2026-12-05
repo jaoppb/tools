@@ -80,6 +80,10 @@ labels-sync:
 milestones-sync:
     cargo run -q -p tools -- repo sync --milestones
 
+# Synchronize repository rulesets only
+rulesets-sync:
+    cargo run -q -p tools -- repo sync --rulesets
+
 # Bootstrap and reconcile all repository configuration (settings, labels, milestones)
 repo-bootstrap: repo-sync
 

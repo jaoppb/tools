@@ -26,6 +26,12 @@ impl Unmanaged {
         Self::Error
     }
 
+    /// Default for rulesets: adopting `[github.rulesets]` next to hand-made rulesets still passes.
+    #[must_use]
+    pub const fn rulesets() -> Self {
+        Self::Warn
+    }
+
     /// How an unmanaged item is reported under this policy, `None` when it is not reported
     /// (`ignore`) or acted on instead (`prune`).
     #[must_use]

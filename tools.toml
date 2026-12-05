@@ -62,7 +62,26 @@ items = [
     { title = "v0.3.1", description = "Patch: Nix package builds; release-note links at the tag", state = "closed" },
     { title = "v0.4.0", description = "Post-release iteration: audit rules on the workflow engine", state = "open" },
     { title = "v0.5.0", description = "Language-agnostic design token checking: template plus per-language checkers", state = "open" },
+    { title = "v0.6.0", description = "Deterministic review engine: plan diffing, diff classification, and round ledger for plan-review and diff-review", state = "open" },
 ]
+
+# Rulesets: the modeled rule types are authoritative, parameters left out keep their GitHub value.
+[github.rulesets]
+unmanaged = "warn"
+
+[[github.rulesets.items]]
+name = "main"
+target = "branch"
+enforcement = "active"
+include = ["~DEFAULT_BRANCH", "refs/heads/release/v0.3"]
+exclude = []
+bypass_actors = []
+
+[github.rulesets.items.rules]
+deletion = true
+non_fast_forward = true
+pull_request = { allowed_merge_methods = ["merge"], required_approving_review_count = 0, dismiss_stale_reviews_on_push = true }
+required_status_checks = { strict = true, checks = ["Workspace Check & Test", "Audit Issue Workflow Rules", "Flake Check"] }
 
 [github.issue_templates]
 require_label = true
