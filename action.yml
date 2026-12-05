@@ -42,14 +42,24 @@ inputs:
     description: 'Run "tools repo check" immediately after installation'
     required: false
     default: 'false'
-  check-project:
+  check-project-cards:
     description: 'Run "tools project cards check" (prints the planned Project Status moves, exits 1 when there are any) immediately after installation'
     required: false
     default: 'false'
-  sync-project:
+  sync-project-cards:
     description: 'Run "tools project cards sync" after installation, which applies the Status moves. Writing Projects v2 needs a PAT or app token in github-token; the default github.token cannot.'
     required: false
     default: 'false'
+  check-project:
+    description: 'Removed in v0.4.0: use check-project-cards. Any value fails the action'
+    deprecationMessage: 'check-project was removed in v0.4.0: use check-project-cards'
+    required: false
+    default: ''
+  sync-project:
+    description: 'Removed in v0.4.0: use sync-project-cards. Any value fails the action'
+    deprecationMessage: 'sync-project was removed in v0.4.0: use sync-project-cards'
+    required: false
+    default: ''
   check-actions:
     description: 'Run "tools actions check" immediately after installation'
     required: false
@@ -82,6 +92,21 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    - name: Reject Removed Inputs
+      if: inputs.check-project != '' || inputs.sync-project != ''
+      shell: bash
+      env:
+        CHECK_PROJECT: ${{ inputs.check-project }}
+        SYNC_PROJECT: ${{ inputs.sync-project }}
+      run: |
+        if [ -n "$CHECK_PROJECT" ]; then
+          echo "::error::the check-project input was removed in v0.4.0: use check-project-cards"
+        fi
+        if [ -n "$SYNC_PROJECT" ]; then
+          echo "::error::the sync-project input was removed in v0.4.0: use sync-project-cards"
+        fi
+        exit 1
+
     - name: Resolve Version
       id: resolve-version
       shell: bash
@@ -159,7 +184,7 @@ runs:
         tools repo check ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
 
     - name: Run tools project cards check
-      if: inputs.check-project == 'true'
+      if: inputs.check-project-cards == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
@@ -170,7 +195,7 @@ runs:
         tools project cards check ${CONFIG_PATH:+--config "$CONFIG_PATH"} $EXTRA_ARGS
 
     - name: Run tools project cards sync
-      if: inputs.sync-project == 'true'
+      if: inputs.sync-project-cards == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}

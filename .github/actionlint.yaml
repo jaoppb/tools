@@ -1,0 +1,7 @@
+# actionlint configuration (https://github.com/rhysd/actionlint/blob/main/docs/config.md).
+paths:
+  .github/workflows/ci.yml:
+    ignore:
+      # The action-test job passes the removed check-project input on purpose, to assert that it
+      # fails the action (#178).
+      - 'avoid using deprecated input "check-project"'
