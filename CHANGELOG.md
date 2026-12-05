@@ -21,6 +21,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 - `tools actions check` no longer stops with exit 2 when the versions of a repository cannot be read: each of its references gets a `[versions]` finding and the audit goes on, and a repository already forbidden by `allow` or `deny` is not looked up, so only its `allow`/`deny` finding is reported (#124, #133)
 - `tools actions check --config <repo>/tools.toml` scans the default `.github/workflows` and `.github/actions` next to that file, not those of the working directory's checkout; `tools repo check` and `tools actions check` now share one rule for the repository root (#122, #134)
 - `tools actions check` no longer takes a bare-number tag or release such as `2024.05` or `20240101` for a major next to `v`-prefixed versions, so `latest_major` stops reporting "latest is v2024" against `@v4`, and `sha_matches_comment` ignores such tags too. A bare number (`1.2.3`) still counts in a repository with no `v`-prefixed version at all (#123, #135)
+- The Nix package puts `git` on the `tools` binary's `PATH`, so `tools changelog check` works in an environment without `git` (a minimal container, a pure Nix shell); the new `checks.tools-runtime-git` flake check runs the packaged binary with no `git` on `PATH` (#130)
 
 ## [0.3.1] - 2026-11-20
 
