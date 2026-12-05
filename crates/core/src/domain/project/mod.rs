@@ -53,7 +53,7 @@ impl From<RepoPlanError> for ProjectPlanError {
 /// The declared Project settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSpec {
-    /// The Project number; `None` until `tools project settings create` has written it.
+    /// The Project number; `None` until `tools project create` has written it.
     pub number: Option<u32>,
     /// The title it must have, when declared.
     pub title: Option<String>,

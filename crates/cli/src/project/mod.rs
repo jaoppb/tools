@@ -1,11 +1,11 @@
-//! `tools project cards|settings check|sync`.
+//! `tools project create` and `tools project cards|settings check|sync`.
 //!
 //! `cards check` prints the planned Status moves and the frozen cards and exits with 1 when there
 //! are any; `cards sync` writes the moves. `settings check` prints the drift of the Project
 //! settings against `[github.project]` and exits with 1 on drift; `settings sync` writes the
 //! title, links, fields, options and missing views and exits with 1 while a manual step (a view
 //! difference, a workflow, a field's kind) or an undeclared item at `error` remains.
-//! `settings create` creates the declared Project, writes its number into `tools.toml`, then
+//! `tools project create` creates the declared Project, writes its number into `tools.toml`, then
 //! syncs it.
 
 pub mod cli;
@@ -21,7 +21,7 @@ use tools_core::workflow::Decision;
 use crate::Exit;
 use cli::{Arguments, Part};
 
-/// Runs `tools project cards|settings check|sync`.
+/// Runs `tools project create` and `tools project cards|settings check|sync`.
 ///
 /// # Errors
 ///
@@ -59,7 +59,7 @@ fn settings(arguments: &Arguments) -> Result<Exit, Exit> {
     }
 }
 
-/// `settings create`: makes the Project, writes its number into `tools.toml`, then reconciles it
+/// `tools project create`: makes the Project, writes its number into `tools.toml`, then reconciles it
 /// like `settings sync`.
 fn create(arguments: &Arguments) -> Result<Exit, Exit> {
     let (target, mut spec, repos, path) = arguments.resolve_create().map_err(Exit::failed)?;

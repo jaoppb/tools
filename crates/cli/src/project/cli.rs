@@ -1,4 +1,5 @@
-//! The command line of `tools project cards|settings check|sync`, parsed with clap.
+//! The command line of `tools project create` and `tools project cards|settings check|sync`,
+//! parsed with clap.
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ pub const CARDS: &str = "cards";
 pub const SETTINGS: &str = "settings";
 /// The verb that prints what would change and writes nothing.
 pub const CHECK: &str = "check";
-/// The verb that creates the Project.
+/// The verb, right under the `project` group, that creates the Project.
 pub const CREATE: &str = "create";
 /// `--dry-run`: print what `create` would do and write nothing.
 pub const DRY_RUN: &str = "dry-run";
@@ -47,7 +48,7 @@ pub enum ResolveError {
     #[error("repository is required (specify via --repo or in tools.toml)")]
     MissingRepository,
     #[error(
-        "project number is required (specify via --project or in tools.toml); `tools project settings create` creates the Project and writes its number"
+        "project number is required (specify via --project or in tools.toml); `tools project create` creates the Project and writes its number"
     )]
     MissingProject,
     #[error(transparent)]
@@ -83,7 +84,8 @@ pub struct Arguments {
     dry_run: bool,
 }
 
-/// Reads `tools project <noun> <verb>` from the matches of the `project` group.
+/// Reads `tools project create` or `tools project <noun> <verb>` from the matches of the
+/// `project` group.
 ///
 /// # Errors
 ///
@@ -92,9 +94,12 @@ pub fn parse(group: &ArgMatches) -> Result<Arguments, UsageError> {
     let Some((noun, noun_matches)) = group.subcommand() else {
         return Err(usage(
             clap::error::ErrorKind::MissingSubcommand,
-            "a noun is required: `tools project cards check|sync` or `tools project settings check|sync`",
+            "a noun or verb is required: `tools project create`, `tools project cards check|sync` or `tools project settings check|sync`",
         ));
     };
+    if noun == CREATE {
+        return Ok(Arguments::of(Part::Settings, CREATE, noun_matches));
+    }
     let part = match noun {
         CARDS => Part::Cards,
         SETTINGS => Part::Settings,
@@ -110,32 +115,10 @@ pub fn parse(group: &ArgMatches) -> Result<Arguments, UsageError> {
     let Some((verb, matches)) = noun_matches.subcommand() else {
         return Err(usage(
             clap::error::ErrorKind::MissingSubcommand,
-            "a verb is required: check, sync or (for settings) create",
+            "a verb is required: check or sync",
         ));
     };
-    Ok(Arguments {
-        part,
-        create: verb == CREATE,
-        dry_run: matches.try_get_one::<bool>(DRY_RUN).ok().flatten().copied() == Some(true),
-        mode: if verb == CHECK {
-            Mode::Preview
-        } else {
-            Mode::Apply
-        },
-        config_path: matches.get_one::<String>(CONFIG).map(PathBuf::from),
-        owner: matches.get_one::<String>(OWNER).cloned(),
-        repos: repos_of(matches),
-        project: matches
-            .try_get_one::<String>(PROJECT)
-            .ok()
-            .flatten()
-            .and_then(|p| p.parse().ok()),
-        explain: matches
-            .try_get_one::<String>(EXPLAIN)
-            .ok()
-            .flatten()
-            .cloned(),
-    })
+    Ok(Arguments::of(part, verb, matches))
 }
 
 fn usage(kind: clap::error::ErrorKind, message: &str) -> UsageError {
@@ -143,13 +126,40 @@ fn usage(kind: clap::error::ErrorKind, message: &str) -> UsageError {
 }
 
 impl Arguments {
+    /// The arguments of `verb` on `part`, read from the verb's matches.
+    fn of(part: Part, verb: &str, matches: &ArgMatches) -> Self {
+        Self {
+            part,
+            create: verb == CREATE,
+            dry_run: matches.try_get_one::<bool>(DRY_RUN).ok().flatten().copied() == Some(true),
+            mode: if verb == CHECK {
+                Mode::Preview
+            } else {
+                Mode::Apply
+            },
+            config_path: matches.get_one::<String>(CONFIG).map(PathBuf::from),
+            owner: matches.get_one::<String>(OWNER).cloned(),
+            repos: repos_of(matches),
+            project: matches
+                .try_get_one::<String>(PROJECT)
+                .ok()
+                .flatten()
+                .and_then(|p| p.parse().ok()),
+            explain: matches
+                .try_get_one::<String>(EXPLAIN)
+                .ok()
+                .flatten()
+                .cloned(),
+        }
+    }
+
     /// Which part of the Project the run works on.
     #[must_use]
     pub const fn part(&self) -> Part {
         self.part
     }
 
-    /// Whether the run is `settings create`.
+    /// Whether the run is `tools project create`.
     #[must_use]
     pub const fn creates(&self) -> bool {
         self.create
@@ -255,7 +265,7 @@ impl Arguments {
         Ok((target, spec, repos))
     }
 
-    /// Resolves what `settings create` works on: the target without a Project, the declared
+    /// Resolves what `tools project create` works on: the target without a Project, the declared
     /// settings, the repositories to link and the `tools.toml` that gets the new number.
     ///
     /// # Errors
@@ -311,16 +321,10 @@ fn verbs(noun: Command, explain: bool) -> Command {
     } else {
         "Write the title, links, fields, options and missing views; exits 1 while a manual step or an undeclared item at `error` remains"
     });
-    let noun = noun
-        .subcommand_required(true)
+    noun.subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(check)
-        .subcommand(sync);
-    if explain {
-        noun
-    } else {
-        noun.subcommand(create_verb())
-    }
+        .subcommand(sync)
 }
 
 /// A hidden verb that only exists to name its replacement.
@@ -334,12 +338,13 @@ fn removed(verb: &'static str) -> Command {
     )
 }
 
-/// The `project` group with its `cards` and `settings` nouns.
+/// The `project` group with its `create` verb and its `cards` and `settings` nouns.
 pub fn command() -> Command {
     Command::new("project")
-        .about("Moves the Status of Project cards by the workflow rules, and reconciles the Project settings")
+        .about("Creates the Project, moves the Status of its cards by the workflow rules, and reconciles its settings")
         .subcommand_required(true)
         .arg_required_else_help(true)
+        .subcommand(create_verb())
         .subcommand(verbs(
             Command::new(CARDS)
                 .about("Checks or moves the Status of Project cards according to workflow rules"),

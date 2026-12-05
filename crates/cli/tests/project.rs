@@ -1,4 +1,4 @@
-//! The command line tests for `tools project cards|settings check|sync`.
+//! The command line tests for `tools project create` and `tools project cards|settings check|sync`.
 #![cfg(feature = "project")]
 
 use tools::cli::{Invocation, UsageError, parse as parse_command_line};
@@ -63,19 +63,17 @@ fn settings_parse_both_verbs() {
 }
 
 #[test]
-fn create_is_a_settings_verb_with_a_dry_run_and_no_project_flag() {
-    let create = group(&["settings", "create"]).expect("valid");
+fn create_is_a_project_verb_with_a_dry_run_and_no_project_flag() {
+    let create = group(&["create"]).expect("valid");
     assert_eq!(create.part(), Part::Settings);
     assert!(create.creates());
     assert!(!create.dry_run());
-    assert!(
-        group(&["settings", "create", "--dry-run"])
-            .expect("valid")
-            .dry_run()
-    );
-    let project = group(&["settings", "create", "--project", "3"]).expect_err("no number");
+    assert!(group(&["create", "--dry-run"]).expect("valid").dry_run());
+    let project = group(&["create", "--project", "3"]).expect_err("no number");
     assert!(project.to_string().contains("--project"));
     assert!(group(&["cards", "create"]).is_err(), "cards cannot create");
+    let moved = group(&["settings", "create"]).expect_err("create moved to the group");
+    assert_eq!(moved.exit_code(), 2);
     assert!(!group(&["settings", "sync"]).expect("valid").creates());
 }
 
@@ -86,7 +84,7 @@ fn create_resolves_the_declaration_without_a_project_and_the_file_to_write() {
         "[github.repository]\nowner = \"jaoppb\"\nname = \"tools\"\n\n[github.project]\ntitle = \"Tools\"\n",
     );
     let path = config.to_str().expect("a utf-8 path");
-    let (target, spec, repos, file) = group(&["settings", "create", "--config", path])
+    let (target, spec, repos, file) = group(&["create", "--config", path])
         .expect("valid")
         .resolve_create()
         .expect("resolves");
@@ -101,9 +99,7 @@ fn create_resolves_the_declaration_without_a_project_and_the_file_to_write() {
         .resolve_settings()
         .expect_err("no Project yet");
     assert!(
-        failure
-            .to_string()
-            .contains("tools project settings create"),
+        failure.to_string().contains("tools project create"),
         "{failure}"
     );
 }
