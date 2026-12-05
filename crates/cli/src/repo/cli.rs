@@ -19,6 +19,7 @@ const SETTINGS: &str = "settings";
 const LABELS: &str = "labels";
 const MILESTONES: &str = "milestones";
 const PROJECT: &str = "project";
+const RULESETS: &str = "rulesets";
 
 /// Internal entity filter from command-line flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,7 @@ struct EntityFilter {
     labels: bool,
     milestones: bool,
     project: bool,
+    rulesets: bool,
 }
 
 impl EntityFilter {
@@ -46,6 +48,12 @@ impl EntityFilter {
                 "[github.milestones]",
             )?,
             project: select_entity(self.project, spec.project, "project", "[github.project]")?,
+            rulesets: select_entity(
+                self.rulesets,
+                spec.rulesets,
+                "rulesets",
+                "[github.rulesets]",
+            )?,
         })
     }
 }
@@ -59,8 +67,10 @@ pub enum RepoResolveError {
     /// Configuration or reconciliation planning validation error.
     #[error(transparent)]
     Plan(#[from] RepoPlanError),
-    /// No repository settings, labels, milestones, or project configured in tools.toml.
-    #[error("no repository settings, labels, milestones, or project configured in tools.toml")]
+    /// No repository settings, labels, milestones, project, or rulesets configured in tools.toml.
+    #[error(
+        "no repository settings, labels, milestones, project, or rulesets configured in tools.toml"
+    )]
     EmptyConfig,
     /// Requested entity not configured in tools.toml.
     #[error(
@@ -122,7 +132,8 @@ impl Arguments {
         let has_filter = matches.get_flag(SETTINGS)
             || matches.get_flag(LABELS)
             || matches.get_flag(MILESTONES)
-            || matches.get_flag(PROJECT);
+            || matches.get_flag(PROJECT)
+            || matches.get_flag(RULESETS);
 
         let explicit_entities = if has_filter {
             Some(EntityFilter {
@@ -130,6 +141,7 @@ impl Arguments {
                 labels: matches.get_flag(LABELS),
                 milestones: matches.get_flag(MILESTONES),
                 project: matches.get_flag(PROJECT),
+                rulesets: matches.get_flag(RULESETS),
             })
         } else {
             None
@@ -271,7 +283,9 @@ fn select_entity<T>(
 /// The `repo` noun with its `check` and `sync` verbs.
 pub fn command() -> Command {
     Command::new("repo")
-        .about("Audits or synchronizes repository settings, labels, and milestones with tools.toml")
+        .about(
+            "Audits or synchronizes repository settings, labels, milestones, project, and rulesets with tools.toml",
+        )
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(entity_flags(
@@ -309,6 +323,12 @@ fn entity_flags(command: Command) -> Command {
                 .long(PROJECT)
                 .action(ArgAction::SetTrue)
                 .help("Limit to the repository project title"),
+        )
+        .arg(
+            Arg::new(RULESETS)
+                .long(RULESETS)
+                .action(ArgAction::SetTrue)
+                .help("Limit to the repository rulesets"),
         )
 }
 
@@ -553,6 +573,52 @@ mod tests {
             spec_of(&resolved, "tools").project,
             Some(RepoProjectSpec::new(4, "Tools Roadmap"))
         );
+    }
+
+    #[test]
+    fn resolve_filters_rulesets_and_validates_them_against_unselected_settings() {
+        let toml_str = r#"
+            [github.repository]
+            owner = "jaoppb"
+            name = "tools"
+
+            [github.repository.settings]
+            allow_squash_merge = false
+
+            [[github.rulesets.items]]
+            name = "main"
+            include = ["~DEFAULT_BRANCH"]
+            rules = { pull_request = { allowed_merge_methods = ["merge"] } }
+        "#;
+        let config: Config = toml::from_str(toml_str).unwrap();
+        let args = parse(["check".into(), "--rulesets".into()]).unwrap();
+        let resolved = args.resolve_with_config(config).unwrap();
+        assert!(spec_of(&resolved, "tools").settings.is_none());
+        assert_eq!(
+            spec_of(&resolved, "tools")
+                .rulesets
+                .as_ref()
+                .map(|rulesets| rulesets.items.len()),
+            Some(1)
+        );
+
+        let squash: Config =
+            toml::from_str(&toml_str.replace(r#"["merge"]"#, r#"["squash"]"#)).unwrap();
+        let err = args.resolve_with_config(squash).unwrap_err();
+        assert!(
+            err.to_string().contains("allow_squash_merge = false"),
+            "{err}"
+        );
+
+        let bare: Config =
+            toml::from_str("[github.repository]\nowner = \"o\"\nname = \"tools\"\n").unwrap();
+        assert!(matches!(
+            args.resolve_with_config(bare).unwrap_err(),
+            RepoResolveError::MissingEntity {
+                entity: "rulesets",
+                section: "[github.rulesets]"
+            }
+        ));
     }
 
     #[test]

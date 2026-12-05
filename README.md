@@ -93,7 +93,7 @@ Exit codes: `0` clean (or `--help`), `1` a `check` found something to fix, `2` t
 ```bash
 tools repo check                 # drift report, writes nothing (exit 1 on drift)
 tools repo sync                  # reconcile everything configured in tools.toml
-tools repo sync --settings       # or --labels, --milestones, --project
+tools repo sync --settings       # or --labels, --milestones, --project, --rulesets
 ```
 
 **`tools config`**: `tools.toml` itself.
@@ -180,6 +180,35 @@ items = [
 ]
 ```
 
+### Rulesets (`[github.rulesets]`)
+Declares the repository's branch rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `--rulesets` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole:
+```toml
+[github.rulesets]
+unmanaged = "warn"             # ignore | warn (default) | error | prune
+
+[[github.rulesets.items]]
+name = "main"
+target = "branch"              # the only target supported (default)
+enforcement = "active"         # active (default) | evaluate | disabled
+include = ["~DEFAULT_BRANCH"]  # required
+exclude = []                   # default []
+bypass_actors = []             # { actor_type = "RepositoryRole", actor_id = 5, bypass_mode = "always" }; default []
+
+[github.rulesets.items.rules]
+deletion = true
+non_fast_forward = true
+required_linear_history = false
+required_signatures = false
+pull_request = { allowed_merge_methods = ["merge"], required_approving_review_count = 0, dismiss_stale_reviews_on_push = true }
+required_status_checks = { strict = true, checks = ["Flake Check", { context = "Deploy", integration_id = 1234 }] }
+```
+- **The modeled rules are authoritative.** `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` and `required_status_checks` are the whole truth: one present on GitHub but not declared is drift, and `sync` removes it. Any other key fails to load.
+- **Parameters are partial.** Inside `pull_request` (`allowed_merge_methods`, `required_approving_review_count`, `dismiss_stale_reviews_on_push`, `require_code_owner_review`, `require_last_push_approval`, `required_review_thread_resolution`) and `required_status_checks` (`strict`, `checks`), a parameter left out is not compared and keeps its GitHub value; a rule created by `sync` gets GitHub's defaults (`0`/`false`) for it.
+- **Ruleset fields are always compared**, with the defaults above, so a bypass actor added on GitHub is drift. Lists compare as sets.
+- **Status checks** are a context name, reported by GitHub Actions (`integration_id` 15368), or a `{ context, integration_id }` table naming another app.
+- **What is not modeled is kept.** A rule type `tools.toml` does not know (for example `code_scanning`) survives `sync` and is reported as a warning that never fails the run; unknown parameters of modeled rules are kept silently. Only repository rulesets are read, not those inherited from the organisation.
+- **Validation at load:** each `allowed_merge_methods` entry needs its `allow_*_merge = true` in `[github.repository.settings]` (skipped without that table), and `required_linear_history` cannot be combined with merge commits.
+
 ### Workflow (`[workflow]`)
 Statuses, rules and vocabulary of the issue workflow are data in `tools.toml`; `tools project` evaluates the status rules and `tools issues check` the audit rules. A preset supplies the defaults and the file overrides what differs:
 ```toml
@@ -254,6 +283,7 @@ Workspace recipes are managed with `just`:
 | `just settings-sync` | Synchronizes repository merge settings only | `just settings-sync` |
 | `just labels-sync` | Synchronizes repository labels only | `just labels-sync` |
 | `just milestones-sync`| Synchronizes repository milestones only | `just milestones-sync` |
+| `just rulesets-sync` | Synchronizes repository rulesets only | `just rulesets-sync` |
 | `just repo-bootstrap` | Reconciles repository configuration (alias for `repo-sync`) | `just repo-bootstrap` |
 | `just org-sync` | Synchronizes configuration across an organization | `just org-sync org="my-org"` |
 | **Migration & Releases** | | |

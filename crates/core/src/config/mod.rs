@@ -7,6 +7,7 @@ pub use crate::domain::repo::{
     RepoMilestonesSpec, RepoPlanError, RepoProject, RepoProjectSpec, RepoSettings, RepoSpec,
     Unmanaged,
 };
+use crate::domain::repo::{RepoRulesetsOverlay, RepoRulesetsSpec};
 use crate::workflow::{LoadError, Workflow, WorkflowConfig};
 pub mod migrate;
 mod schema;
@@ -14,6 +15,7 @@ use schema::{
     ActionsConfig, LabelsConfig, LabelsOverlayConfig, MilestonesConfig, MilestonesOverlayConfig,
     RepositorySettingsConfig,
 };
+use schema::{RulesetsConfig, RulesetsOverlayConfig};
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -160,7 +162,14 @@ impl Config {
             }
             None => self.github.milestones.clone().map(RepoMilestonesSpec::from),
         };
-        Ok(RepoSpec::new(
+        let rulesets = match overlay.and_then(|o| o.rulesets.as_ref()) {
+            Some(over) => {
+                let base = self.github.rulesets.clone().map(RepoRulesetsSpec::from);
+                Some(RepoRulesetsOverlay::from(over.clone()).apply_to(base.as_ref())?)
+            }
+            None => self.github.rulesets.clone().map(RepoRulesetsSpec::from),
+        };
+        let spec = RepoSpec::new(
             self.github
                 .repository
                 .settings
@@ -169,7 +178,13 @@ impl Config {
             labels,
             milestones,
             project,
-        ))
+        )
+        .with_rulesets(rulesets);
+        // Rulesets are validated on the whole spec, before a scope flag can drop the settings.
+        if let Some(rulesets) = spec.rulesets.as_ref() {
+            rulesets.validate(spec.settings.as_ref())?;
+        }
+        Ok(spec)
     }
 }
 
@@ -183,6 +198,9 @@ pub struct RepoOverrideConfig {
     /// Milestones overlay.
     #[serde(default)]
     milestones: Option<MilestonesOverlayConfig>,
+    /// Rulesets overlay.
+    #[serde(default)]
+    rulesets: Option<RulesetsOverlayConfig>,
 }
 
 /// GitHub configuration namespace.
@@ -202,6 +220,9 @@ pub struct GithubConfig {
     /// Repository milestones configuration.
     #[serde(default)]
     milestones: Option<MilestonesConfig>,
+    /// Repository rulesets configuration.
+    #[serde(default)]
+    rulesets: Option<RulesetsConfig>,
     /// Per-repository label and milestone overlays, keyed by repository name.
     #[serde(default)]
     overrides: std::collections::BTreeMap<String, RepoOverrideConfig>,
@@ -782,5 +803,37 @@ mod tests {
             config.spec_for("r").unwrap().milestones.unwrap().unmanaged,
             Unmanaged::Error
         );
+    }
+
+    #[test]
+    fn spec_for_resolves_rulesets_with_overlay_and_validates_merge_methods() {
+        let base = r#"
+            [github.repository]
+            owner = "o"
+            name = "web"
+
+            [github.repository.settings]
+            allow_merge_commit = true
+
+            [[github.rulesets.items]]
+            name = "main"
+            include = ["~DEFAULT_BRANCH"]
+            rules = { pull_request = { allowed_merge_methods = ["merge"] } }
+
+            [github.overrides.api.rulesets]
+            unmanaged = "error"
+            items = [{ name = "release", include = ["refs/heads/release/*"] }]
+        "#;
+        let config = load_from_str(base).unwrap();
+        let web = config.spec_for("web").unwrap().rulesets.expect("rulesets");
+        assert_eq!(web.unmanaged, Unmanaged::Warn);
+        assert_eq!(web.items.len(), 1);
+        let api = config.spec_for("api").unwrap().rulesets.expect("rulesets");
+        assert_eq!(api.unmanaged, Unmanaged::Error);
+        assert_eq!(api.items.len(), 2);
+
+        let squash = load_from_str(&base.replace(r#"["merge"]"#, r#"["squash"]"#)).unwrap();
+        let message = squash.spec_for("web").unwrap_err().to_string();
+        assert!(message.contains("allow_squash_merge = false"), "{message}");
     }
 }

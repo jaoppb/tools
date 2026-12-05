@@ -1,9 +1,10 @@
-//! Reading repository state via GraphQL and REST API, and updating via REST API.
+//! Reading repository state via GraphQL and REST API, and updating via REST API (rulesets included).
 
 use crate::adapters::github::cursor_fields;
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{
-    parse_repo_labels, parse_repo_milestones, parse_repo_project, parse_repo_settings,
+    parse_repo_labels, parse_repo_milestones, parse_repo_project, parse_repo_ruleset,
+    parse_repo_ruleset_ids, parse_repo_settings,
 };
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
@@ -11,9 +12,12 @@ use crate::adapters::github::target::Target;
 use crate::application::repo::{RepoPort, RepoSyncError};
 use crate::domain::repo::{
     LabelDiff, MilestoneDiff, ProjectDiff, RepoLabel, RepoMilestone, RepoMilestoneSpec,
-    RepoProject, RepoSettings, RepoSpec, RepoState, SettingDiff,
+    RepoProject, RepoRuleset, RepoRulesetSpec, RepoSettings, RepoSpec, RepoState, RulesetDiff,
+    SettingDiff,
 };
 use serde::Serialize;
+
+mod ruleset;
 
 /// Communicates with GitHub GraphQL and REST APIs for repository management.
 #[derive(Debug, Clone)]
@@ -83,6 +87,22 @@ impl GhRepo {
         })
     }
 
+    fn ruleset_endpoint(&self, id: u64) -> String {
+        self.repo_endpoint(&format!("rulesets/{id}"))
+    }
+
+    /// Reads every repository-level ruleset (organisation rulesets are skipped), one call per
+    /// ruleset since the list endpoint carries no rules.
+    fn get_rulesets(&self) -> Result<Vec<RepoRuleset>, GhError> {
+        let list = self
+            .runner
+            .rest_get_pages(&self.repo_endpoint("rulesets?includes_parents=false"))?;
+        parse_repo_ruleset_ids(&list)?
+            .into_iter()
+            .map(|id| parse_repo_ruleset(&self.runner.rest_get(&self.ruleset_endpoint(id))?))
+            .collect()
+    }
+
     fn get_project(&self) -> Result<RepoProject, GhError> {
         self.target.required_project()?;
         let request = query::repo_project(&self.target);
@@ -121,11 +141,19 @@ impl RepoPort for GhRepo {
             .transpose()
             .map_err(|err| RepoSyncError::Read(err.to_string()))?;
 
+        let rulesets = spec
+            .rulesets
+            .as_ref()
+            .map(|_| self.get_rulesets())
+            .transpose()
+            .map_err(|err| RepoSyncError::Read(err.to_string()))?;
+
         Ok(RepoState {
             settings,
             labels,
             milestones,
             project,
+            rulesets,
         })
     }
 
@@ -165,9 +193,56 @@ impl RepoPort for GhRepo {
             }
         }
     }
+
+    fn apply_ruleset(&self, diff: &RulesetDiff) -> Result<(), RepoSyncError> {
+        match diff {
+            RulesetDiff::Create(spec) => self.create_ruleset(spec),
+            RulesetDiff::Update { id, desired, .. } => self.update_ruleset(*id, desired),
+            RulesetDiff::Delete { id, name, .. } => self.delete_ruleset(*id, name),
+            RulesetDiff::Unmanaged { .. } | RulesetDiff::UnmodeledRules { .. } => Ok(()),
+        }
+    }
 }
 
 impl GhRepo {
+    fn create_ruleset(&self, spec: &RepoRulesetSpec) -> Result<(), RepoSyncError> {
+        let payload = ruleset::create_payload(spec).to_string();
+        self.runner
+            .rest_post(&self.repo_endpoint("rulesets"), &payload)
+            .map_err(|err| {
+                RepoSyncError::Write(format!("failed to create ruleset '{}': {err}", spec.name))
+            })?;
+        Ok(())
+    }
+
+    /// Re-reads the ruleset so the PUT keeps what `tools.toml` does not model.
+    fn update_ruleset(&self, id: u64, spec: &RepoRulesetSpec) -> Result<(), RepoSyncError> {
+        let endpoint = self.ruleset_endpoint(id);
+        let fail = |err: String| {
+            RepoSyncError::Write(format!("failed to update ruleset '{}': {err}", spec.name))
+        };
+        let live = self
+            .runner
+            .rest_get(&endpoint)
+            .map_err(|err| fail(err.to_string()))?;
+        let live: serde_json::Value =
+            serde_json::from_str(&live).map_err(|err| fail(err.to_string()))?;
+        let payload = ruleset::update_payload(&live, spec).to_string();
+        self.runner
+            .rest_put(&endpoint, &payload)
+            .map_err(|err| fail(err.to_string()))?;
+        Ok(())
+    }
+
+    fn delete_ruleset(&self, id: u64, name: &str) -> Result<(), RepoSyncError> {
+        self.runner
+            .rest_delete(&self.ruleset_endpoint(id))
+            .map_err(|err| {
+                RepoSyncError::Write(format!("failed to delete ruleset '{name}': {err}"))
+            })?;
+        Ok(())
+    }
+
     fn create_label(&self, label: &RepoLabel) -> Result<(), RepoSyncError> {
         let endpoint = self.repo_endpoint("labels");
         let payload = serde_json::to_string(&LabelPayload::from(label)).map_err(|error| {
