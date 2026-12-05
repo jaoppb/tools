@@ -13,7 +13,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 ### Changed
 
 - The Lefthook `pre-push` hook no longer runs `just issues-check`, so a push is not refused over issue-tracker state its commits do not touch; it runs `just check` only, and the `Audit Issue Workflow Rules` CI job keeps auditing the open issues (#140, #153)
-- `tools actions check` quotes the trailing comment of a SHA that is not a `# vX` version (for example `# pinned v4`) in the `pin-format` and `sha-matches-comment` findings, instead of reporting a missing comment (#125, #PR)
+- `tools actions check` quotes the trailing comment of a SHA that is not a `# vX` version (for example `# pinned v4`) in the `pin-format` and `sha-matches-comment` findings, instead of reporting a missing comment (#125, #156)
 
 ### Fixed
 
