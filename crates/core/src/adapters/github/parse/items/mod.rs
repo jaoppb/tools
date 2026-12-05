@@ -84,9 +84,11 @@ fn card_of(item: &Item, target: &Target, statuses: &Statuses) -> Result<Option<C
 fn standing_of(item: &Item, content: &Content, statuses: &Statuses) -> Result<Standing, GhError> {
     let status = match item.field_values.select("Status") {
         None => statuses.default_status().clone(),
-        Some(name) => statuses.parse(name).map_err(|_| GhError::UnknownStatus {
-            name: name.to_owned(),
-        })?,
+        Some(name) => statuses
+            .from_column(name)
+            .map_err(|_| GhError::UnknownStatus {
+                name: name.to_owned(),
+            })?,
     };
     Ok(Standing::new(
         status,

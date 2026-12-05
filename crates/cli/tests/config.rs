@@ -133,12 +133,29 @@ fn migrate_writes_the_file_and_dry_run_does_not() {
 }
 
 #[test]
-fn migrate_refuses_a_rename_with_exit_one_and_writes_nothing() {
-    let original = format!("{HEAD}[github.project.status_mapping]\n'To do' = 'Backlog'\n");
+fn migrate_turns_a_rename_into_a_column_alias() {
+    let original = format!(
+        "{HEAD}[workflow]\nextends = \"builtin:tools\"\n[github.project.status_mapping]\n'To do' = 'Backlog'\n"
+    );
     let path = file("rename", &original);
+    let (_, code) = go(&["migrate"], &path);
+    assert_eq!(code, 0);
+    let text = std::fs::read_to_string(&path).expect("read");
+    assert!(
+        text.contains("{ name = \"Backlog\", column = \"To do\" }"),
+        "{text}"
+    );
+    assert!(!text.contains("status_mapping"));
+    assert_eq!(go(&["check"], &path).1, 0);
+}
+
+#[test]
+fn migrate_refuses_a_rename_it_cannot_alias_and_writes_nothing() {
+    let original = format!("{HEAD}[github.project.status_mapping]\n'To do' = 'Backlog'\n");
+    let path = file("norename", &original);
     let (text, code) = go(&["migrate"], &path);
     assert_eq!(code, 1);
-    assert!(text.contains("#88"));
+    assert!(text.contains("nothing was written"));
     assert_eq!(std::fs::read_to_string(&path).expect("read"), original);
 }
 

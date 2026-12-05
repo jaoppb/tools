@@ -63,7 +63,9 @@ fn check(path: &std::path::Path, contents: &str) -> Result<Exit, Exit> {
 fn migrate(arguments: &Arguments, path: &std::path::Path, contents: &str) -> Result<Exit, Exit> {
     let migration = match migrate::migrate(contents) {
         Ok(migration) => migration,
-        Err(refusal @ MigrateError::Rename(_)) => return Ok(Exit::new(refusal.to_string(), 1)),
+        Err(refusal @ MigrateError::Unaliasable(_)) => {
+            return Ok(Exit::new(refusal.to_string(), 1));
+        }
         Err(error) => return Err(Exit::failed(error)),
     };
     if !migration.changed() {

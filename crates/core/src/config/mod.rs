@@ -361,7 +361,7 @@ pub enum ConfigError {
     },
     /// The removed `[github.project.status_mapping]` is still set.
     #[error(
-        "{path}: [github.project.status_mapping] was removed; board columns must equal [workflow].statuses. Run `tools config migrate` to rewrite the file"
+        "{path}: [github.project.status_mapping] was removed; a renamed board column is a `column` alias in [workflow].statuses. Run `tools config migrate` to rewrite the file"
     )]
     RemovedStatusMapping {
         /// File path.

@@ -32,7 +32,7 @@ pub enum GhError {
     },
     /// The Project has a Status this tool does not know.
     #[error(
-        "the Project has a Status named {name} that the workflow does not declare; list it in `statuses` under [workflow] or rename the column"
+        "the Project has a Status column named {name} that the workflow does not declare; list it in `statuses` under [workflow] (as a name, or as `{{ name = \"...\", column = \"{name}\" }}` for a status of another name) or rename the column"
     )]
     UnknownStatus {
         /// The unknown Status name.
@@ -40,11 +40,13 @@ pub enum GhError {
     },
     /// The Project's Status field lacks an option the tool must set.
     #[error(
-        "the Project has no Status option named '{name}'; the workflow's statuses must match the board columns"
+        "the Project has no Status option named '{name}' for the workflow status '{status}'; each status needs a board column of its name or its `column` alias"
     )]
     NoStatusOption {
-        /// The missing option name.
+        /// The missing option (board column) name.
         name: String,
+        /// The workflow status that needed it.
+        status: String,
     },
     /// The issue is not an item of the Project.
     #[error("issue {number} is not an item of the Project")]
