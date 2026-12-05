@@ -12,7 +12,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Changed
 
-- The Lefthook `pre-push` hook no longer runs `just issues-check`, so a push is not refused over issue-tracker state its commits do not touch; it runs `just check` only, and the `Audit Issue Workflow Rules` CI job keeps auditing the open issues (#140, #148)
+- The Lefthook `pre-push` hook no longer runs `just issues-check`, so a push is not refused over issue-tracker state its commits do not touch; it runs `just check` only, and the `Audit Issue Workflow Rules` CI job keeps auditing the open issues (#140, #153)
 
 ### Fixed
 
