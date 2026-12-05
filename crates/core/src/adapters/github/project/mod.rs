@@ -142,6 +142,36 @@ impl ProjectState for GhProject {
                 reason: error.to_string(),
             })
     }
+
+    fn set_labels(&mut self, number: IssueNumber, labels: &[String]) -> Result<(), SyncError> {
+        self.put_labels(&number, labels)
+            .map_err(|error| SyncError::Labels {
+                number,
+                reason: error.to_string(),
+            })
+    }
+}
+
+impl GhProject {
+    /// `PUT repos/<owner>/<repo>/issues/<n>/labels` with the whole set, in the
+    /// repository the issue lives in.
+    fn put_labels(&self, number: &IssueNumber, labels: &[String]) -> Result<(), GhError> {
+        let repo = number.repo();
+        let owner = if repo.owner().is_empty() {
+            self.target.owner()
+        } else {
+            repo.owner()
+        };
+        let name = if repo.name().is_empty() {
+            self.target.primary_repo()
+        } else {
+            repo.name()
+        };
+        let endpoint = format!("repos/{owner}/{name}/issues/{}/labels", number.value());
+        let body = serde_json::json!({ "labels": labels }).to_string();
+        self.runner.rest_put(&endpoint, &body)?;
+        Ok(())
+    }
 }
 
 impl ParentResolver for GhProject {

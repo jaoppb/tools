@@ -55,6 +55,11 @@ impl LabelsConfig {
         &self.migrations
     }
 
+    /// The names of the declared `items`.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|item| item.name.as_str())
+    }
+
     /// The docs whose label block is checked; empty means no doc is checked.
     #[must_use]
     pub fn docs(&self) -> &[String] {

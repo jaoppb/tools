@@ -63,6 +63,14 @@ impl ProjectState for MemoryProject {
         self.snapshot = self.snapshot.clone().with_status(&number, status);
         Ok(())
     }
+
+    fn set_labels(&mut self, number: IssueNumber, labels: &[String]) -> Result<(), SyncError> {
+        self.refuses(&number)
+            .then_some(())
+            .map_or_else(|| Ok(()), |()| Err(refusal(number.clone())))?;
+        self.snapshot = self.snapshot.clone().with_labels(&number, labels);
+        Ok(())
+    }
 }
 
 fn refusal(number: IssueNumber) -> SyncError {
