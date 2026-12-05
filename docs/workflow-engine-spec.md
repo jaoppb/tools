@@ -1,6 +1,6 @@
 # Workflow engine: config-driven rules, no cosmo assumptions
 
-Status: spike #54 done; the engine core, `[workflow]` config and presets landed in #56 (`crates/core/src/workflow/`, no feature gate); `tools project check|sync` runs on the engine since #57. Findings below. Target milestone: `v0.3.0` (spike + project-sync), `v0.4.0` (issues-check).
+Status: spike #54 done; the engine core, `[workflow]` config and presets landed in #56 (`crates/core/src/workflow/`, no feature gate); `tools project check|sync` runs on the engine since #57, `tools issues check` on its `[[workflow.audit]]` rules since #59. Findings below. Target milestone: `v0.3.0` (spike + project-sync), `v0.4.0` (issues-check).
 
 ## Problem
 
@@ -15,9 +15,9 @@ Status: spike #54 done; the engine core, `[workflow]` config and presets landed 
 | ~~5-state `Status` enum + aliases~~ done in #57: `StatusName`/`Statuses` value objects, `status_mapping` no longer read | `domain/issue/mod.rs:74-130`, `status_mapping.rs:10` |
 | ~~State machine and reasons~~ done in #57: `domain/target` and `domain/plan` deleted | `domain/target/mod.rs`, `domain/plan/mod.rs:32-68` |
 | Project field names `Status`/`Priority`/`Effort` (read by name) | `parse/items/mod.rs`, `query/status_field.graphql:4`; the default status is now `[workflow].default` (#57) |
-| Ready gate `Effort <= 8`, "split the story" | `domain/facts/mod.rs:~145,~187` |
-| Release = `v<N>.<N>.<N>` regardless of `milestone_format` | `domain/audit/release/mod.rs:5-41`, `rules/release/mod.rs` |
-| Violation text (`v0.1.0`, `type:`, `epic`, "AGENTS.md section 10") | `domain/audit/violation/mod.rs:143-221` |
+| ~~Ready gate `Effort <= 8`, "split the story"~~ done in #59: `params.effort_limit` and the `builtin:cosmo` gap rules; `Missing` deleted | `domain/facts/mod.rs:~145,~187` |
+| ~~Release = `v<N>.<N>.<N>` regardless of `milestone_format`~~ done in #59: the `release()` helpers and `params.milestone_format` | `domain/audit/release/mod.rs:5-41`, `rules/release/mod.rs` |
+| ~~Violation text (`v0.1.0`, `type:`, `epic`, "AGENTS.md section 10")~~ done in #59: preset `message`s; `domain/audit/{rules,violation,release}` deleted | `domain/audit/violation/mod.rs:143-221` |
 | Legacy label migrations (bug→type:fix, …) always merged | `domain/repo/label.rs:46-66` |
 | ~~`CANONICAL_TYPES` for `--default-type`~~ flags removed in #62 | `domain/issue/mod.rs`, `crates/cli/src/issues/cli.rs` |
 | ~~`Target::cosmo()` (`jaoppb/cosmo`, project 4)~~ done in #60 | `adapters/github/target/mod.rs:67-71` + behaviour tests |
@@ -101,6 +101,14 @@ message = 'exactly one "type:" label is required'
 - **Panic containment (#92).** `cel` still has `panic!` sites, so every fact and `when` runs through `workflow::contain` (`catch_unwind`, `AssertUnwindSafe`: an execution only reads the program and the root context, and binds into a child scope). A panic freezes that issue with `Violation::Panic { origin, message }`; the rule trace keeps `RuleResult::Error`, shown `ERROR`. A panic hook installed once stays silent only while the current thread contains, so every other panic still prints.
 - **Param shape follows the preset (#92).** A local param the preset also ships keeps the preset value's TOML kind (string, integer, float, boolean, list; integer and float differ) and, for a non-empty preset list of one kind, elements of that kind; an empty list is accepted. A mismatch is `LoadError::ParamType` at the local value's line and column, naming both shapes. Params the preset does not ship are not typed. `tools config check` reports a single value where the preset has a list of its kind as pending and `migrate` wraps it; any other mismatch is the load error (`check` exits 2).
 
+- **Audit rules (#59).** `[[workflow.audit]]` has `id`, `when`, `message` and an optional `each`; local rules run first, preset rules are appended, a local `id` shadows the preset's (status and audit ids are separate namespaces, each unique). Unlike status rules, **every** audit rule runs and each one that fires is a finding. `tools issues check` prints `<ref> <id>: <message>`, sorted by issue, then rule order, then `each` order, with the `N violations` footer; it exits 1 on any finding or frozen issue. `--explain <issue>` (`57` or `repo#57`) prints the facts and every audit rule (`FIRED`/`no`/`ERROR`/`not reached`, the rendered message) and exits 0; the status trace stays in `project check --explain`.
+- **Message templates (#59).** `message` is text with `{cel}` holes; `{{` and `}}` are literal braces; a hole may nest braces (a map literal) and quoted strings. Every hole compiles and is name-checked at load, its error located at the message. A hole renders a string as is, an int, float or bool plainly, `null` as `null`, a list joined with `, `.
+- **`each` (#59).** A CEL list; the rule is evaluated once per element bound as `it` (in `when` and the message), each match is its own finding. `it` without `each` is an unknown name at load, and `it` is a reserved fact name. A non-list `each` freezes the issue. `--explain` shows one result per element, named by its `ref` (`blocks-earlier-release[#10]`).
+- **Audit run model (#59).** One engine pass over every issue of the target repositories, open and closed: structure (labels, milestone, parent, blockers) from the issue, status, fields and pull requests from its card when the Project has one; a blocker the issues do not hold counts as open. Missing parents are fetched with the same `ParentResolver` as project sync (`GhProject`, which needs no Project), so a closed parent in another repository is now caught where the old audit skipped a parent outside the tree. Facts and status rules run as in project sync (`parent.next`), then the audit rules. A frozen issue (cycle, unreadable parent, eval error in a fact, a `when`, an `each` or a hole) has no findings and prints `<ref> frozen: <cause>`, which counts.
+- **Gap delivery (#59).** Triage gaps are audit rules: `builtin:cosmo` ships `no-priority` (open cards), `no-effort` and `effort-over-limit` (open non-epic cards). They are plain findings (no severity levels). `builtin:tools` ships none. `project check` still prints no gaps.
+- **Preset audit rules (#59).** Both presets ship `not-one-type`, `no-area` (open and closed issues), `no-milestone`, `unreadable-milestone` (format `semver`), `invalid-milestone-format` (a regex format), `blocks-earlier-release` and `blocked-by-cycle` (filed under the cycle's lowest member); `builtin:cosmo` adds `no-parent`, `closed-parent`, `parent-earlier-release`, `not-in-project` and the gaps. The ids are the old `Rule` names, so the old behaviour tests (`tests/behaviour/audit_rules/`) pass unchanged against `builtin:cosmo` as the oracle, except a parent outside the tree, which now freezes instead of being skipped. `params.milestone_format` (`"semver"` default, `"any"`, or a regex) replaces `MilestoneFormat`.
+- **`[github.issues.rules]` removed (#59).** A hard load error naming `tools config migrate`, like `status_mapping`. `migrate` derives `[workflow]` as in #58 when the file has none, then writes, for every toggle that was `false`, a local `when = 'false'` shadow of each preset audit rule that toggle switched (`labels`, `milestone`, `parent`/`require_parent`, `release`, `cycle`, `membership`, and `priority`/`effort` for the cosmo gaps) when the preset ships it, and removes the table (and an empty `[github.issues]`). `--no-parent` and `--no-membership` are removed. Without a `[workflow]` block (or without `tools.toml`) `issues check` exits 2 naming what to add, like `project check|sync`.
+
 ## Changelog: what moves under the strict `builtin:cosmo` gate (v0.3.0)
 
 The release notes live in [CHANGELOG.md](../CHANGELOG.md) (`[Unreleased]`, then `v0.3.0`) and the adopter steps in [the v0.3.0 migration guide](migrations/v0.3.0.md#strict-builtincosmo-gate-57); this spec keeps the design, not the changes.
@@ -109,17 +117,17 @@ The release notes live in [CHANGELOG.md](../CHANGELOG.md) (`[Unreleased]`, then 
 
 ## Non-goals (v0.3.0)
 
-- Audit rules in CEL (`[[workflow.audit]]`) — increment 2.
+- ~~Audit rules in CEL (`[[workflow.audit]]`) — increment 2.~~ Done in #59.
 - Editing or creating Project fields; the engine reads fields, it does not provision them.
 - Turing-complete or user-extensible functions in CEL; the helper set is fixed per schema version.
 - Generating issue templates and docs from `tools.toml` — separate issue, not blocked on the engine.
 - Removing or disabling individual preset rules.
-- **Gaps** (`needs triage: no Priority`, `split the story`): not in the status rules; the prototype compares destinations only. Follow-up: audit-style rules or a per-rule gap list.
+- **Gaps** (`needs triage: no Priority`, `split the story`): not in the status rules; the prototype compares destinations only. Resolved in #59: they are `builtin:cosmo` audit rules.
 
 ## Open questions
 
 - **`extends` from a file/URL** (`extends = "./workflow.toml"`, `"github:org/repo/path"`) for org-wide policies. Deferred; builtin-only in v0.3.0.
-- **Gap delivery.** Where triage gaps live once status rules own the gate (see non-goals). Decide in the audit design.
+- ~~**Gap delivery.**~~ Resolved in #59: audit rules (see Decisions).
 - Resolved in the grill: schema versioning, plan reasons, missing fields (see Decisions).
 
 ## Findings (spike #54)
@@ -176,22 +184,30 @@ Not reproduced, by decision: plan reason text (the firing rule id replaces it) a
 
 ### Fact schema v1
 
-Every expression sees `issue`, `params`, `repo`, the derived facts by name, and the helper `fold(s)`.
+Every expression sees `issue`, `params`, `repo`, the derived facts by name, and the helpers `fold(s)`, `release(s)` and `release_after(a, b)`; an audit rule with `each` also sees `it`.
 
 | Name | Type | Notes |
 |------|------|-------|
 | `issue.number` | int | |
+| `issue.ref` | string | the issue as printed: `#10`, or `app#10` with a repository (#59) |
+| `issue.in_project` | bool or null | whether it is a Project card; `null` without a Project to ask or for a parent read on its own (#59) |
 | `issue.state` | `"open"` / `"closed"` | not-planned counts as closed |
 | `issue.status` | string | board column; the workflow `default` when the issue is not a card |
 | `issue.labels` | list of string | raw names |
 | `issue.milestone` | string or null | title |
 | `issue.fields` | map | only fields that are set; `has(issue.fields.X)` guards |
-| `issue.blockers` | list of `{number, state}` | cross-repo blockers as the adapter reads them |
+| `issue.blockers` | list of `{number, ref, state, milestone}` | cross-repo blockers as the adapter reads them; `number` is the printed form, `milestone` is `null` for a blocker outside the evaluated set (#59) |
+| `issue.blocking` | list of `{number, ref, state, milestone}` | the issues of the evaluated set this one blocks, in issue order (#59) |
+| `issue.blocker_cycle` | list of string | the refs of the open blocked-by cycle the issue is on, lowest first; `[]` when none. A closed issue or one outside the set ends a chain (#59) |
 | `issue.prs` | list of `{number, repo}` | the open pull requests that close the issue; `closed_by_open_pr` is gone (#57) |
 | `issue.parent` | null or the parent's `issue` map | plus `next` and the parent's derived facts; recursive up the chain |
 | `params.*` | scalar or list | opaque |
 | `repo` | string | repository name |
 | `fold(s)` | function | lowercase + ascii-fold |
+| `release(s)` | function | `[major, minor, patch]` of a title such as `v0.1.0` (`v1` is `[1, 0, 0]`), `null` otherwise (#59) |
+| `release_after(a, b)` | function | both are releases and `a` is later (#59) |
+| `s.matches(re)` | function | cel's regex match, enabled for `milestone_format` patterns (#59) |
+| `it` | any | the element of an audit rule's `each`, only there (#59) |
 
 `issue.next` exists only on a parent (the child's own `next` is the result being computed). Facts compile against these roots plus each other.
 
@@ -219,7 +235,7 @@ Spike / engine (`area:core`, `v0.3.0` unless noted):
 2. #56 feat: `[workflow]` config in `tools.toml`, `[workflow.params]`, both presets, location-bearing load errors, AST-based reference analysis, feature gate removed, `ParentResolver` contract. Done by this issue.
 3. ~~#57~~ feat, done: project-sync driven by the engine: a `ParentResolver` backed by the GitHub adapter (cross-repo, parent chain only; every `ResolveError` freezes the child), `--explain <issue>` printing `Explain`, `Violation` reporting, Project statuses as strings instead of the `Status` enum. Decide what moves with the new strict gate (changelog).
 4. ~~#58~~ feat, done: config migration for `[github.issues.rules]` and `status_mapping`; map `priority`/`effort` toggles to the strict gate and `area_prefixes` to `params.area_prefix` (the toggles-off case needs a documented override or a rule shadow). Removes the old keys.
-5. #59 feat (`v0.4.0`): issues-check driven by `[[workflow.audit]]`; decide where triage gaps live; delete `domain/audit/rules`, violation text, `Status` enum, `domain/plan` reasons.
+5. ~~#59~~ feat (`v0.4.0`), done: issues-check driven by `[[workflow.audit]]`; triage gaps are cosmo audit rules; `domain/audit/{rules,violation,release}`, `Survey`, `RulesConfig` and `MilestoneFormat` deleted (`Status` enum and `domain/plan` went in #57).
 
 Independent of the engine:
 6. #60 chore: remove `Target::cosmo()`, "Cosmo" wording, dead `references`/`text` flags and `domain/audit/text`.
