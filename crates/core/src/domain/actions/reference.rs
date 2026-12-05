@@ -77,6 +77,9 @@ pub enum Pin {
         sha: String,
         /// The major of the comment.
         comment: Option<Major>,
+        /// The whole trailing comment (without the `#`), when there is one: it says what was
+        /// found when `comment` is `None`.
+        found: Option<String>,
     },
     /// Any other ref, such as a branch: it has no major.
     Mutable(String),
@@ -111,6 +114,17 @@ impl Reference {
             Pin::Mutable(_) => None,
         }
     }
+
+    /// Why a SHA claims no major, for reports: it has no comment, or its comment is not `# vX`.
+    #[must_use]
+    pub fn comment_problem(&self) -> String {
+        match &self.pin {
+            Pin::Sha {
+                found: Some(found), ..
+            } => format!("has the comment `# {found}`, which is not a version (expected `# vX`)"),
+            _ => "has no `# vX` comment".to_owned(),
+        }
+    }
 }
 
 /// The references of one workflow file; local (`./`) and `docker://` uses have no version.
@@ -136,6 +150,7 @@ fn parse_line(file: &str, line: usize, text: &str) -> Option<Reference> {
     let (path, pinned) = target.split_once('@')?;
     let mut segments = path.split('/');
     let (owner, name) = (segments.next()?, segments.next()?);
+    let found = Some(comment.trim()).filter(|text| !text.is_empty());
     let comment = comment.split_whitespace().next().and_then(Major::parse);
     Some(Reference {
         file: file.to_owned(),
@@ -144,15 +159,16 @@ fn parse_line(file: &str, line: usize, text: &str) -> Option<Reference> {
             owner: owner.to_owned(),
             name: name.to_owned(),
         },
-        pin: classify(pinned, comment),
+        pin: classify(pinned, comment, found),
     })
 }
 
-fn classify(pinned: &str, comment: Option<Major>) -> Pin {
+fn classify(pinned: &str, comment: Option<Major>, found: Option<&str>) -> Pin {
     if pinned.len() == 40 && pinned.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Pin::Sha {
             sha: pinned.to_ascii_lowercase(),
             comment,
+            found: found.map(str::to_owned),
         };
     }
     // A bare number (`2024`, a short SHA) is more likely a branch than a version.

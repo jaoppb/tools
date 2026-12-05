@@ -169,9 +169,15 @@ pub fn judge_static(rules: &Rules, reference: &Reference) -> Vec<Finding> {
                 PinFormat::ShaWithComment => "a full commit SHA with a trailing `# vX` comment",
                 PinFormat::Tag => "a version tag (`@vX`)",
             };
+            let detail = match &reference.pin {
+                Pin::Sha { comment: None, .. } => {
+                    format!(" ({repo} {})", reference.comment_problem())
+                }
+                _ => String::new(),
+            };
             findings.push(finding(
                 "pin-format",
-                format!("{repo} must be pinned to {want}"),
+                format!("{repo} must be pinned to {want}{detail}"),
             ));
         }
     }
@@ -228,7 +234,7 @@ fn latest_major(reference: &Reference, versions: &Versions) -> Option<Finding> {
 }
 
 fn sha_matches_comment(reference: &Reference, versions: &Versions) -> Option<Finding> {
-    let Pin::Sha { sha, comment } = &reference.pin else {
+    let Pin::Sha { sha, comment, .. } = &reference.pin else {
         return None;
     };
     let repo = &reference.repo;
@@ -239,7 +245,8 @@ fn sha_matches_comment(reference: &Reference, versions: &Versions) -> Option<Fin
     };
     let Some(comment) = comment else {
         return Some(finding(format!(
-            "{repo}@{sha} has no `# vX` comment to check"
+            "{repo}@{sha} {}, so there is nothing to check",
+            reference.comment_problem()
         )));
     };
     let majors = versions.majors_of(sha);
