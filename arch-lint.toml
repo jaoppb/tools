@@ -87,7 +87,7 @@ severity = "error"
 
 [[restrict-use]]
 name = "release-isolation"
-files = ["crates/cli/src/release/**", "crates/cli/tests/release.rs"]
+files = ["crates/cli/src/release/**", "crates/cli/tests/release.rs", "crates/cli/tests/release_tag.rs"]
 deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**"]
 message = "the release group must not depend on the other groups"
 severity = "error"

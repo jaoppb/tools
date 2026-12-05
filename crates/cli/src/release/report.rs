@@ -35,6 +35,12 @@ impl Reporter {
         Self { github, output }
     }
 
+    /// Whether this run is inside GitHub Actions.
+    #[must_use]
+    pub const fn in_github_actions(&self) -> bool {
+        self.github
+    }
+
     /// An informational message.
     #[must_use]
     pub fn notice(&self, message: &str) -> String {

@@ -52,15 +52,16 @@ impl Release {
         format!("{}{}", self.tag_prefix, version.as_str())
     }
 
-    /// Whether `tag` is the release tag of `version`, a plain `X.Y.Z` release version.
+    /// Whether `tag` is the release tag of `version`, a release version (see
+    /// [`Version::release`]).
     ///
     /// # Errors
     ///
-    /// Returns [`TagMismatch::NotPlain`] when the version is not a plain release version (it is
+    /// Returns [`TagMismatch::NotTaggable`] when the version is not a release version (it is
     /// never tagged), and [`TagMismatch::Differs`] when `tag` is not its tag.
     pub fn check_tag(&self, version: &Version, tag: &str) -> Result<(), TagMismatch> {
-        if !version.is_plain() {
-            return Err(TagMismatch::NotPlain);
+        if !version.is_taggable() {
+            return Err(TagMismatch::NotTaggable);
         }
         let expected = self.tag_for(version);
         if tag == expected {
@@ -69,13 +70,105 @@ impl Release {
             Err(TagMismatch::Differs { expected })
         }
     }
+
+    /// The release version a tag names: `tag` is the prefix followed by a release version;
+    /// `None` for any other tag.
+    #[must_use]
+    pub fn version_of_tag(&self, tag: &str) -> Option<Version> {
+        let version = Version::new(tag.strip_prefix(&self.tag_prefix)?);
+        version.is_taggable().then_some(version)
+    }
+
+    /// What `tools release tag push <before> <after>` does with a push: tag `after` only when
+    /// the push changed the version, never when the tag already exists on the remote.
+    ///
+    /// `after` is the version at the pushed head (`None`: the manifest has none), `before` the
+    /// version at the commit before the push. `existing` looks up the commit a tag points at on
+    /// the remote; it is called once, only when the outcome depends on it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of `existing`.
+    pub fn decide_push<E>(
+        &self,
+        before: &Before,
+        after: Option<&Version>,
+        existing: impl FnOnce(&str) -> Result<Option<String>, E>,
+    ) -> Result<PushOutcome, E> {
+        let Some(version) = after else {
+            return Ok(PushOutcome::NoVersion);
+        };
+        let tag = self.tag_for(version);
+        let Before::Known(previous) = before else {
+            return Ok(PushOutcome::CannotCompare { tag });
+        };
+        let existing = existing(&tag)?;
+        if previous.as_ref() == Some(version) {
+            return Ok(PushOutcome::Unchanged {
+                tag_exists: existing.is_some(),
+                tag,
+            });
+        }
+        let Some(release) = version.release() else {
+            return Ok(PushOutcome::NotTaggable);
+        };
+        if existing.is_some() {
+            return Ok(PushOutcome::AlreadyTagged { tag });
+        }
+        Ok(PushOutcome::Tag {
+            tag,
+            prerelease: release.is_prerelease(),
+        })
+    }
+}
+
+/// The commit before a push, as `tools release tag push` sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Before {
+    /// No commit to compare with: a new branch (all-zero SHA) or rewritten history.
+    Unknown,
+    /// The commit exists; its version, `None` when its manifest has none.
+    Known(Option<Version>),
+}
+
+/// What a push to the release branch leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushOutcome {
+    /// The pushed head has no version: nothing to tag.
+    NoVersion,
+    /// The push cannot be compared with what came before, so it is never tagged.
+    CannotCompare {
+        /// The tag the head's version maps to.
+        tag: String,
+    },
+    /// The push did not change the version.
+    Unchanged {
+        /// The tag the version maps to.
+        tag: String,
+        /// Whether the remote has that tag.
+        tag_exists: bool,
+    },
+    /// The version changed to one that is never tagged.
+    NotTaggable,
+    /// The version changed, but its tag exists already; it is never moved.
+    AlreadyTagged {
+        /// The existing tag.
+        tag: String,
+    },
+    /// Create the tag at the pushed head and release it.
+    Tag {
+        /// The tag to create.
+        tag: String,
+        /// Whether it is a release candidate, released as a pre-release.
+        prerelease: bool,
+    },
 }
 
 /// Why a tag is not the release tag of a version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TagMismatch {
-    /// The version is not a plain `X.Y.Z` release version, so no tag is its release tag.
-    NotPlain,
+    /// The version is not a release version, so no tag is its release tag.
+    NotTaggable,
     /// The version is released under another tag.
     Differs {
         /// The tag the version is released under.
@@ -100,15 +193,84 @@ impl Version {
         &self.0
     }
 
-    /// Whether this is a plain release version: `X.Y.Z` with decimal numbers and nothing
-    /// else (no pre-release or build suffix). Only plain versions are tagged.
+    /// The release version this is, `None` when it is not one and so is never tagged.
+    ///
+    /// A release version is `X.Y.Z` (a final release) or `X.Y.Z-rc.N` (a release candidate,
+    /// released as a pre-release): `X`, `Y` and `Z` are decimal numbers and `N` is a decimal
+    /// number of at least 1 without a leading zero. Any other pre-release (`-beta.1`, `-rc1`,
+    /// `-rc.0`) or build metadata (`+build`) is not a release version.
     #[must_use]
-    pub fn is_plain(&self) -> bool {
-        let parts: Vec<&str> = self.0.split('.').collect();
-        parts.len() == 3
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    pub fn release(&self) -> Option<ReleaseVersion> {
+        let (core, rc) = match self.0.split_once('-') {
+            Some((core, suffix)) => (core, Some(candidate(suffix)?)),
+            None => (self.0.as_str(), None),
+        };
+        let mut parts = core.split('.').map(decimal);
+        let (Some(major), Some(minor), Some(patch), None) =
+            (parts.next()?, parts.next()?, parts.next()?, parts.next())
+        else {
+            return None;
+        };
+        Some(ReleaseVersion {
+            major,
+            minor,
+            patch,
+            rc,
+        })
+    }
+
+    /// Whether this is a release version (see [`Version::release`]), the only versions tagged.
+    #[must_use]
+    pub fn is_taggable(&self) -> bool {
+        self.release().is_some()
+    }
+}
+
+/// A decimal number made of ASCII digits only.
+fn decimal(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The `N` of an `rc.N` pre-release suffix: at least 1, without a leading zero.
+fn candidate(suffix: &str) -> Option<u64> {
+    let number = suffix.strip_prefix("rc.")?;
+    if number.starts_with('0') {
+        return None;
+    }
+    decimal(number)
+}
+
+/// A version that is tagged and released: `X.Y.Z` or the release candidate `X.Y.Z-rc.N`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReleaseVersion {
+    /// `X`.
+    pub major: u64,
+    /// `Y`.
+    pub minor: u64,
+    /// `Z`.
+    pub patch: u64,
+    /// `N` of a release candidate `X.Y.Z-rc.N`, `None` for a final release.
+    pub rc: Option<u64>,
+}
+
+impl ReleaseVersion {
+    /// Whether this is a release candidate, released as a pre-release.
+    #[must_use]
+    pub const fn is_prerelease(&self) -> bool {
+        self.rc.is_some()
+    }
+}
+
+impl fmt::Display for ReleaseVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        match self.rc {
+            Some(rc) => write!(f, "-rc.{rc}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -364,12 +526,32 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_version_is_three_decimal_numbers() {
-        for plain in ["0.3.0", "1.20.300", "10.0.0"] {
-            assert!(Version::new(plain).is_plain(), "{plain}");
+    fn a_release_version_is_x_y_z_or_a_release_candidate() {
+        for (text, rc) in [
+            ("0.3.0", None),
+            ("1.20.300", None),
+            ("10.0.0", None),
+            ("0.4.0-rc.1", Some(1)),
+            ("0.4.0-rc.10", Some(10)),
+        ] {
+            let release = Version::new(text).release();
+            assert_eq!(release.map(|release| release.rc), Some(rc), "{text}");
+            assert_eq!(
+                release.map(|release| release.to_string()).as_deref(),
+                Some(text)
+            );
+            assert_eq!(release.is_some_and(|r| r.is_prerelease()), rc.is_some());
         }
         for other in [
-            "0.3.0-rc.1",
+            "0.3.0-rc.0",
+            "0.3.0-rc.01",
+            "0.3.0-rc1",
+            "0.3.0-rc.",
+            "0.3.0-rc.1.2",
+            "0.3.0-rc.1+b",
+            "0.3.0-beta.1",
+            "0.3.0-alpha.1",
+            "0.3.0-",
             "0.3",
             "0.3.0.1",
             "v0.3.0",
@@ -377,8 +559,10 @@ mod tests {
             "a.b.c",
             "",
             "1..2",
+            "-rc.1",
+            "99999999999999999999.0.0",
         ] {
-            assert!(!Version::new(other).is_plain(), "{other}");
+            assert!(!Version::new(other).is_taggable(), "{other}");
         }
     }
 
@@ -395,7 +579,108 @@ mod tests {
         );
         assert_eq!(
             release.check_tag(&Version::new("0.4.0-rc.1"), "v0.4.0-rc.1"),
-            Err(TagMismatch::NotPlain)
+            Ok(())
+        );
+        assert_eq!(
+            release.check_tag(&Version::new("0.4.0-beta.1"), "v0.4.0-beta.1"),
+            Err(TagMismatch::NotTaggable)
+        );
+    }
+
+    #[test]
+    fn a_tag_names_a_version_only_with_the_prefix_and_a_release_version() {
+        let release = cargo();
+        assert_eq!(
+            release.version_of_tag("v0.4.0"),
+            Some(Version::new("0.4.0"))
+        );
+        assert_eq!(
+            release.version_of_tag("v0.4.0-rc.2"),
+            Some(Version::new("0.4.0-rc.2"))
+        );
+        for bad in ["0.4.0", "v0.4", "v0.4.0-beta.1", "w0.4.0", "v", ""] {
+            assert_eq!(release.version_of_tag(bad), None, "{bad}");
+        }
+    }
+
+    fn push(before: &Before, after: Option<&str>, existing: Option<&str>) -> PushOutcome {
+        let after = after.map(Version::new);
+        let mut asked = 0;
+        let outcome = cargo()
+            .decide_push(before, after.as_ref(), |_| {
+                asked += 1;
+                Ok::<_, ()>(existing.map(str::to_owned))
+            })
+            .unwrap();
+        assert!(asked <= 1);
+        outcome
+    }
+
+    fn known(version: &str) -> Before {
+        Before::Known(Some(Version::new(version)))
+    }
+
+    #[test]
+    fn a_push_is_tagged_only_when_it_changes_to_a_release_version_without_a_tag() {
+        let tag = |tag: &str, prerelease| PushOutcome::Tag {
+            tag: tag.into(),
+            prerelease,
+        };
+        assert_eq!(
+            push(&known("0.3.0"), Some("0.4.0"), None),
+            tag("v0.4.0", false)
+        );
+        assert_eq!(
+            push(&known("0.3.0"), Some("0.4.0-rc.1"), None),
+            tag("v0.4.0-rc.1", true)
+        );
+        assert_eq!(
+            push(&known("0.4.0-rc.2"), Some("0.4.0"), None),
+            tag("v0.4.0", false)
+        );
+        assert_eq!(
+            push(&Before::Known(None), Some("0.4.0"), None),
+            tag("v0.4.0", false)
+        );
+        assert_eq!(push(&known("0.3.0"), None, None), PushOutcome::NoVersion);
+        assert_eq!(
+            push(&Before::Unknown, Some("0.4.0"), None),
+            PushOutcome::CannotCompare {
+                tag: "v0.4.0".into()
+            }
+        );
+        assert_eq!(
+            push(&known("0.4.0"), Some("0.4.0"), None),
+            PushOutcome::Unchanged {
+                tag: "v0.4.0".into(),
+                tag_exists: false
+            }
+        );
+        assert_eq!(
+            push(&known("0.3.0"), Some("0.4.0-beta.1"), None),
+            PushOutcome::NotTaggable
+        );
+        assert_eq!(
+            push(&known("0.3.0"), Some("0.4.0"), Some("abc")),
+            PushOutcome::AlreadyTagged {
+                tag: "v0.4.0".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_push_asks_the_remote_only_when_it_can_compare() {
+        let after = Version::new("0.4.0");
+        let failing = |_: &str| Err::<Option<String>, _>("offline");
+        assert_eq!(
+            cargo().decide_push(&Before::Unknown, Some(&after), failing),
+            Ok(PushOutcome::CannotCompare {
+                tag: "v0.4.0".into()
+            })
+        );
+        assert_eq!(
+            cargo().decide_push(&known("0.4.0"), Some(&after), failing),
+            Err("offline")
         );
     }
 

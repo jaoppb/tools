@@ -8,15 +8,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tools::cli::{Invocation, parse};
 
-fn arguments(words: &[&str]) -> tools::release::cli::Arguments {
+fn arguments(words: &[&str]) -> tools::release::cli::CheckArguments {
     let line = ["tools", "release"]
         .into_iter()
         .chain(words.iter().copied())
         .map(str::to_owned);
     match parse(line).expect("parses") {
-        Invocation::Release(arguments) => arguments,
+        Invocation::Release(tools::release::cli::Arguments::Check(arguments)) => arguments,
         #[allow(unreachable_patterns)]
-        _ => unreachable!("a release command line parses to the release group"),
+        _ => unreachable!("a release check command line parses to the check verb"),
     }
 }
 
@@ -197,7 +197,10 @@ fn check_reports_a_tag_missing_on_origin() {
     case.repository(CARGO_RELEASE, (file, &text));
     let run = case.run(&["check"], true);
     assert_eq!(run.code, 0, "{run:?}");
-    assert_eq!(run.output, "version=0.4.0\ntag=v0.4.0\ntag-exists=false\n");
+    assert_eq!(
+        run.output,
+        "version=0.4.0\ntag=v0.4.0\ntag-exists=false\nprerelease=false\n"
+    );
     assert!(
         run.stderr
             .contains("::notice::version 0.4.0 (Cargo.toml: workspace.package.version)"),
@@ -218,7 +221,10 @@ fn check_reports_the_peeled_commit_of_an_annotated_tag() {
     git(&case.work(), &["push", "--quiet", "origin", "v0.4.0"], None);
     let run = case.run(&["check"], true);
     assert_eq!(run.code, 0, "{run:?}");
-    assert!(run.output.ends_with("tag-exists=true\n"), "{run:?}");
+    assert!(
+        run.output.ends_with("tag-exists=true\nprerelease=false\n"),
+        "{run:?}"
+    );
     assert!(
         run.stderr
             .contains(&format!("tag v0.4.0 exists on origin at {commit}")),
@@ -233,7 +239,10 @@ fn a_local_tag_does_not_count() {
     case.repository(CARGO_RELEASE, (file, &text));
     git(&case.work(), &["tag", "v0.4.0"], None);
     let run = case.run(&["check"], true);
-    assert!(run.output.ends_with("tag-exists=false\n"), "{run:?}");
+    assert!(
+        run.output.ends_with("tag-exists=false\nprerelease=false\n"),
+        "{run:?}"
+    );
 }
 
 #[test]
@@ -243,7 +252,10 @@ fn outside_github_actions_outputs_go_to_stdout_and_messages_are_plain() {
     case.repository(CARGO_RELEASE, (file, &text));
     let run = case.run(&["check"], false);
     assert_eq!(run.code, 0, "{run:?}");
-    assert_eq!(run.stdout, "version=0.4.0\ntag=v0.4.0\ntag-exists=false\n");
+    assert_eq!(
+        run.stdout,
+        "version=0.4.0\ntag=v0.4.0\ntag-exists=false\nprerelease=false\n"
+    );
     assert_eq!(
         run.output, "",
         "GITHUB_OUTPUT is ignored outside GitHub Actions"
@@ -269,19 +281,35 @@ fn check_reads_an_npm_manifest_with_a_custom_prefix() {
     assert_eq!(run.code, 0, "{run:?}");
     assert_eq!(
         run.output,
-        "version=2.1.0\ntag=web-v2.1.0\ntag-exists=false\n"
+        "version=2.1.0\ntag=web-v2.1.0\ntag-exists=false\nprerelease=false\n"
     );
 }
 
 #[test]
-fn a_pre_release_version_is_reported_as_never_tagged() {
-    let case = Case::new("pre");
+fn a_release_candidate_is_reported_as_a_pre_release() {
+    let case = Case::new("rc");
     let (file, text) = cargo("0.4.0-rc.1");
     case.repository(CARGO_RELEASE, (file, &text));
     let run = case.run(&["check"], true);
     assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=0.4.0-rc.1\ntag=v0.4.0-rc.1\ntag-exists=false\nprerelease=true\n"
+    );
+    assert!(!run.stderr.contains("never tagged"), "{run:?}");
+}
+
+#[test]
+fn another_pre_release_version_is_reported_as_never_tagged() {
+    let case = Case::new("pre");
+    let (file, text) = cargo("0.4.0-beta.1");
+    case.repository(CARGO_RELEASE, (file, &text));
+    let run = case.run(&["check"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(!run.output.contains("prerelease"), "{run:?}");
     assert!(
-        run.stderr.contains("not a plain release version"),
+        run.stderr
+            .contains("is not a release version (X.Y.Z or X.Y.Z-rc.N): it is never tagged"),
         "{run:?}"
     );
 }
@@ -316,7 +344,10 @@ fn the_tag_flag_checks_offline() {
 
     let matching = case.run(&["check", "--tag", "v0.4.0"], true);
     assert_eq!(matching.code, 0, "{matching:?}");
-    assert_eq!(matching.output, "version=0.4.0\ntag=v0.4.0\n");
+    assert_eq!(
+        matching.output,
+        "version=0.4.0\ntag=v0.4.0\nprerelease=false\n"
+    );
     assert!(
         matching
             .stderr
@@ -339,15 +370,24 @@ fn the_tag_flag_checks_offline() {
 }
 
 #[test]
-fn the_tag_flag_rejects_a_pre_release_version() {
+fn the_tag_flag_accepts_a_release_candidate_and_rejects_other_pre_releases() {
     let case = Case::new("tag-pre");
     let (file, text) = cargo("0.4.0-rc.1");
     case.write(CARGO_RELEASE, (file, &text));
-    let run = case.run(&["check", "--tag", "v0.4.0-rc.1"], false);
+    let run = case.run(&["check", "--tag", "v0.4.0-rc.1"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=0.4.0-rc.1\ntag=v0.4.0-rc.1\nprerelease=true\n"
+    );
+
+    let (file, text) = cargo("0.4.0-beta.1");
+    case.write(CARGO_RELEASE, (file, &text));
+    let run = case.run(&["check", "--tag", "v0.4.0-beta.1"], false);
     assert_eq!(run.code, 1, "{run:?}");
     assert!(
         run.stderr.contains(
-            "error: Cargo.toml has version '0.4.0-rc.1', which is not a plain release version"
+            "error: Cargo.toml has version '0.4.0-beta.1', which is not a release version (X.Y.Z or X.Y.Z-rc.N)"
         ),
         "{run:?}"
     );
