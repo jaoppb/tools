@@ -1,6 +1,9 @@
 //! An in-memory Project and repository issues for tests.
 
-use crate::application::{AuditError, ProjectState, RepositoryIssues, SyncError};
+use crate::application::{
+    ActionsError, ActionsPort, AuditError, ProjectState, RepositoryIssues, SyncError,
+};
+use crate::domain::actions::{RepoId, Versions};
 use crate::domain::{IssueNumber, IssueTree, Snapshot, StatusName};
 use crate::workflow::{ParentResolver, ResolveError, Subject};
 
@@ -113,27 +116,24 @@ fn unreadable(reason: &str) -> AuditError {
 /// Versions held in memory, for tests of the actions audit.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryActions {
-    versions: std::collections::BTreeMap<String, crate::domain::actions::Versions>,
+    versions: std::collections::BTreeMap<RepoId, Versions>,
 }
 
 impl MemoryActions {
-    /// Adds the versions of `repo` (`owner/name`).
+    /// Adds the versions of `repo`.
     #[must_use]
-    pub fn with(mut self, repo: &str, versions: crate::domain::actions::Versions) -> Self {
-        self.versions.insert(repo.to_owned(), versions);
+    pub fn with(mut self, repo: &RepoId, versions: Versions) -> Self {
+        self.versions.insert(repo.clone(), versions);
         self
     }
 }
 
-impl crate::application::ActionsPort for MemoryActions {
-    fn versions(
-        &self,
-        repo: &crate::domain::actions::RepoId,
-    ) -> Result<crate::domain::actions::Versions, crate::application::ActionsError> {
+impl ActionsPort for MemoryActions {
+    fn versions(&self, repo: &RepoId) -> Result<Versions, ActionsError> {
         self.versions
-            .get(&repo.to_string())
+            .get(repo)
             .cloned()
-            .ok_or_else(|| crate::application::ActionsError::Read {
+            .ok_or_else(|| ActionsError::Read {
                 repo: repo.to_string(),
                 reason: "not in memory".to_owned(),
             })
