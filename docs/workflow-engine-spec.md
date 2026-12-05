@@ -115,6 +115,7 @@ message = 'exactly one "type:" label is required'
 - **Gap delivery (#59).** Triage gaps are audit rules: `builtin:cosmo` ships `no-priority` (open cards), `no-effort` and `effort-over-limit` (open non-epic cards). They are plain findings (no severity levels). `builtin:tools` ships none. `project check` still prints no gaps.
 - **Preset audit rules (#59).** Both presets ship `not-one-type`, `no-area` (open and closed issues), `no-milestone`, `unreadable-milestone` (format `semver`), `invalid-milestone-format` (a regex format), `blocks-earlier-release` and `blocked-by-cycle` (filed under the cycle's lowest member); `builtin:cosmo` adds `no-parent`, `closed-parent`, `parent-earlier-release`, `not-in-project` and the gaps. The ids are the old `Rule` names, so the old behaviour tests (`tests/behaviour/audit_rules/`) pass unchanged against `builtin:cosmo` as the oracle, except a parent outside the tree, which now freezes instead of being skipped. `params.milestone_format` (`"semver"` default, `"any"`, or a regex) replaces `MilestoneFormat`.
 - **`[github.issues.rules]` removed (#59).** A hard load error naming `tools config migrate`, like `status_mapping`. `migrate` derives `[workflow]` as in #58 when the file has none, then writes, for every toggle that was `false`, a local `when = 'false'` shadow of each preset audit rule that toggle switched (`labels`, `milestone`, `parent`/`require_parent`, `release`, `cycle`, `membership`, and `priority`/`effort` for the cosmo gaps) when the preset ships it, and removes the table (and an empty `[github.issues]`). `--no-parent` and `--no-membership` are removed. Without a `[workflow]` block (or without `tools.toml`) `issues check` exits 2 naming what to add, like `project check|sync`.
+- **Project settings (#71).** `tools project check|sync` became `tools project cards check|sync`; `tools project settings check|sync` reconciles the declared `[github.project]` (title, linked repositories, fields and options; views and workflows compared only), see [the onboarding guide](multi-repo-onboarding.md#project-settings). At load, a declared `Status` field's options must include every board column of `[workflow].statuses` (the alias when set), and once fields are declared every `issue.fields.<Name>` the compiled workflow reads (`Workflow::field_reads`: facts, status and audit conditions, `each`, message holes) must be declared, with `Priority` a `single_select` and `Effort` a `number`.
 
 ## Changelog: what moves under the strict `builtin:cosmo` gate (v0.3.0)
 
@@ -125,7 +126,7 @@ The release notes live in [CHANGELOG.md](../CHANGELOG.md) (`[Unreleased]`, then 
 ## Non-goals (v0.3.0)
 
 - ~~Audit rules in CEL (`[[workflow.audit]]`) — increment 2.~~ Done in #59.
-- Editing or creating Project fields; the engine reads fields, it does not provision them.
+- ~~Editing or creating Project fields; the engine reads fields, it does not provision them.~~ Lifted in #71: `tools project settings` provisions them; the engine still only reads them.
 - Turing-complete or user-extensible functions in CEL; the helper set is fixed per schema version.
 - Generating issue templates and docs from `tools.toml` — separate issue, not blocked on the engine.
 - Removing or disabling individual preset rules.

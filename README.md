@@ -94,7 +94,7 @@ Exit codes: `0` clean (or `--help`), `1` a `check` found something to fix, `2` t
 ```bash
 tools repo check                 # drift report, writes nothing (exit 1 on drift)
 tools repo sync                  # reconcile everything configured in tools.toml
-tools repo sync --settings       # or --labels, --milestones, --project, --rulesets
+tools repo sync --settings       # or --labels, --milestones, --rulesets
 ```
 
 **`tools config`**: `tools.toml` itself.
@@ -110,11 +110,13 @@ tools issues check --explain 57  # the facts and audit rules behind one issue (`
 tools issues migrate             # rewrite legacy labels (e.g. `bug`, `enhancement`) to the configured taxonomy
 ```
 
-**`tools project`**: GitHub Projects V2 board Status synchronization from issue states, blocked-by relationships, and native sub-issues.
+**`tools project`**: GitHub Projects V2. `cards` moves the board Status from issue states, blocked-by relationships, and native sub-issues; `settings` reconciles the Project itself with `[github.project]`.
 ```bash
-tools project check              # print the planned moves and frozen cards, write nothing (exit 1 when there are any)
-tools project check --explain 57 # the facts and rules behind one issue (`57` or `repo#57`)
-tools project sync               # write the moves
+tools project cards check              # print the planned moves and frozen cards, write nothing (exit 1 when there are any)
+tools project cards check --explain 57 # the facts and rules behind one issue (`57` or `repo#57`)
+tools project cards sync               # write the moves
+tools project settings check           # drift of title, linked repositories, fields, options, views, workflows (exit 1 on drift)
+tools project settings sync            # write title, links, fields and options; exit 1 while a manual step remains
 ```
 
 **`tools actions`**: audit of the `uses:` references in `.github/workflows/`.
@@ -133,7 +135,9 @@ tools release bump minor --issue 90       # open the PR bumping the version (maj
 tools release notes v0.4.0                # the changelog section of a tag, links absolute at the tag
 ```
 
-`tools project` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
+`tools project cards` and `tools issues check` need a `[workflow]` block in `tools.toml` (for example `extends = "builtin:cosmo"`); the board's Status columns must match its `statuses`. See [the workflow engine spec](docs/workflow-engine-spec.md).
+
+`tools project settings` reads `[github.project]`: the `title`, the custom `[[github.project.fields]]` with their `options` (created, renamed and reordered by `sync`; undeclared ones reported per `unmanaged`), and the read-only `[[github.project.views]]` and `[[github.project.workflows]]` (compared; `sync` prints a `manual:` step). The repositories it runs on must be linked to the Project; `sync` links a missing one. When `Status` is declared its options must hold every board column of `[workflow].statuses`, and once fields are declared every `issue.fields.<Name>` the workflow reads must be declared too. The section is documented in [Multi-Repository Organization Onboarding](docs/multi-repo-onboarding.md#project-settings).
 
 During development use `cargo run -q -p tools -- <group> <verb>`, or the `just` recipes below.
 
@@ -344,8 +348,8 @@ Workspace recipes are managed with `just`:
 | `just org-sync` | Synchronizes configuration across an organization | `just org-sync org="my-org"` |
 | **Migration & Releases** | | |
 | `just issues-migrate` | Rewrites legacy labels to the configured taxonomy (writes; `just issues-check` previews) | `just issues-migrate` |
-| `just project-check` | Prints the planned Project Status moves, writes nothing | `just project-check` |
-| `just project-sync` | Writes the planned Project Status moves | `just project-sync` |
+| `just project-check` | Prints the planned Project Status moves, writes nothing (`tools project cards check`) | `just project-check` |
+| `just project-sync` | Writes the planned Project Status moves (`tools project cards sync`) | `just project-sync` |
 | `just bump-version` | Runs `tools release bump`: opens a PR that bumps the version, `Cargo.lock` and `CHANGELOG.md` (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just bump-version patch --issue 90` |
 
 ---
@@ -404,14 +408,14 @@ Alternatively, omit the `check-*` and `sync-project` inputs to install `tools` o
 | `config-path` | _(empty)_ | `tools.toml` passed as `--config` to every command the action runs. Empty means upward search from the working directory. |
 | `check-issues` / `issues-args` | `false` / _(empty)_ | Run `tools issues check` and pass extra arguments. |
 | `check-repo` / `repo-args` | `false` / _(empty)_ | Run `tools repo check` and pass extra arguments. |
-| `check-project` / `project-args` | `false` / _(empty)_ | Run `tools project check` (read-only; fails when moves are pending) and pass extra arguments. |
+| `check-project` / `project-args` | `false` / _(empty)_ | Run `tools project cards check` (read-only; fails when moves are pending) and pass extra arguments. |
 | `check-actions` / `actions-args` | `false` / _(empty)_ | Run `tools actions check` and pass extra arguments. |
-| `sync-project` | `false` | Run `tools project sync` (writes); `project-args` applies to it too. |
+| `sync-project` | `false` | Run `tools project cards sync` (writes); `project-args` applies to it too. |
 | `github-token` | `${{ github.token }}` | Token for release downloads and the tools. |
 
 Release binaries are named `tools-<tag>-<target>`, so `version` must name a release published after this change (earlier tags only carry the old binaries); use `build-from-source` before then. Since v0.3.0 the input names follow the commands: `tools` (the binary list) is gone, `issues-check-args`, `repo-sync-args` and `project-sync-args` became `issues-args`, `repo-args` and `project-args`, and `project-sync-args: '--dry-run'` is now `check-project: 'true'`.
 
-`sync-project` writes. Moving cards in a GitHub Project (v2) needs a personal access token or GitHub App token with project write access passed as `github-token`; the default `github.token` cannot write Projects v2. `tools project` fails when no project number is configured (`[github.project]` in `tools.toml` or `--project`), so leave `check-project` and `sync-project` off in repositories without a project.
+`sync-project` writes. Moving cards in a GitHub Project (v2) needs a personal access token or GitHub App token with project write access passed as `github-token`; the default `github.token` cannot write Projects v2. `tools project cards` fails when no project number is configured (`[github.project]` in `tools.toml` or `--project`), so leave `check-project` and `sync-project` off in repositories without a project.
 
 ```yaml
       - name: Sync Project Status
@@ -447,7 +451,7 @@ The `tools` binary is the flake's default package in [`flake.nix`](flake.nix):
 # Run directly without local installation
 nix run github:jaoppb/tools -- issues check
 nix run github:jaoppb/tools -- repo check
-nix run github:jaoppb/tools -- project check
+nix run github:jaoppb/tools -- project cards check
 
 # Enter development shell with all utilities
 nix develop github:jaoppb/tools

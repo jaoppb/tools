@@ -99,7 +99,7 @@ area_prefix = ["area:"]          # a list; the default, shown for reference
 
 ### The `[workflow]` block
 
-`tools project check|sync` and `tools issues check` need a `[workflow]` block; `extends` picks `builtin:tools` (standalone issues: type, area, milestone, no open blockers) or `builtin:cosmo` (epic/story/task, parent waits, Priority and Effort required). `[workflow.params]` overrides the vocabulary of the preset (`area_prefix` is a list, `milestone_format` is `semver`, `any` or a regular expression) without shadowing a rule. The issue audit runs the `[[workflow.audit]]` rules of the preset and of the file.
+`tools project cards check|sync` and `tools issues check` need a `[workflow]` block; `extends` picks `builtin:tools` (standalone issues: type, area, milestone, no open blockers) or `builtin:cosmo` (epic/story/task, parent waits, Priority and Effort required). `[workflow.params]` overrides the vocabulary of the preset (`area_prefix` is a list, `milestone_format` is `semver`, `any` or a regular expression) without shadowing a rule. The issue audit runs the `[[workflow.audit]]` rules of the preset and of the file.
 
 A `tools.toml` written for an earlier release (`[github.project.status_mapping]`, `[github.issues.rules]`) is converted in place:
 
@@ -110,6 +110,54 @@ tools config migrate             # writes it; comments are kept, a second run ch
 ```
 
 `membership = false` together with `parent = false` selects `builtin:tools`, otherwise `builtin:cosmo`; `area_prefixes` and `milestone_format` become params; with `priority` or `effort` off (the old default) a `triaged` fact is written that keeps the relaxed gate, because `builtin:cosmo` alone requires both. Every toggle that was `false` becomes a `[[workflow.audit]]` shadow with `when = 'false'` for the preset rules it switched (`priority`/`effort` off shadow the `builtin:cosmo` triage gaps), and `[github.issues.rules]` is removed. A `status_mapping` that renames board columns cannot be migrated: rename the columns on the board to the `statuses` names.
+
+### Project settings
+
+A GitHub Project (v2) belongs to the owner, so `[github.project]` is declared once (no `[github.overrides.<repo>]` overlay) and `tools project settings check|sync` reconciles it once per run. `tools project cards check|sync` moves the cards on the same Project.
+
+```toml
+[github.project]
+number = 10                      # required once any other key is set
+title = "Tools"                  # optional; sync renames the Project
+unmanaged = "warn"               # undeclared custom fields and options: ignore, warn (default), error or prune
+deprecated = ["Old field"]       # custom fields sync deletes, with their values on every card
+renames = { "Points" = "Effort" }  # field renames, old name -> declared name
+
+[[github.project.fields]]
+name = "Status"                  # the board columns; options must hold every column of [workflow].statuses
+kind = "single_select"           # text, number, date, single_select, multi_select or iteration
+renames = { "Todo" = "Backlog" } # option renames keep the option id, so cards keep their value
+deprecated = ["Icebox"]          # options sync removes (cleared on every card)
+options = ["Backlog", "Ready", { name = "In progress", color = "yellow", description = "Being worked on" }, "In review", "Done"]
+
+[[github.project.fields]]
+name = "Effort"
+kind = "number"
+
+[[github.project.fields]]
+name = "Sprint"
+kind = "iteration"
+start_date = "2026-01-05"        # optional, with duration (days); the iterations themselves are GitHub's
+duration = 14
+
+[[github.project.views]]         # read-only: compared, never written
+name = "Board"
+layout = "board"                 # board, table or roadmap
+filter = "is:open"               # compared only when declared
+
+[[github.project.workflows]]     # read-only: the built-in workflows, compared by enabled state
+name = "Item closed"
+enabled = true
+```
+
+- **Linked repositories.** The repositories the run targets (`[github.repository]`, `[github].repositories` or `--repo`) must be linked to the Project; `sync` links a missing one. A linked repository outside the targets is a warning and is never unlinked.
+- **Fields and options.** `sync` creates a missing field, renames (through `renames`) and updates a field in place, and writes a select field's whole option list in the declared order, undeclared options kept after the declared ones; an option keeps its id, so the cards keep their value. A declared `color` or `description` is compared; an undeclared one keeps GitHub's (a new option is gray with no description). GitHub's own fields (Title, Assignees, Labels, Status, ...) are never reported or deleted. A field whose kind differs on GitHub cannot be changed: it is a manual step.
+- **Removal.** `deprecated` fields and options are removed by `sync`; undeclared ones only under `unmanaged = "prune"`. Removing an option or a field clears it on every card, and the line says so.
+- **Views and workflows.** GitHub has no API to write them: a missing view, another layout or filter, or a workflow in the other state is printed as `manual: ...`.
+- **Exit codes.** `check` exits 1 on any drift, manual step or undeclared item at `error` (warnings alone exit 0); `sync` writes the title, links and fields, then exits 1 while a manual step or an undeclared item at `error` remains. A Project that does not exist, or that the token cannot read, exits 2: create it, then rerun.
+- **Load-time checks.** When `Status` is declared it is a `single_select` whose options include every board column of `[workflow].statuses` (the `column` alias when one is set); extra options such as `Triage` are fine. Once any field is declared, `Status` and every `issue.fields.<Name>` the workflow reads (the `builtin:cosmo` facts read `Priority` and `Effort`) must be declared, and `Priority` must be a `single_select` and `Effort` a `number`, as the engine reads them.
+
+Reading a private user Project needs a token with project access; the default `github.token` of Actions cannot read one, and `tools issues check` reads the Project for card membership once `number` is set.
 
 ### The `[release]` block
 
@@ -327,11 +375,11 @@ jobs:
 | `config-path` | `tools.toml` passed as `--config` to every command the action runs | `""` |
 | `check-issues` | Run `tools issues check` immediately after install | `false` |
 | `check-repo` | Run `tools repo check` immediately after install | `false` |
-| `check-project` | Run `tools project check` immediately after install | `false` |
-| `sync-project` | Run `tools project sync` (writes) immediately after install | `false` |
+| `check-project` | Run `tools project cards check` immediately after install | `false` |
+| `sync-project` | Run `tools project cards sync` (writes) immediately after install | `false` |
 | `issues-args` | Extra CLI flags passed to `tools issues check` | `""` |
 | `repo-args` | Extra CLI flags passed to `tools repo check` | `""` |
-| `project-args` | Extra CLI flags passed to `tools project check` and `tools project sync` | `""` |
+| `project-args` | Extra CLI flags passed to `tools project cards check` and `tools project cards sync` | `""` |
 
 ### Release tagging (`jaoppb/tools/actions/release-tag`)
 
