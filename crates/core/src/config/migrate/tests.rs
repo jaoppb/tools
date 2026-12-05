@@ -76,11 +76,65 @@ fn area_prefixes_and_milestone_format_become_params_only_when_not_default() {
 }
 
 #[test]
-fn the_rules_table_stays_and_comments_survive() {
-    let migration = migrated("# keep me\n[github.issues.rules]\nlabels = true # inline\n");
-    assert!(migration.text.contains("# keep me"));
-    assert!(migration.text.contains("labels = true # inline"));
-    assert!(migration.text.contains("[github.issues.rules]"));
+fn the_rules_table_goes_and_comments_survive() {
+    let migration = migrated(
+        "[github.project]\nnumber = 1 # keep me\n\n[github.issues.rules]\nlabels = true # inline\n",
+    );
+    assert!(migration.text.contains("number = 1 # keep me"));
+    assert!(
+        !migration.text.contains("[github.issues"),
+        "{}",
+        migration.text
+    );
+    assert!(!migration.text.contains("labels = true"));
+    loads(&migration.text);
+}
+
+#[test]
+fn an_off_toggle_shadows_the_preset_audit_rules_it_switched() {
+    let migration = migrated(
+        "[github.issues.rules]\nrelease = false\ncycle = false\npriority = true\neffort = true\n",
+    );
+    let config = loads(&migration.text);
+    let workflow = config.workflow().expect("compiles").expect("has a block");
+    let ids = workflow.audit_ids();
+    for id in [
+        "parent-earlier-release",
+        "blocks-earlier-release",
+        "blocked-by-cycle",
+    ] {
+        assert!(ids.contains(&id), "{id}");
+        assert!(
+            migration
+                .text
+                .contains(&format!("id = \"{id}\"\nwhen = \"false\"")),
+            "{}",
+            migration.text
+        );
+    }
+    assert!(!migration.text.contains("no-priority"));
+    assert!(!migration.text.contains("\"no-parent\""));
+}
+
+#[test]
+fn the_default_gap_toggles_shadow_the_cosmo_gap_rules() {
+    let migration = migrated("[github.issues.rules]\n");
+    loads(&migration.text);
+    for id in ["no-priority", "no-effort", "effort-over-limit"] {
+        assert!(migration.text.contains(&format!("id = \"{id}\"")), "{id}");
+    }
+}
+
+#[test]
+fn a_shadow_is_written_only_for_ids_the_preset_ships_and_once() {
+    let migration = migrated(
+        "[workflow]\nextends = \"builtin:tools\"\n\n[[workflow.audit]]\nid = \"no-area\"\nwhen = 'false'\nmessage = \"mine\"\n\n[github.issues.rules]\nlabels = false\nparent = false\nrequire_parent = false\nmembership = false\n",
+    );
+    loads(&migration.text);
+    assert_eq!(migration.text.matches("\"no-area\"").count(), 1);
+    assert!(migration.text.contains("id = \"not-one-type\""));
+    assert!(!migration.text.contains("no-parent"));
+    assert!(!migration.text.contains("not-in-project"));
 }
 
 #[test]
@@ -129,13 +183,17 @@ fn a_case_only_alias_is_a_rename_because_columns_match_exactly() {
 }
 
 #[test]
-fn an_existing_workflow_is_left_alone() {
+fn an_existing_workflow_keeps_its_block_and_loses_the_rules_table() {
     let text = format!(
         "{HEAD}[workflow]\nextends = \"builtin:tools\"\n[github.issues.rules]\neffort = true\n"
     );
     let migration = migrate(&text).expect("migrates");
-    assert!(!migration.changed());
-    assert_eq!(migration.text, text);
+    assert!(migration.changed());
+    assert_eq!(
+        migration.text,
+        format!("{HEAD}[workflow]\nextends = \"builtin:tools\"\n")
+    );
+    loads(&migration.text);
 }
 
 #[test]
@@ -147,18 +205,17 @@ fn a_wrongly_typed_old_key_is_a_shape_error() {
 }
 
 #[test]
-fn inspect_separates_pending_from_deprecated() {
+fn inspect_reports_every_removed_key_as_pending() {
     let old = inspect(&format!(
         "{HEAD}[github.project.status_mapping]\nDone = 'Done'\n[github.issues.rules]\ncycle = true\n"
     ))
     .expect("parses");
     assert_eq!(old.pending.len(), 2);
-    let done = inspect(&format!(
+    let with_workflow = inspect(&format!(
         "{HEAD}[workflow]\nextends = \"builtin:cosmo\"\n[github.issues.rules]\ncycle = true\n"
     ))
     .expect("parses");
-    assert!(done.pending.is_empty());
-    assert_eq!(done.deprecated.len(), 1);
+    assert_eq!(with_workflow.pending.len(), 1);
     assert_eq!(inspect(HEAD).expect("parses"), Report::default());
 }
 
@@ -173,16 +230,11 @@ fn loading_status_mapping_fails_naming_the_command() {
 }
 
 #[test]
-fn loading_the_rules_table_warns_until_it_is_migrated() {
-    let before = loads(&format!("{HEAD}[github.issues.rules]\ncycle = true\n"));
-    assert_eq!(before.warnings.len(), 1);
-    assert!(before.warnings[0].contains("tools config migrate"));
-    let after = loads(&format!(
-        "{HEAD}[workflow]\nextends = \"builtin:tools\"\n[github.issues.rules]\ncycle = true\n"
-    ));
-    assert_eq!(after.warnings.len(), 1);
-    assert!(!after.warnings[0].contains("tools config migrate"));
-    assert!(loads(HEAD).warnings.is_empty());
+fn loading_the_rules_table_fails_naming_the_command() {
+    let error = load_from_str(&format!("{HEAD}[github.issues.rules]\ncycle = true\n"))
+        .expect_err("removed key");
+    assert!(matches!(error, ConfigError::RemovedIssuesRules { .. }));
+    assert!(error.to_string().contains("tools config migrate"));
 }
 
 /// #92: the string shape `area_prefix` had before #58 made it a list.

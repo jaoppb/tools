@@ -1,4 +1,4 @@
-//! Configuration for repository target, repository settings, and audit rules, read from `tools.toml`.
+//! Configuration for repository target, repository settings, and the workflow, read from `tools.toml`.
 
 use crate::adapters::github::target::Target;
 pub use crate::domain::repo::{
@@ -9,15 +9,13 @@ pub use crate::domain::repo::{
 };
 use crate::workflow::{LoadError, Workflow, WorkflowConfig};
 pub mod migrate;
-mod milestone_format;
 mod schema;
-pub use milestone_format::{MilestoneFormat, TitlePattern};
 use schema::{
     ActionsConfig, LabelsConfig, LabelsOverlayConfig, MilestonesConfig, MilestonesOverlayConfig,
     RepositorySettingsConfig,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 /// Repository configuration from `tools.toml`.
@@ -31,9 +29,6 @@ pub struct Config {
     /// The `[actions]` block, when the file has one.
     #[serde(default)]
     actions: Option<ActionsConfig>,
-    /// Deprecations of the loaded file, for the commands that read the deprecated keys to print.
-    #[serde(skip)]
-    warnings: Vec<String>,
 }
 
 impl Config {
@@ -75,12 +70,6 @@ impl Config {
     #[must_use]
     pub fn actions(&self) -> Option<crate::domain::actions::Rules> {
         self.actions.clone().map(Into::into)
-    }
-
-    /// The issues-check rules configuration.
-    #[must_use]
-    pub const fn rules(&self) -> &RulesConfig {
-        &self.github.issues.rules
     }
 
     /// The legacy-to-canonical label mappings of `[github.labels].migrations`, empty when unset.
@@ -134,12 +123,6 @@ impl Config {
     #[must_use]
     pub const fn issue_templates(&self) -> Option<&IssueTemplatesConfig> {
         self.github.issue_templates.as_ref()
-    }
-
-    /// Deprecations of the loaded file, for the commands that read the deprecated keys to print.
-    #[must_use]
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
     }
 
     /// Resolves the desired specification for `repo_name`: the shared labels and milestones with
@@ -213,9 +196,6 @@ pub struct GithubConfig {
     /// Project coordinates, if used.
     #[serde(default)]
     project: Option<ProjectConfig>,
-    /// Issue rules configuration.
-    #[serde(default)]
-    issues: IssuesConfig,
     /// Repository labels configuration.
     #[serde(default)]
     labels: Option<LabelsConfig>,
@@ -284,75 +264,6 @@ pub struct ProjectConfig {
     title: Option<String>,
 }
 
-/// Settings for issues rules.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-pub struct IssuesConfig {
-    /// Granular rule toggles.
-    #[serde(default)]
-    rules: RulesConfig,
-}
-
-/// Granular boolean toggles for each issues-check rule.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RulesConfig {
-    /// Cycle detection rule.
-    #[serde(default = "default_true")]
-    pub cycle: bool,
-    /// Type and area label checks.
-    #[serde(default = "default_true")]
-    pub labels: bool,
-    /// Project membership rule.
-    #[serde(default = "default_true")]
-    pub membership: bool,
-    /// Milestone requirement rule.
-    #[serde(default = "default_true")]
-    pub milestone: bool,
-    /// Parent requirement rule (every non-epic must have a parent).
-    #[serde(default = "default_true", alias = "require_parent")]
-    pub parent: bool,
-    /// Release issue rules.
-    #[serde(default = "default_true")]
-    pub release: bool,
-    /// Priority requirement rule for Ready gate.
-    #[serde(default)]
-    pub priority: bool,
-    /// Effort requirement rule for Ready gate.
-    #[serde(default)]
-    pub effort: bool,
-    /// Configurable area label prefixes.
-    #[serde(default = "default_area_prefixes")]
-    pub area_prefixes: Vec<String>,
-    /// What a milestone title must look like: `semver`, `any` or a regex.
-    #[serde(default)]
-    pub milestone_format: MilestoneFormat,
-}
-
-fn default_area_prefixes() -> Vec<String> {
-    vec!["area:".to_string()]
-}
-
-const fn default_true() -> bool {
-    true
-}
-
-impl Default for RulesConfig {
-    fn default() -> Self {
-        Self {
-            cycle: true,
-            labels: true,
-            membership: true,
-            milestone: true,
-            parent: true,
-            release: true,
-            priority: false,
-            effort: false,
-            area_prefixes: default_area_prefixes(),
-            milestone_format: MilestoneFormat::default(),
-        }
-    }
-}
-
 /// How loading the configuration can fail.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -401,6 +312,14 @@ pub enum ConfigError {
         /// File path.
         path: PathBuf,
     },
+    /// The removed `[github.issues.rules]` is still set.
+    #[error(
+        "{path}: [github.issues.rules] was removed; the audit runs the [[workflow.audit]] rules of [workflow]. Run `tools config migrate` to rewrite the file"
+    )]
+    RemovedIssuesRules {
+        /// File path.
+        path: PathBuf,
+    },
     /// `tools.toml` was not found.
     #[error("tools.toml not found in current directory or any parent")]
     NotFound,
@@ -433,7 +352,8 @@ pub fn load_from_str(contents: &str) -> Result<Config, ConfigError> {
 fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
     reject_prune_unmanaged(contents, path)?;
     reject_status_mapping(contents, path)?;
-    let mut config: Config = toml::from_str(contents).map_err(|source| ConfigError::Parse {
+    reject_issues_rules(contents, path)?;
+    let config: Config = toml::from_str(contents).map_err(|source| ConfigError::Parse {
         path: path.to_path_buf(),
         source,
     })?;
@@ -445,7 +365,6 @@ fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
                 source: Box::new(source),
             })?;
     }
-    config.warnings = deprecations(contents);
     Ok(config)
 }
 
@@ -466,25 +385,19 @@ fn reject_status_mapping(contents: &str, path: &Path) -> Result<(), ConfigError>
     }
 }
 
-/// The deprecations of a file that still loads.
-fn deprecations(contents: &str) -> Vec<String> {
-    let Ok(root) = contents.parse::<toml::Table>() else {
-        return Vec::new();
-    };
-    let has_rules = root
-        .get("github")
-        .and_then(|github| github.get("issues"))
-        .is_some_and(|issues| issues.get("rules").is_some());
-    match (has_rules, root.contains_key("workflow")) {
-        (false, _) => Vec::new(),
-        (true, true) => vec![
-            "[github.issues.rules] is deprecated and will be removed with #59 (the issue audit still reads it)"
-                .to_owned(),
-        ],
-        (true, false) => vec![
-            "[github.issues.rules] is deprecated and will be removed with #59; run `tools config migrate` to add the [workflow] equivalent"
-                .to_owned(),
-        ],
+/// Fails, naming `tools config migrate`, when the removed `[github.issues.rules]` is still set.
+fn reject_issues_rules(contents: &str, path: &Path) -> Result<(), ConfigError> {
+    let set = contents.parse::<toml::Table>().ok().is_some_and(|root| {
+        root.get("github")
+            .and_then(|github| github.get("issues"))
+            .is_some_and(|issues| issues.get("rules").is_some())
+    });
+    if set {
+        Err(ConfigError::RemovedIssuesRules {
+            path: path.to_path_buf(),
+        })
+    } else {
+        Ok(())
     }
 }
 
@@ -598,10 +511,6 @@ mod tests {
 
             [github.project]
             number = 4
-
-            [github.issues.rules]
-            cycle = false
-            labels = true
         "#;
         let config: Config = toml::from_str(toml_str).expect("should parse");
         let target = config.target();
@@ -620,10 +529,6 @@ mod tests {
         assert!(settings.delete_branch_on_merge);
         assert_eq!(settings.merge_commit_title, MergeCommitTitle::PrTitle);
         assert_eq!(settings.merge_commit_message, MergeCommitMessage::PrBody);
-
-        assert!(!config.rules().cycle);
-        assert!(config.rules().labels);
-        assert!(config.rules().milestone);
     }
 
     #[test]
@@ -781,55 +686,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_milestone_format_config() {
-        let parse = |format: &str| {
-            load_from_str(&format!("[github.repository]\nowner = 'o'\nname = 'n'\n[github.issues.rules]\nmilestone_format = '{format}'"))
-                .map(|config| config.rules().milestone_format.clone())
-        };
-        assert_eq!(parse("semver").unwrap(), MilestoneFormat::Semver);
-        assert_eq!(parse("any").unwrap(), MilestoneFormat::Any);
-        assert_eq!(
-            parse("^Fase \\d+").unwrap(),
-            MilestoneFormat::Pattern(TitlePattern::new("^Fase \\d+").unwrap())
-        );
-        assert!(parse("(unclosed").is_err());
-        assert_eq!(
-            RulesConfig::default().milestone_format,
-            MilestoneFormat::Semver
-        );
-    }
-
-    #[test]
-    fn rules_reject_the_removed_references_and_text_keys() {
-        for key in ["references", "text"] {
+    fn removed_issues_rules_fail_naming_the_migration() {
+        for body in ["cycle = true", "", "area_prefixes = ['area:']"] {
             let toml = format!(
-                "[github.repository]\nowner = 'o'\nname = 'n'\n[github.issues.rules]\n{key} = false\n"
+                "[github.repository]\nowner = 'o'\nname = 'n'\n[github.issues.rules]\n{body}\n"
             );
-            assert!(load_from_str(&toml).is_err(), "{key} should be rejected");
+            let message = load_from_str(&toml).unwrap_err().to_string();
+            assert!(
+                message.contains("[github.issues.rules] was removed"),
+                "{message}"
+            );
+            assert!(message.contains("tools config migrate"), "{message}");
         }
-    }
-
-    #[test]
-    fn rules_keep_the_require_parent_alias() {
-        let config = load_from_str(
-            "[github.repository]\nowner = 'o'\nname = 'n'\n[github.issues.rules]\nrequire_parent = false\n",
-        )
-        .expect("the alias loads");
-        assert!(!config.rules().parent);
-    }
-
-    #[test]
-    fn parses_custom_area_prefixes_config() {
-        let toml_str = r#"
-            [github.repository]
-            owner = "gatuno-manga"
-            name = "web"
-
-            [github.issues.rules]
-            area_prefixes = ["area:", "área:"]
-        "#;
-        let config: Config = toml::from_str(toml_str).expect("should parse");
-        assert_eq!(config.rules().area_prefixes, vec!["area:", "área:"]);
     }
 
     #[test]

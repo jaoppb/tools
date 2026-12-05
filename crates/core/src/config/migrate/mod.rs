@@ -3,9 +3,9 @@
 //! Works on the text with `toml_edit`, so comments and layout survive. It never loads the file as
 //! a [`Config`](super::Config): a file with removed keys does not load.
 
-use toml_edit::{Array, DocumentMut, Item, Table, Value, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, Value, value};
 
-use crate::workflow::wrappable_params;
+use crate::workflow::{preset_audit_ids, wrappable_params};
 
 /// The column-alias follow-up: a rename of a board column cannot be written as `[workflow]` yet.
 const RENAME_ISSUE: &str = "#88";
@@ -34,13 +34,35 @@ pub enum MigrateError {
     Rename(Vec<(String, String)>),
 }
 
+/// The `[[workflow.audit]]` ids of the presets each old toggle switched, for the shadows that keep
+/// a toggle that was off.
+const THEMES: [(&str, &[&str]); 9] = [
+    ("labels", &["not-one-type", "no-area"]),
+    (
+        "milestone",
+        &[
+            "no-milestone",
+            "unreadable-milestone",
+            "invalid-milestone-format",
+        ],
+    ),
+    ("parent", &["no-parent", "closed-parent"]),
+    (
+        "release",
+        &["parent-earlier-release", "blocks-earlier-release"],
+    ),
+    ("cycle", &["blocked-by-cycle"]),
+    ("membership", &["not-in-project"]),
+    ("priority", &["no-priority"]),
+    ("effort", &["no-effort", "effort-over-limit"]),
+    ("require_parent", &["no-parent", "closed-parent"]),
+];
+
 /// What a file still needs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     /// Keys `tools config migrate` would rewrite or remove.
     pub pending: Vec<String>,
-    /// Keys that stay until #59 and need no action.
-    pub deprecated: Vec<String>,
 }
 
 /// A rewritten file and what changed in it.
@@ -80,24 +102,19 @@ pub fn inspect(contents: &str) -> Result<Report, MigrateError> {
         );
     }
     if rules(&doc).is_some() {
-        if doc.contains_key("workflow") {
-            report.deprecated.push(
-                "[github.issues.rules] is deprecated and stays until #59 (the issue audit still reads it)"
-                    .to_owned(),
-            );
-        } else {
-            report
-                .pending
-                .push("[github.issues.rules] has no [workflow] equivalent yet".to_owned());
-        }
+        report.pending.push(
+            "[github.issues.rules] is removed: the audit runs the [[workflow.audit]] rules of [workflow]"
+                .to_owned(),
+        );
     }
     Ok(report)
 }
 
 /// Rewrites `contents`: drops `status_mapping`, wraps in a list a `[workflow.params]` value given
-/// as a single value where the preset has a list of its kind, and derives `[workflow]` from
-/// `[github.issues.rules]` when the file has no `[workflow]` block yet. The rules table stays
-/// until #59. A second run changes nothing.
+/// as a single value where the preset has a list of its kind, derives `[workflow]` from
+/// `[github.issues.rules]` when the file has no `[workflow]` block yet, shadows with
+/// `when = 'false'` the preset audit rules of every toggle that was off, and removes the rules
+/// table. A second run changes nothing.
 ///
 /// # Errors
 ///
@@ -108,10 +125,12 @@ pub fn migrate(contents: &str) -> Result<Migration, MigrateError> {
     let mut notes = Vec::new();
     drop_status_mapping(&mut doc, &mut notes)?;
     wrap_params(&mut doc, &wrappable(contents)?, &mut notes);
-    if !doc.contains_key("workflow")
-        && let Some(old) = rules(&doc).map(OldRules::read).transpose()?
-    {
-        doc.insert("workflow", Item::Table(old.workflow(&mut notes)));
+    if let Some(old) = rules(&doc).map(OldRules::read).transpose()? {
+        if !doc.contains_key("workflow") {
+            doc.insert("workflow", Item::Table(old.workflow(&mut notes)));
+        }
+        shadow_disabled(&mut doc, &old, &mut notes)?;
+        drop_rules(&mut doc, &mut notes);
     }
     let text = if notes.is_empty() {
         contents.to_owned()
@@ -174,6 +193,82 @@ fn rules(doc: &DocumentMut) -> Option<&Item> {
     doc.get("github")?.get("issues")?.get("rules")
 }
 
+/// Appends a `when = 'false'` shadow for each preset audit rule an off toggle switched off, unless
+/// the file already has a local rule with that id.
+fn shadow_disabled(
+    doc: &mut DocumentMut,
+    old: &OldRules,
+    notes: &mut Vec<String>,
+) -> Result<(), MigrateError> {
+    let Some(workflow) = doc.get_mut("workflow").and_then(Item::as_table_mut) else {
+        return Err(MigrateError::Shape(
+            "[workflow] must be a table to receive [[workflow.audit]] shadows".to_owned(),
+        ));
+    };
+    let shipped = workflow
+        .get("extends")
+        .and_then(Item::as_str)
+        .map(preset_audit_ids)
+        .unwrap_or_default();
+    let audits = workflow
+        .entry("audit")
+        .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| {
+            MigrateError::Shape("[workflow] audit must be an array of tables".to_owned())
+        })?;
+    for (toggle, ids) in THEMES {
+        if old.toggles.get(toggle).copied() != Some(false) {
+            continue;
+        }
+        for id in ids {
+            let local = audits
+                .iter()
+                .any(|rule| rule.get("id").and_then(Item::as_str) == Some(id));
+            if local || !shipped.iter().any(|shipped| shipped == id) {
+                continue;
+            }
+            let mut rule = Table::new();
+            rule.insert("id", value(*id));
+            rule.insert("when", value("false"));
+            rule.insert(
+                "message",
+                value(format!(
+                    "disabled by tools config migrate: the old toggle {toggle} was false"
+                )),
+            );
+            audits.push(rule);
+            notes.push(format!(
+                "{toggle} = false -> [[workflow.audit]] \"{id}\" shadowed with when = 'false'"
+            ));
+        }
+    }
+    if audits.is_empty() {
+        workflow.remove("audit");
+    }
+    Ok(())
+}
+
+/// Removes `[github.issues.rules]`, and `[github.issues]` when nothing else is left in it.
+fn drop_rules(doc: &mut DocumentMut, notes: &mut Vec<String>) {
+    let Some(github) = doc.get_mut("github").and_then(Item::as_table_like_mut) else {
+        return;
+    };
+    let empty = github
+        .get_mut("issues")
+        .and_then(Item::as_table_like_mut)
+        .is_some_and(|issues| {
+            issues.remove("rules");
+            issues.is_empty()
+        });
+    if empty {
+        github.remove("issues");
+    }
+    notes.push(
+        "removed [github.issues.rules] (the audit runs the [[workflow.audit]] rules)".to_owned(),
+    );
+}
+
 fn drop_status_mapping(doc: &mut DocumentMut, notes: &mut Vec<String>) -> Result<(), MigrateError> {
     let Some(mapping) = status_mapping(doc) else {
         return Ok(());
@@ -211,6 +306,8 @@ fn drop_status_mapping(doc: &mut DocumentMut, notes: &mut Vec<String>) -> Result
 
 /// The keys of `[github.issues.rules]` the migration reads.
 struct OldRules {
+    /// Every boolean toggle as written, by key.
+    toggles: std::collections::BTreeMap<String, bool>,
     parent: bool,
     membership: bool,
     priority: bool,
@@ -259,7 +356,17 @@ impl OldRules {
                 )
             })?),
         };
+        let mut toggles = std::collections::BTreeMap::new();
+        for (toggle, _) in THEMES {
+            if rules.get(toggle).is_some() {
+                toggles.insert(toggle.to_owned(), flag(&[toggle], true)?);
+            }
+        }
+        for toggle in ["priority", "effort"] {
+            toggles.insert(toggle.to_owned(), flag(&[toggle], false)?);
+        }
         Ok(Self {
+            toggles,
             parent: flag(&["parent", "require_parent"], true)?,
             membership: flag(&["membership"], true)?,
             priority: flag(&["priority"], false)?,
@@ -288,7 +395,7 @@ impl OldRules {
         if let Some(format) = &self.milestone_format {
             params.insert("milestone_format", value(format));
             notes.push(
-                "milestone_format -> [workflow.params] milestone_format (read by the audit rules of #59)"
+                "milestone_format -> [workflow.params] milestone_format (read by the audit rules)"
                     .to_owned(),
             );
         }

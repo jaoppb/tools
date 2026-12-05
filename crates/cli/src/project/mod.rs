@@ -7,7 +7,6 @@ pub mod cli;
 
 use tools_core::adapters::github::GhProject;
 use tools_core::application::{Mode, Outcome, Sync};
-use tools_core::domain::IssueNumber;
 use tools_core::workflow::Decision;
 
 use crate::Exit;
@@ -36,7 +35,7 @@ fn explain(outcome: &Outcome, selector: &str) -> Result<Exit, Exit> {
     let matching: Vec<&Decision> = outcome
         .evaluation()
         .iter()
-        .filter(|decision| selects(selector, decision.number()))
+        .filter(|decision| crate::cli::selects(selector, decision.number()))
         .collect();
     match matching.as_slice() {
         [decision] => Ok(Exit::new(decision.explain().to_string(), 0)),
@@ -46,16 +45,5 @@ fn explain(outcome: &Outcome, selector: &str) -> Result<Exit, Exit> {
         _ => Err(Exit::failed(format!(
             "{selector} is ambiguous: name it as repo#number"
         ))),
-    }
-}
-
-/// `57` matches that number in every repository, `repo#57` only in `repo`.
-fn selects(selector: &str, number: &IssueNumber) -> bool {
-    let wanted = selector.trim();
-    match wanted.rsplit_once('#') {
-        Some((repo, raw)) => {
-            raw.parse() == Ok(number.value()) && (repo.is_empty() || repo == number.repo().name())
-        }
-        None => wanted.parse() == Ok(number.value()),
     }
 }

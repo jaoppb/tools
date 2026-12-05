@@ -8,8 +8,6 @@ mod milestone;
 mod parent;
 mod release;
 
-use tools_core::domain::Survey;
-
 use crate::support::audit::{epic, labelled, lines, story, survey, survey_with_members};
 
 #[test]
@@ -20,7 +18,7 @@ fn reports_nothing_for_a_clean_tree() {
 
 #[test]
 fn an_empty_survey_has_no_violations() {
-    assert!(lines(&Survey::default()).is_empty());
+    assert!(lines(&survey(Vec::new())).is_empty());
 }
 
 #[test]

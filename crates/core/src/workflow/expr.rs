@@ -114,6 +114,7 @@ fn is_builtin(name: &str) -> bool {
         "startsWith",
         "endsWith",
         "contains",
+        "matches",
         "int",
         "uint",
         "double",

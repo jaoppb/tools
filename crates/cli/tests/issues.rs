@@ -41,8 +41,10 @@ fn shows_the_usage_and_exits_with_zero_for_help() {
 }
 
 #[test]
-fn accepts_rule_flags_and_overrides() {
-    assert!(parse(&["check", "--no-parent", "--no-membership"]).is_ok());
+fn accepts_explain_and_overrides() {
+    assert!(parse(&["check", "--explain", "repo#57"]).is_ok());
+    assert!(parse(&["check", "--no-parent"]).is_err());
+    assert!(parse(&["check", "--no-membership"]).is_err());
     assert!(
         parse(&[
             "check",
@@ -90,4 +92,16 @@ fn default_label_flags_are_gone() {
         let failure = parse(words).expect_err("the default label flags no longer exist");
         assert_eq!(failure.exit_code(), 2);
     }
+}
+
+#[test]
+fn check_without_a_workflow_block_names_what_to_add() {
+    let dir = std::env::temp_dir().join(format!("tools-issues-no-workflow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("tools.toml");
+    std::fs::write(&path, "[github.repository]\nowner = 'o'\nname = 'n'\n").expect("writes");
+    let arguments = parse(&["check", "--config", path.to_str().expect("utf-8")]).expect("parses");
+    let error = arguments.resolve().expect_err("no [workflow] block");
+    assert!(error.to_string().contains("no [workflow] block"), "{error}");
+    assert!(error.to_string().contains("builtin:cosmo"), "{error}");
 }

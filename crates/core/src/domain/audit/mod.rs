@@ -1,17 +1,13 @@
-//! The audit of the issue structure: the issue-workflow rules over a
-//! survey of the repository's issues and the Project's items.
+//! The repository's issues as the audit reads them, and the texts of issues
+//! and pull requests. The audit rules live in the workflow
+//! (`[[workflow.audit]]`).
 //!
 //! Like the rest of `domain`, it imports only `std`: it never sees `gh`, JSON
 //! or the network.
 
-pub mod release;
-pub mod rules;
 pub mod survey;
 pub mod text;
-pub mod violation;
 
-pub use crate::domain::audit::release::Release;
+pub use crate::domain::audit::survey::IssueTree;
 pub use crate::domain::audit::survey::issue::{BlockedBy, Placement, TreeIssue};
-pub use crate::domain::audit::survey::{IssueTree, Members, Survey};
 pub use crate::domain::audit::text::{Surface, Text, TextItem, Texts};
-pub use crate::domain::audit::violation::{Cycle, Rule, Violation, Violations};

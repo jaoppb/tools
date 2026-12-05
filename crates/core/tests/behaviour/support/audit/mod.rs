@@ -1,11 +1,15 @@
-//! Builders for the issue trees the audit tests need.
+//! Builders for the issue trees the audit tests need, audited by the engine
+//! under `builtin:cosmo` unless a test adds to the `[workflow]` block.
 
+use tools_core::adapters::memory::{MemoryIssues, MemoryProject};
+use tools_core::application::Audit;
 use tools_core::domain::{
-    BlockedBy, IssueNumber, IssueTree, Label, Labels, Lifecycle, Members, Milestone, Surface,
-    Survey, Text, TextItem, TreeIssue,
+    BlockedBy, Card, Cards, Closing, Effort, Facts, IssueNumber, IssueTree, Label, Labels,
+    Lifecycle, Milestone, Priority, Snapshot, Standing, Surface, Text, TextItem, TreeIssue,
 };
+use tools_core::workflow::Workflow;
 
-use crate::support::number;
+use crate::support::{number, status_name};
 
 /// Labels with these names.
 #[must_use]
@@ -56,28 +60,82 @@ pub fn blocked_by(issue: TreeIssue, blockers: &[u64]) -> TreeIssue {
     issue.with_blocked_by(BlockedBy::new(numbers))
 }
 
+/// The repository's issues and which of them are Project cards.
+#[derive(Debug, Clone)]
+pub struct Survey {
+    issues: Vec<TreeIssue>,
+    members: Vec<IssueNumber>,
+}
+
 /// A survey of these issues, every one of them a Project item.
 #[must_use]
 pub fn survey(issues: Vec<TreeIssue>) -> Survey {
     let members = issues.iter().map(TreeIssue::number).cloned().collect();
-    Survey::new(IssueTree::new(issues), Members::new(members))
+    Survey { issues, members }
 }
 
 /// A survey of these issues where only these numbers are Project items.
 #[must_use]
 pub fn survey_with_members(issues: Vec<TreeIssue>, members: &[u64]) -> Survey {
-    let numbers = members.iter().map(|raw| number(*raw)).collect();
-    Survey::new(IssueTree::new(issues), Members::new(numbers))
+    let members = members.iter().map(|raw| number(*raw)).collect();
+    Survey { issues, members }
 }
 
-/// The findings of a survey, one printed line each.
+/// The survey's Project: a Backlog card with a Priority and an Effort for
+/// every member, so only the rules a test is about fire.
+fn project(survey: &Survey) -> MemoryProject {
+    let cards = survey
+        .members
+        .iter()
+        .map(|member| {
+            Card::new(
+                member.clone(),
+                Standing::new(status_name("Backlog"), Lifecycle::Open),
+            )
+            .with_facts(
+                Facts::new(Labels::default())
+                    .with_priority(Priority::new("P1"))
+                    .with_effort(Effort::new(1)),
+            )
+        })
+        .collect();
+    MemoryProject::new(Snapshot::new(Cards::new(cards), Closing::default()))
+}
+
+/// `builtin:cosmo` with `extra` appended to the `[workflow]` block.
+#[must_use]
+pub fn cosmo_with(extra: &str) -> Workflow {
+    Workflow::from_toml(&format!("[workflow]\nextends = \"builtin:cosmo\"\n{extra}"))
+        .unwrap_or_else(|error| panic!("{error}\n{extra}"))
+}
+
+/// The findings of a survey under `builtin:cosmo`, one printed line each.
 #[must_use]
 pub fn lines(survey: &Survey) -> Vec<String> {
-    survey
-        .violations(&tools_core::config::RulesConfig::default())
-        .iter()
-        .map(ToString::to_string)
-        .collect()
+    lines_under(survey, cosmo_with(""))
+}
+
+/// The findings of a survey under `builtin:cosmo` plus `extra`.
+#[must_use]
+pub fn lines_with(survey: &Survey, extra: &str) -> Vec<String> {
+    lines_under(survey, cosmo_with(extra))
+}
+
+/// The findings of a survey under this workflow. A parent outside the
+/// survey cannot be read.
+#[must_use]
+pub fn lines_under(survey: &Survey, workflow: Workflow) -> Vec<String> {
+    let project = project(survey);
+    Audit::new(
+        MemoryIssues::new(IssueTree::new(survey.issues.clone())),
+        Some(project.clone()),
+        project,
+        workflow,
+    )
+    .run()
+    .expect("the in-memory sources answer")
+    .lines()
+    .to_vec()
 }
 
 /// A text on the issue or pull request with this number.

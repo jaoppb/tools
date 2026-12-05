@@ -1,15 +1,19 @@
 //! `tools issues check|migrate`: the issue workflow audit and the label migration.
 //!
-//! `check` exits with 0 when the issues break no rule and no label migration is pending, with 1
-//! otherwise, and with 2 when the check could not run. `migrate` rewrites the labels.
+//! `check` runs the `[[workflow.audit]]` rules of the workflow. It exits with 0 when the issues
+//! break no rule, none froze and no label migration is pending, with 1 otherwise, and with 2 when
+//! the check could not run. `check --explain <issue>` prints one issue's audit trace and exits 0.
+//! `migrate` rewrites the labels.
 
 pub mod cli;
 
 use tools_core::adapters::github::{GhIssues, GhProject};
 use tools_core::application::{
-    Audit, AuditError, IssueMigrationMode, IssueMigrationOutcome, IssueMigrator, RepositoryIssues,
+    Audit, AuditError, IssueMigrationMode, IssueMigrationOutcome, IssueMigrator, Report,
+    RepositoryIssues,
 };
 use tools_core::domain::audit::survey::IssueTree;
+use tools_core::workflow::AuditExplain;
 
 use crate::Exit;
 use cli::{Arguments, ResolvedCheck};
@@ -27,7 +31,7 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
         let outcome = migrate(&gh_issues, &resolved, &tree, IssueMigrationMode::Apply)?;
         return Ok(Exit::new(outcome.to_string(), 0));
     }
-    check(resolved)
+    check(resolved, arguments.explain())
 }
 
 /// Issues read once, so the audit and the migration preview see the same snapshot.
@@ -40,27 +44,44 @@ impl RepositoryIssues for Fetched {
 }
 
 /// The audit, followed by the label migrations `migrate` would write.
-fn check(resolved: ResolvedCheck) -> Result<Exit, Exit> {
+fn check(resolved: ResolvedCheck, explain: Option<&str>) -> Result<Exit, Exit> {
     let gh_issues = GhIssues::new(resolved.target.clone());
     let tree = gh_issues.issues().map_err(Exit::failed)?;
     let pending = migrate(&gh_issues, &resolved, &tree, IssueMigrationMode::Preview)?;
+    let statuses = resolved.workflow.statuses().clone();
     let project = resolved
         .target
         .project()
-        .map(|_| GhProject::new(resolved.target.clone()));
-    let report = Audit::new(Fetched(tree), project, resolved.rules.clone())
+        .map(|_| GhProject::with_statuses(resolved.target.clone(), statuses.clone()));
+    let resolver = GhProject::with_statuses(resolved.target.clone(), statuses);
+    let report = Audit::new(Fetched(tree), project, resolver, resolved.workflow)
         .run()
         .map_err(Exit::failed)?;
+    if let Some(selector) = explain {
+        return explained(&report, selector);
+    }
     let mut text = report.to_string();
     let mut code = report.exit_code();
     if !pending.plan().is_empty() {
         text = format!("{}\n{pending}", text.trim_end());
         code = code.max(1);
     }
-    for warning in &resolved.warnings {
-        text = format!("{}\nwarning: {warning}", text.trim_end());
-    }
     Ok(Exit::new(text, code))
+}
+
+/// The audit trace of the issue `selector` names. Exit 0: it is a view, not a verdict.
+fn explained(report: &Report, selector: &str) -> Result<Exit, Exit> {
+    let matching: Vec<&AuditExplain> =
+        report.explain(|number| crate::cli::selects(selector, number));
+    match matching.as_slice() {
+        [explain] => Ok(Exit::new(explain.to_string(), 0)),
+        [] => Err(Exit::failed(format!(
+            "{selector} is not an issue of the repository"
+        ))),
+        _ => Err(Exit::failed(format!(
+            "{selector} is ambiguous: name it as repo#number"
+        ))),
+    }
 }
 
 fn migrate(

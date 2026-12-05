@@ -203,6 +203,17 @@ fn missing_verb() -> UsageError {
     ))
 }
 
+/// `57` matches that number in every repository, `repo#57` only in `repo`.
+pub fn selects(selector: &str, number: &tools_core::domain::IssueNumber) -> bool {
+    let wanted = selector.trim();
+    match wanted.rsplit_once('#') {
+        Some((repo, raw)) => {
+            raw.parse() == Ok(number.value()) && (repo.is_empty() || repo == number.repo().name())
+        }
+        None => wanted.parse() == Ok(number.value()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};

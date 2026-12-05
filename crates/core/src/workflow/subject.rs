@@ -35,20 +35,26 @@ pub struct Subject {
     pub parent: Option<IssueNumber>,
     /// The open pull requests that close the issue.
     pub prs: Vec<IssueNumber>,
+    /// Whether the issue is a Project card; `None` when the run has no Project
+    /// to ask or the issue was read on its own.
+    pub in_project: Option<bool>,
 }
 
 impl Subject {
     /// The subject of a Project card.
     #[must_use]
     pub fn from_card(card: &Card, snapshot: &Snapshot) -> Self {
-        Self::from_parts(
-            card.number().clone(),
-            card.is_closed(),
-            Some(card.status().clone()),
-            card.facts(),
-            card.links(),
-            snapshot.open_pulls_closing(card.number()),
-        )
+        Self {
+            in_project: Some(true),
+            ..Self::from_parts(
+                card.number().clone(),
+                card.is_closed(),
+                Some(card.status().clone()),
+                card.facts(),
+                card.links(),
+                snapshot.open_pulls_closing(card.number()),
+            )
+        }
     }
 
     /// The subject of an issue from its facts and links: the one place that maps
@@ -83,6 +89,7 @@ impl Subject {
                 .collect(),
             parent: links.parent_number().cloned(),
             prs,
+            in_project: None,
         }
     }
 }
