@@ -3,12 +3,11 @@
 use clap::{Arg, ArgMatches, Command};
 use std::path::{Path, PathBuf};
 
-use crate::cli::CONFIG;
+use crate::cli::{CONFIG, OWNER, repos_of};
 
 /// The verb that prints the release notes of a tag.
 pub const NOTES: &str = "notes";
 const TAG: &str = "tag";
-const REPO: &str = "repo";
 const CHANGELOG: &str = "changelog";
 const OUTPUT: &str = "output";
 
@@ -17,7 +16,8 @@ const OUTPUT: &str = "output";
 pub struct Arguments {
     config: Option<PathBuf>,
     tag: String,
-    repo: Option<String>,
+    owner: Option<String>,
+    repos: Vec<String>,
     changelog: Option<PathBuf>,
     output: Option<PathBuf>,
 }
@@ -30,7 +30,8 @@ impl Arguments {
         Self {
             config: text(CONFIG).map(PathBuf::from),
             tag: text(TAG).unwrap_or_default(),
-            repo: text(REPO),
+            owner: text(OWNER),
+            repos: repos_of(matches),
             changelog: text(CHANGELOG).map(PathBuf::from),
             output: text(OUTPUT).map(PathBuf::from),
         }
@@ -48,10 +49,16 @@ impl Arguments {
         &self.tag
     }
 
-    /// `--repo`, `<owner>/<repo>`.
+    /// The global `--owner`: the owner of the repository the links point at.
     #[must_use]
-    pub fn repo(&self) -> Option<&str> {
-        self.repo.as_deref()
+    pub fn owner(&self) -> Option<&str> {
+        self.owner.as_deref()
+    }
+
+    /// The global `--repo`, each a repository name; the links take one.
+    #[must_use]
+    pub fn repos(&self) -> &[String] {
+        &self.repos
     }
 
     /// `--changelog`, overriding `[release.changelog] file`.
@@ -73,17 +80,14 @@ pub fn command() -> Command {
         .about(
             "Print the changelog section of a release tag with its relative links made absolute at the tag",
         )
+        .after_help(
+            "The links point at --owner and --repo (a repository name); each one not given comes from $GITHUB_REPOSITORY, then the origin remote.",
+        )
         .arg(
             Arg::new(TAG)
                 .required(true)
                 .value_name("TAG")
                 .help("The release tag, X.Y.Z or X.Y.Z-rc.N behind the tag prefix"),
-        )
-        .arg(
-            Arg::new(REPO)
-                .long(REPO)
-                .value_name("OWNER/REPO")
-                .help("The repository the links point at (default: $GITHUB_REPOSITORY, then the origin remote)"),
         )
         .arg(
             Arg::new(CHANGELOG)
