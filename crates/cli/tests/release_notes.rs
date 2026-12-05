@@ -1,0 +1,172 @@
+//! `tools release notes`: the command line, and runs of the binary against a throwaway checkout.
+#![cfg(feature = "release")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tools::cli::{Invocation, parse};
+
+fn arguments(words: &[&str]) -> tools::release::notes::cli::Arguments {
+    let line = ["tools", "release"]
+        .into_iter()
+        .chain(words.iter().copied())
+        .map(str::to_owned);
+    match parse(line).expect("parses") {
+        Invocation::Release(tools::release::cli::Arguments::Notes(arguments)) => arguments,
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("a release notes command line parses to the notes verb"),
+    }
+}
+
+#[test]
+fn notes_takes_a_tag_and_optional_repo_changelog_and_output() {
+    let plain = arguments(&["notes", "v1.0.0"]);
+    assert_eq!(plain.tag(), "v1.0.0");
+    assert_eq!(plain.repo(), None);
+    assert_eq!(plain.changelog(), None);
+    assert_eq!(plain.output(), None);
+    let full = arguments(&[
+        "notes",
+        "v1.0.0",
+        "--repo",
+        "a/b",
+        "--changelog",
+        "C.md",
+        "--output",
+        "n.md",
+    ]);
+    assert_eq!(full.repo(), Some("a/b"));
+    assert_eq!(full.changelog(), Some(Path::new("C.md")));
+    assert_eq!(full.output(), Some(Path::new("n.md")));
+}
+
+const CHANGELOG: &str = "# Changelog\n\n## [Unreleased]\n\n## [1.2.3-rc.1] - 2026-01-01\n\n### Added\n\n- see [the guide](docs/guide.md) and [gone](docs/gone.md)\n\n[Unreleased]: https://github.com/acme/tools/compare/v1.2.3-rc.1...HEAD\n";
+
+/// A fresh checkout directory per case.
+fn checkout(name: &str, release: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "tools-notes-{}-{}-{name}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    if root.exists() {
+        std::fs::remove_dir_all(&root).expect("clean");
+    }
+    std::fs::create_dir_all(root.join("docs")).expect("dir");
+    std::fs::write(root.join("docs/guide.md"), "guide").expect("guide");
+    std::fs::write(root.join("CHANGELOG.md"), CHANGELOG).expect("changelog");
+    std::fs::write(
+        root.join("tools.toml"),
+        format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n\n[release.version]\nsource = \"builtin:cargo\"\n{release}"),
+    )
+    .expect("tools.toml");
+    root
+}
+
+fn notes(root: &Path, words: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tools"))
+        .current_dir(root)
+        .env_remove("GITHUB_ACTIONS")
+        .env_remove("GITHUB_REPOSITORY")
+        .args(["release", "notes"])
+        .args(words)
+        .output()
+        .expect("runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn prints_a_release_candidate_section_with_absolute_links_and_warns_on_a_missing_target() {
+    let root = checkout("rc", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let output = notes(&root, &["v1.2.3-rc.1", "--repo", "acme/tools"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "### Added\n\n- see [the guide](https://github.com/acme/tools/blob/v1.2.3-rc.1/docs/guide.md) and [gone](https://github.com/acme/tools/blob/v1.2.3-rc.1/docs/gone.md)\n"
+    );
+    let errors = stderr(&output);
+    assert!(errors.contains("docs/gone.md"), "{errors}");
+    assert!(!errors.contains("docs/guide.md"), "{errors}");
+}
+
+#[test]
+fn writes_to_the_output_file_and_workflow_commands_in_github_actions() {
+    let root = checkout("file", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let target = root.join("notes.md");
+    let output = Command::new(env!("CARGO_BIN_EXE_tools"))
+        .current_dir(&root)
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_REPOSITORY", "acme/tools")
+        .args(["release", "notes", "v1.2.3-rc.1", "--output", "notes.md"])
+        .output()
+        .expect("runs");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        std::fs::read_to_string(target)
+            .expect("notes")
+            .contains("https://github.com/acme/tools/blob/v1.2.3-rc.1/docs/guide.md")
+    );
+    assert!(
+        stderr(&output).contains("::warning::"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_missing_section_is_a_refusal() {
+    let root = checkout("missing", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let output = notes(&root, &["v1.2.3", "--repo", "acme/tools"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert!(
+        stderr(&output).contains("## [1.2.3]"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn a_tag_without_the_prefix_is_a_refusal() {
+    let root = checkout("prefix", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let output = notes(&root, &["1.2.3-rc.1", "--repo", "acme/tools"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("not a release tag"));
+}
+
+#[test]
+fn without_a_changelog_setting_the_flag_is_required() {
+    let root = checkout("flag", "");
+    let refused = notes(&root, &["v1.2.3-rc.1", "--repo", "acme/tools"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(stderr(&refused).contains("--changelog"));
+    let given = notes(
+        &root,
+        &[
+            "v1.2.3-rc.1",
+            "--repo",
+            "acme/tools",
+            "--changelog",
+            "CHANGELOG.md",
+        ],
+    );
+    assert_eq!(given.status.code(), Some(0), "{}", stderr(&given));
+}
+
+#[test]
+fn a_malformed_repository_is_a_refusal() {
+    let root = checkout("repo", "[release.changelog]\nfile = \"CHANGELOG.md\"\n");
+    let output = notes(&root, &["v1.2.3-rc.1", "--repo", "nope"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(stderr(&output).contains("<owner>/<repo>"));
+}

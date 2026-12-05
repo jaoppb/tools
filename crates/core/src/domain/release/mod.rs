@@ -11,6 +11,7 @@ use std::fmt;
 pub mod bump;
 pub mod changelog;
 mod lock;
+pub mod notes;
 
 pub use lock::Lock;
 

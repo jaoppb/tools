@@ -22,11 +22,9 @@ check:
     just check-features
     just workflows-check
 
-# Lint the GitHub workflows and test the release scripts (release-note links)
+# Lint the GitHub workflows
 workflows-check:
     actionlint
-    shellcheck scripts/release-notes-links.sh scripts/tests/release-notes-links.test.sh
-    scripts/tests/release-notes-links.test.sh
 
 # Check Rust formatting
 fmt-check:
