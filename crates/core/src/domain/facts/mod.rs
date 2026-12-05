@@ -161,6 +161,12 @@ impl Facts {
         self.labels.is_epic()
     }
 
+    /// These facts with exactly these labels.
+    #[must_use]
+    pub fn with_labels(self, labels: Labels) -> Self {
+        Self { labels, ..self }
+    }
+
     /// The labels.
     #[must_use]
     pub const fn labels(&self) -> &Labels {

@@ -206,7 +206,7 @@ fn subject_of(
 fn project_failure(error: SyncError) -> AuditError {
     let reason = match error {
         SyncError::Read { reason } => reason,
-        other @ SyncError::Write { .. } => other.to_string(),
+        other @ (SyncError::Write { .. } | SyncError::Labels { .. }) => other.to_string(),
     };
     AuditError::Project { reason }
 }

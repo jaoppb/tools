@@ -97,7 +97,18 @@ struct RawAudit {
 struct RawRule {
     id: Spanned<String>,
     when: Spanned<String>,
-    set: Spanned<String>,
+    set: Option<Spanned<String>>,
+    labels: Option<RawLabels>,
+}
+
+/// The `labels = { add, remove }` action of a status rule.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLabels {
+    #[serde(default)]
+    add: Vec<Spanned<String>>,
+    #[serde(default)]
+    remove: Vec<Spanned<String>>,
 }
 
 /// A value with the byte range it was read from; `None` for a builtin preset.
@@ -138,7 +149,9 @@ struct AuditDef {
 struct RuleDef {
     id: At<String>,
     when: At<String>,
-    set: At<String>,
+    set: Option<At<String>>,
+    add: Vec<At<String>>,
+    remove: Vec<At<String>>,
 }
 
 impl Block {
@@ -164,7 +177,19 @@ impl Block {
                 .map(|rule| RuleDef {
                     id: At::of(&rule.id, located),
                     when: At::of(&rule.when, located),
-                    set: At::of(&rule.set, located),
+                    set: rule.set.as_ref().map(|set| At::of(set, located)),
+                    add: rule
+                        .labels
+                        .iter()
+                        .flat_map(|labels| &labels.add)
+                        .map(|label| At::of(label, located))
+                        .collect(),
+                    remove: rule
+                        .labels
+                        .iter()
+                        .flat_map(|labels| &labels.remove)
+                        .map(|label| At::of(label, located))
+                        .collect(),
                 })
                 .collect(),
             audits: raw
@@ -282,12 +307,26 @@ impl fmt::Display for Set {
     }
 }
 
-/// One compiled status rule.
+/// The labels a rule adds and removes, every name declared in `[github.labels]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LabelAction {
+    pub(crate) add: Vec<String>,
+    pub(crate) remove: Vec<String>,
+}
+
+impl LabelAction {
+    const fn is_empty(&self) -> bool {
+        self.add.is_empty() && self.remove.is_empty()
+    }
+}
+
+/// One compiled status rule: a status to set, labels to change, or both.
 #[derive(Debug)]
 pub(crate) struct Rule {
     pub(crate) id: RuleId,
     pub(crate) when: Expr,
-    pub(crate) set: Set,
+    pub(crate) set: Option<Set>,
+    pub(crate) labels: Option<LabelAction>,
 }
 
 /// One compiled audit rule.
@@ -321,6 +360,21 @@ impl WorkflowConfig {
     ///
     /// A [`LoadError`] naming the first problem found.
     pub fn compile(&self, source: Option<&str>) -> Result<Workflow, LoadError> {
+        self.compile_with_labels(source, None)
+    }
+
+    /// Like [`WorkflowConfig::compile`], and when `declared` is given, fails
+    /// for a rule that names a label outside it (the names of
+    /// `[github.labels].items`).
+    ///
+    /// # Errors
+    ///
+    /// A [`LoadError`] naming the first problem found.
+    pub fn compile_with_labels(
+        &self,
+        source: Option<&str>,
+        declared: Option<&BTreeSet<String>>,
+    ) -> Result<Workflow, LoadError> {
         let at = Locator(source);
         let local = Block::new(self, true);
         check_schema(&local, at)?;
@@ -339,7 +393,7 @@ impl WorkflowConfig {
                 local.merge(base)
             }
         };
-        build(block, at)
+        build(block, declared, at)
     }
 }
 
@@ -418,7 +472,11 @@ fn check_params(local: &Block, preset: &Block, at: Locator<'_>) -> Result<(), Lo
     Ok(())
 }
 
-fn build(block: Block, at: Locator<'_>) -> Result<Workflow, LoadError> {
+fn build(
+    block: Block,
+    declared: Option<&BTreeSet<String>>,
+    at: Locator<'_>,
+) -> Result<Workflow, LoadError> {
     let default = match &block.default {
         Some(default) => default.clone(),
         None => At {
@@ -471,24 +529,36 @@ fn build(block: Block, at: Locator<'_>) -> Result<Workflow, LoadError> {
             let origin = format!("rule {:?}", rule.id.value);
             let when = Expr::compile(&origin, &rule.when.value, &known)
                 .map_err(|error| at.locate(rule.when.span.as_ref(), error))?;
-            let set = if rule.set.value == CURRENT {
-                Set::Current
-            } else {
-                let status = statuses.parse(&rule.set.value).map_err(|_| {
-                    at.locate(
-                        rule.set.span.as_ref(),
-                        LoadError::UndeclaredStatus {
-                            rule: rule.id.value.clone(),
-                            status: rule.set.value.clone(),
-                        },
-                    )
-                })?;
-                Set::Status(status)
-            };
+            let set = rule
+                .set
+                .as_ref()
+                .map(|set| {
+                    if set.value == CURRENT {
+                        return Ok(Set::Current);
+                    }
+                    statuses.parse(&set.value).map(Set::Status).map_err(|_| {
+                        at.locate(
+                            set.span.as_ref(),
+                            LoadError::UndeclaredStatus {
+                                rule: rule.id.value.clone(),
+                                status: set.value.clone(),
+                            },
+                        )
+                    })
+                })
+                .transpose()?;
+            let labels = rule_labels(rule, declared, at)?;
+            if set.is_none() && labels.is_none() {
+                return Err(at.locate(
+                    rule.id.span.as_ref(),
+                    LoadError::NoAction(rule.id.value.clone()),
+                ));
+            }
             Ok(Rule {
                 id: RuleId(rule.id.value.clone()),
                 when,
                 set,
+                labels,
             })
         })
         .collect::<Result<Vec<_>, LoadError>>()?;
@@ -504,6 +574,47 @@ fn build(block: Block, at: Locator<'_>) -> Result<Workflow, LoadError> {
         rules,
         audits,
     })
+}
+
+/// The label action of a rule, `None` when it names no label. Each name must be
+/// declared (when `declared` is known) and not be both added and removed.
+fn rule_labels(
+    rule: &RuleDef,
+    declared: Option<&BTreeSet<String>>,
+    at: Locator<'_>,
+) -> Result<Option<LabelAction>, LoadError> {
+    let check = |label: &At<String>| match declared {
+        Some(names) if !names.contains(&label.value) => Err(at.locate(
+            label.span.as_ref(),
+            LoadError::UndeclaredLabel {
+                rule: rule.id.value.clone(),
+                label: label.value.clone(),
+            },
+        )),
+        _ => Ok(()),
+    };
+    for label in rule.add.iter().chain(&rule.remove) {
+        check(label)?;
+    }
+    if let Some(label) = rule
+        .add
+        .iter()
+        .find(|added| rule.remove.iter().any(|gone| gone.value == added.value))
+    {
+        return Err(at.locate(
+            label.span.as_ref(),
+            LoadError::LabelBothWays {
+                rule: rule.id.value.clone(),
+                label: label.value.clone(),
+            },
+        ));
+    }
+    let names = |labels: &[At<String>]| labels.iter().map(|label| label.value.clone()).collect();
+    let action = LabelAction {
+        add: names(&rule.add),
+        remove: names(&rule.remove),
+    };
+    Ok((!action.is_empty()).then_some(action))
 }
 
 /// Compiles one audit rule. `when` and the message see `it` only when the

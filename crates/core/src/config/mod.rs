@@ -18,6 +18,7 @@ use schema::{
 use schema::{RulesetsConfig, RulesetsOverlayConfig};
 
 use serde::Deserialize;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Repository configuration from `tools.toml`.
@@ -64,8 +65,18 @@ impl Config {
     pub fn workflow(&self) -> Result<Option<Workflow>, LoadError> {
         self.workflow
             .as_ref()
-            .map(|block| block.compile(None))
+            .map(|block| block.compile_with_labels(None, Some(&self.declared_labels())))
             .transpose()
+    }
+
+    /// The names of `[github.labels].items`.
+    fn declared_labels(&self) -> BTreeSet<String> {
+        self.github
+            .labels
+            .iter()
+            .flat_map(|labels| labels.names())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The `[actions]` rules, `None` when the file has no such block.
@@ -380,7 +391,7 @@ fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
     })?;
     if let Some(block) = &config.workflow {
         block
-            .compile(Some(contents))
+            .compile_with_labels(Some(contents), Some(&config.declared_labels()))
             .map_err(|source| ConfigError::Workflow {
                 path: path.to_path_buf(),
                 source: Box::new(source),

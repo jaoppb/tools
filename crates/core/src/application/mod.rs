@@ -28,6 +28,14 @@ pub enum SyncError {
         /// What went wrong, in the words of the adapter.
         reason: String,
     },
+    /// The labels of one issue could not be written.
+    #[error("cannot set the labels of {number}: {reason}")]
+    Labels {
+        /// The issue whose labels were not set.
+        number: IssueNumber,
+        /// What went wrong, in the words of the adapter.
+        reason: String,
+    },
     /// One Status could not be written.
     #[error("cannot set the status of {number}: {reason}")]
     Write {
@@ -57,6 +65,13 @@ pub trait ProjectState {
     ///
     /// Returns [`SyncError::Write`] when the Status cannot be set.
     fn set_status(&mut self, number: IssueNumber, status: &StatusName) -> Result<(), SyncError>;
+
+    /// Replaces the labels of one issue with exactly `labels`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError::Labels`] when the labels cannot be set.
+    fn set_labels(&mut self, number: IssueNumber, labels: &[String]) -> Result<(), SyncError>;
 }
 
 /// Whether a run writes its moves.
@@ -94,6 +109,15 @@ impl Outcome {
         self.count(|decided| matches!(decided, Decided::Move { .. }))
     }
 
+    /// The cards whose labels change.
+    #[must_use]
+    pub fn relabeled(&self) -> usize {
+        self.evaluation
+            .iter()
+            .filter(|decision| decision.labels().is_some())
+            .count()
+    }
+
     /// The cards that stay.
     #[must_use]
     pub fn kept(&self) -> usize {
@@ -106,10 +130,10 @@ impl Outcome {
         self.count(|decided| matches!(decided, Decided::Frozen { .. }))
     }
 
-    /// Whether anything needs attention: a card to move or a card frozen.
+    /// Whether anything needs attention: a card to move or relabel, or a card frozen.
     #[must_use]
     pub fn pending(&self) -> bool {
-        self.moved() + self.frozen() > 0
+        self.moved() + self.relabeled() + self.frozen() > 0
     }
 
     fn count(&self, wanted: impl Fn(&Decided) -> bool) -> usize {
@@ -123,6 +147,9 @@ impl Outcome {
 impl fmt::Display for Outcome {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for decision in self.evaluation.iter() {
+            if let Some(change) = decision.labels() {
+                writeln!(formatter, "{} labels {change}", decision.number())?;
+            }
             match decision.outcome() {
                 Decided::Move { from, to, rule } => {
                     writeln!(formatter, "{} {from} -> {to} ({rule})", decision.number())?;
@@ -137,9 +164,13 @@ impl fmt::Display for Outcome {
             Mode::Apply => "",
             Mode::Preview => " (check, nothing written)",
         };
+        let relabeled = match self.relabeled() {
+            0 => String::new(),
+            count => format!(", {count} relabeled"),
+        };
         writeln!(
             formatter,
-            "{} kept, {} moved, {} frozen{suffix}",
+            "{} kept, {} moved{relabeled}, {} frozen{suffix}",
             self.kept(),
             self.moved(),
             self.frozen()
@@ -186,9 +217,13 @@ impl<S: ProjectState + ParentResolver> Sync<S> {
     }
 }
 
+/// The status move first, then the labels.
 fn write<S: ProjectState>(state: &mut S, decision: &Decision) -> Result<(), SyncError> {
-    match decision.outcome() {
-        Decided::Move { to, .. } => state.set_status(decision.number().clone(), &to),
-        Decided::Keep { .. } | Decided::Frozen { .. } => Ok(()),
+    if let Decided::Move { to, .. } = decision.outcome() {
+        state.set_status(decision.number().clone(), &to)?;
+    }
+    match decision.labels() {
+        Some(change) => state.set_labels(decision.number().clone(), change.result()),
+        None => Ok(()),
     }
 }

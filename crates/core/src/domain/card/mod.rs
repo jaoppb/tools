@@ -1,6 +1,6 @@
 //! A card of the Project: one issue with its status, facts and links.
 
-use crate::domain::facts::Facts;
+use crate::domain::facts::{Facts, Labels};
 use crate::domain::issue::{IssueNumber, Lifecycle, StatusName};
 use crate::domain::links::Links;
 
@@ -59,6 +59,16 @@ impl Card {
             standing: Standing::new(status, self.standing.lifecycle),
             ..self
         }
+    }
+
+    /// This card with exactly these labels.
+    #[must_use]
+    pub fn with_labels(self, labels: &[String]) -> Self {
+        let facts = self
+            .facts
+            .clone()
+            .with_labels(Labels::from_names(labels.iter().cloned()));
+        Self { facts, ..self }
     }
 
     /// The issue number.
@@ -139,6 +149,23 @@ impl Cards {
             self.0
                 .into_iter()
                 .map(|card| moved_if(card, number, status))
+                .collect(),
+        )
+    }
+
+    /// These cards with the card of `number` holding exactly `labels`.
+    #[must_use]
+    pub fn with_labels(self, number: &IssueNumber, labels: &[String]) -> Self {
+        Self(
+            self.0
+                .into_iter()
+                .map(|card| {
+                    if card.number == *number {
+                        card.with_labels(labels)
+                    } else {
+                        card
+                    }
+                })
                 .collect(),
         )
     }

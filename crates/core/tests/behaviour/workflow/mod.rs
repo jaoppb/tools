@@ -2,6 +2,7 @@
 //! cases the state machine cannot do, the explain trace and the speed.
 
 mod audit;
+mod labels;
 mod load;
 mod parity;
 mod rules;

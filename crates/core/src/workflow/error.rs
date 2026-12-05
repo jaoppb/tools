@@ -31,6 +31,25 @@ pub enum LoadError {
         /// The status it sets.
         status: String,
     },
+    /// A rule neither sets a status nor changes labels.
+    #[error("rule {0:?} has neither `set` nor `labels`")]
+    NoAction(String),
+    /// A rule names a label `[github.labels].items` does not declare.
+    #[error("rule {rule:?} names label {label:?}, which is not declared in [github.labels].items")]
+    UndeclaredLabel {
+        /// The rule id.
+        rule: String,
+        /// The label.
+        label: String,
+    },
+    /// A rule adds and removes the same label.
+    #[error("rule {rule:?} both adds and removes label {label:?}")]
+    LabelBothWays {
+        /// The rule id.
+        rule: String,
+        /// The label.
+        label: String,
+    },
     /// Neither the block nor its preset declares a status.
     #[error("no statuses are declared: list them in `statuses` or extend a preset")]
     NoStatuses,

@@ -89,4 +89,13 @@ impl Snapshot {
             ..self
         }
     }
+
+    /// This snapshot with the card of `number` holding exactly `labels`.
+    #[must_use]
+    pub fn with_labels(self, number: &IssueNumber, labels: &[String]) -> Self {
+        Self {
+            cards: self.cards.with_labels(number, labels),
+            ..self
+        }
+    }
 }
