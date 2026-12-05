@@ -62,6 +62,7 @@ items = [
     { title = "v0.3.1", description = "Patch: Nix package builds; release-note links at the tag", state = "closed" },
     { title = "v0.4.0", description = "Post-release iteration: audit rules on the workflow engine", state = "open" },
     { title = "v0.5.0", description = "Language-agnostic design token checking: template plus per-language checkers", state = "open" },
+    { title = "v0.6.0", description = "Deterministic review engine: plan diffing, diff classification, and round ledger for plan-review and diff-review", state = "open" },
 ]
 
 [github.issue_templates]
