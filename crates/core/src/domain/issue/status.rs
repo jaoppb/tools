@@ -216,6 +216,11 @@ impl Statuses {
         &self.default
     }
 
+    /// The board column of every declared status, in board order: its alias or its name.
+    pub fn columns(&self) -> impl Iterator<Item = &str> {
+        self.columns.iter().map(String::as_str)
+    }
+
     /// The declared statuses in board order.
     pub fn iter(&self) -> impl Iterator<Item = &StatusName> {
         self.names.iter()
