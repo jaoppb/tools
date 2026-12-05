@@ -23,12 +23,12 @@ runs:
         purge-created: 0
         purge-primary-key: never
 
-    # The devShell sets RUSTC_WRAPPER=sccache (flake.nix) and provides the binary. The GitHub Actions
-    # cache backend (the v2 cache service) needs the runtime variables that only JavaScript actions see, so this step
-    # exports them to the later steps, and `nix develop` passes them on. mozilla-actions/sccache-action
-    # is not used: it installs a second sccache whose post step then queries the devShell's server
-    # and fails on the version mismatch. `nix build` and `nix flake check` run in the sandbox, which
-    # sees none of this.
+    # The devShell sets RUSTC_WRAPPER=sccache (flake.nix) and provides the binary. Its GitHub
+    # Actions backend needs the v2 cache service and the runtime variables that only JavaScript
+    # actions see, so this step exports them to the later steps, and `nix develop` passes them on.
+    # mozilla-actions/sccache-action is not used: it installs a second sccache whose post step
+    # queries the devShell's server and fails on the version mismatch. `nix build` and
+    # `nix flake check` run in the sandbox, which sees none of this.
     - name: Export the GitHub Actions cache variables for sccache
       uses: actions/github-script@v9
       with:
