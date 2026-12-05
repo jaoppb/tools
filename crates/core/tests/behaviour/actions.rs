@@ -10,6 +10,14 @@ use tools_core::domain::actions::{Major, PinFormat, RepoId, Rules, Versions, sca
 const SHA: &str = "3d3c42e5aac5ba805825da76410c181273ba90b1";
 const OTHER: &str = "949feb2413d6458794dcd2491c4babbbce0c15c1";
 
+fn repo(text: &str) -> RepoId {
+    let (owner, name) = text.split_once('/').expect("owner/name");
+    RepoId {
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
 fn versions(latest: Option<&str>, tags: &[(&str, &str)]) -> Versions {
     Versions {
         latest_release: latest.map(str::to_owned),
@@ -67,7 +75,8 @@ fn no_rule_enabled_means_no_finding_and_no_request() {
 
 #[test]
 fn latest_major_compares_tag_and_sha_comment_with_the_latest_release() {
-    let port = MemoryActions::default().with("actions/checkout", versions(Some("v7.0.1"), &[]));
+    let port =
+        MemoryActions::default().with(&repo("actions/checkout"), versions(Some("v7.0.1"), &[]));
     let rules = latest_only();
     assert!(findings(&rules, "uses: actions/checkout@v7\n", &port).is_empty());
     assert!(
@@ -90,10 +99,10 @@ fn latest_major_compares_tag_and_sha_comment_with_the_latest_release() {
 fn latest_major_falls_back_to_tags_and_fails_when_nothing_gives_a_major() {
     let tagged = MemoryActions::default()
         .with(
-            "a/tags",
+            &repo("a/tags"),
             versions(None, &[("v2", SHA), ("v10.1.0", OTHER), ("nightly", SHA)]),
         )
-        .with("a/bare", versions(None, &[("nightly", SHA)]));
+        .with(&repo("a/bare"), versions(None, &[("nightly", SHA)]));
     let rules = latest_only();
     assert!(findings(&rules, "uses: a/tags@v10\n", &tagged).is_empty());
     assert_eq!(findings(&rules, "uses: a/tags@v2\n", &tagged).len(), 1);
@@ -103,7 +112,7 @@ fn latest_major_falls_back_to_tags_and_fails_when_nothing_gives_a_major() {
 
 #[test]
 fn latest_major_never_passes_a_ref_without_a_major() {
-    let port = MemoryActions::default().with("a/b", versions(Some("v3"), &[]));
+    let port = MemoryActions::default().with(&repo("a/b"), versions(Some("v3"), &[]));
     let rules = latest_only();
     assert_eq!(findings(&rules, "uses: a/b@main\n", &port).len(), 1);
     assert_eq!(
@@ -169,7 +178,7 @@ fn a_denied_or_disallowed_repository_is_not_looked_up() {
 
 #[test]
 fn a_pin_format_finding_still_looks_the_repository_up() {
-    let port = MemoryActions::default().with("a/b", versions(Some("v2"), &[]));
+    let port = MemoryActions::default().with(&repo("a/b"), versions(Some("v2"), &[]));
     let rules = Rules {
         pin_format: Some(PinFormat::ShaWithComment),
         ..latest_only()
@@ -177,6 +186,27 @@ fn a_pin_format_finding_still_looks_the_repository_up() {
     let found = findings(&rules, "uses: a/b@v1\n", &port);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[1].contains("[latest-major]"), "{found:?}");
+}
+
+#[test]
+fn a_sha_comment_that_is_not_a_version_is_quoted_in_the_finding() {
+    let port = MemoryActions::default().with(&repo("a/b"), versions(Some("v4"), &[("v4", SHA)]));
+    let rules = Rules {
+        pin_format: Some(PinFormat::ShaWithComment),
+        sha_matches_comment: true,
+        ..Rules::default()
+    };
+    let found = findings(&rules, &format!("uses: a/b@{SHA} # pinned v4\n"), &port);
+    assert_eq!(found.len(), 2, "{found:?}");
+    for message in &found {
+        assert!(message.contains("`# pinned v4`"), "{found:?}");
+        assert!(message.contains("expected `# vX`"), "{found:?}");
+    }
+    let bare = findings(&rules, &format!("uses: a/b@{SHA}\n"), &port);
+    assert!(
+        bare.iter().all(|m| m.contains("has no `# vX` comment")),
+        "{bare:?}"
+    );
 }
 
 #[test]
@@ -208,7 +238,7 @@ fn pin_format_demands_one_ref_style() {
 #[test]
 fn sha_matches_comment_checks_the_tag_of_the_commit() {
     let port = MemoryActions::default().with(
-        "a/b",
+        &repo("a/b"),
         versions(Some("v8"), &[("v7", SHA), ("v7.1.0", SHA), ("v8", OTHER)]),
     );
     let rules = Rules {
@@ -299,14 +329,15 @@ fn a_bare_number_ref_is_a_branch_and_a_version_needs_the_v() {
 
 #[test]
 fn a_release_that_is_not_a_version_falls_back_to_the_highest_tag() {
-    let port = MemoryActions::default().with("a/b", versions(Some("nightly"), &[("v4", SHA)]));
+    let port =
+        MemoryActions::default().with(&repo("a/b"), versions(Some("nightly"), &[("v4", SHA)]));
     assert!(findings(&latest_only(), "uses: a/b@v4\n", &port).is_empty());
 }
 
 #[test]
 fn a_backport_marked_latest_does_not_lower_the_latest_major() {
     let port = MemoryActions::default().with(
-        "a/b",
+        &repo("a/b"),
         versions(Some("v3.6.1"), &[("v4", SHA), ("v3", OTHER)]),
     );
     assert!(findings(&latest_only(), "uses: a/b@v4\n", &port).is_empty());
@@ -328,13 +359,16 @@ fn a_tag_names_a_major_only_with_the_v() {
 fn bare_calver_tags_and_release_do_not_outrank_the_v_tags() {
     let port = MemoryActions::default()
         .with(
-            "a/tags",
+            &repo("a/tags"),
             versions(
                 None,
                 &[("v4", SHA), ("2024.05", OTHER), ("20240101", OTHER)],
             ),
         )
-        .with("a/release", versions(Some("2024.05"), &[("v4", SHA)]));
+        .with(
+            &repo("a/release"),
+            versions(Some("2024.05"), &[("v4", SHA)]),
+        );
     let rules = latest_only();
     assert!(findings(&rules, "uses: a/tags@v4\n", &port).is_empty());
     assert!(findings(&rules, "uses: a/release@v4\n", &port).is_empty());
@@ -343,7 +377,7 @@ fn bare_calver_tags_and_release_do_not_outrank_the_v_tags() {
 #[test]
 fn bare_tags_count_only_when_the_repository_has_no_v_version() {
     let port = MemoryActions::default().with(
-        "a/b",
+        &repo("a/b"),
         versions(Some("1.2.3"), &[("1.2.3", SHA), ("0.9.0", OTHER)]),
     );
     let rules = Rules {
@@ -359,8 +393,10 @@ fn bare_tags_count_only_when_the_repository_has_no_v_version() {
 
 #[test]
 fn sha_matches_comment_ignores_bare_tags_in_a_v_tagged_repository() {
-    let port =
-        MemoryActions::default().with("a/b", versions(None, &[("v4", SHA), ("2024.05", OTHER)]));
+    let port = MemoryActions::default().with(
+        &repo("a/b"),
+        versions(None, &[("v4", SHA), ("2024.05", OTHER)]),
+    );
     let rules = Rules {
         sha_matches_comment: true,
         ..Rules::default()
