@@ -38,7 +38,7 @@ This repository is a monorepo for developer tools, repository management utiliti
 
 | Issue workflow rule | Enforcer | Status |
 |---------------------|----------|--------|
-| Labels (`type:*`, `area:*`) and milestones on open issues | `just issues-check` (also via Lefthook `pre-push`) | Enforced |
+| Labels (`type:*`, `area:*`) and milestones on open issues | `just issues-check` (CI job `Audit Issue Workflow Rules`; run it manually before filing or triaging) | Enforced |
 | Form structure | `.github/ISSUE_TEMPLATE/*.yml` with `blank_issues_enabled: false` | Enforced |
 | Repository configuration (settings, labels, milestones) | `just repo-check` & PR review | Enforced |
 | Workspace compilation, lints, tests | `just check` (also via Lefthook `pre-push`) | Enforced |
@@ -54,7 +54,7 @@ This repository is a monorepo for developer tools, repository management utiliti
 - **Setup.** Run `just setup` to configure Git hooks in your local clone.
 - **Hooks:**
   - `pre-commit`: Validates Rust code formatting (`just fmt-check`) and workspace lints (`just lint`) when Rust or Cargo manifest files change.
-  - `pre-push`: Runs full workspace validation (`just check`) and issue workflow audit (`just issues-check`).
+  - `pre-push`: Runs full workspace validation (`just check`). The live issue audit (`just issues-check`) is not a hook, so a push is never blocked by issue-tracker state it does not touch; CI runs it.
   - Local custom overrides can be placed in `lefthook-local.yml` (ignored by git).
 
 ## 3. Multi-repository organization onboarding

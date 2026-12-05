@@ -19,5 +19,3 @@ pre-push:
   commands:
     check:
       run: just check
-    issues-check:
-      run: just issues-check

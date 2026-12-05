@@ -55,7 +55,7 @@ To run one recipe without entering the devShell, prefix it: `nix develop -c just
 
 Lefthook automates code quality checks:
 - **`pre-commit`:** Runs `just fmt-check` and `just lint` (`cargo fmt --all -- --check`, `cargo clippy --workspace -- -D warnings`) whenever Rust or Cargo files are modified.
-- **`pre-push`:** Executes full workspace verification (`just check`) and the issue audit (`just issues-check`).
+- **`pre-push`:** Executes full workspace verification (`just check`). It does not run the issue audit, which inspects every open issue and could block a push over tracker state your commits do not touch; the CI job `Audit Issue Workflow Rules` runs it, and `just issues-check` runs it locally on demand.
 
 The hooks call `just`, so they run only inside the devShell: commit and push from a shell where it is entered (or direnv is allowed). Outside it they fail with the command to use.
 
@@ -148,7 +148,7 @@ Releases never touch `main` directly:
 1. File a `type:chore` issue for the bump (template, area, milestone).
 2. From an up-to-date `main`, run `just bump-version <major|minor|patch|X.Y.Z> --issue <n>` (add `--dry-run` to preview the version, branch, and PR text without changing anything). It needs an authenticated `gh`, creates `chore/<n>`, commits `chore: bump version to X.Y.Z (#n)`, pushes the branch, and opens the PR.
    The script also rotates the `Unreleased` section of `CHANGELOG.md` into `## [X.Y.Z] - <date>` and stages it with the version files. It refuses an empty section and a leftover `TODO(bump)` line; resolve those on `main` first. The `Release` workflow publishes that section as the GitHub release notes.
-   Before pushing, it runs `just check` and `just issues-check` on the bump commit (a failure switches back to `main` and deletes the branch), then pushes with `--no-verify`, since the `pre-push` hook would only repeat those checks. A failed push and a failed PR creation are reported separately, each quoting the error from `git` or `gh` and the command to retry.
+   Before pushing, it runs `just check` and `just issues-check` on the bump commit (a failure switches back to `main` and deletes the branch), then pushes with `--no-verify`, since the `pre-push` hook would only repeat `just check`. A failed push and a failed PR creation are reported separately, each quoting the error from `git` or `gh` and the command to retry.
 3. Merge the PR with a merge commit. The `Tag Release` workflow then tags the merge commit `vX.Y.Z` and calls the `Release` workflow, which validates the tag against the `Cargo.toml` version and publishes the GitHub Release with binaries. Pushing a `vX.Y.Z` tag by hand still triggers `Release` directly.
 
 **Long `pre-push` hooks.** Git opens the connection to the remote before it runs the `pre-push` hook, and `just check` on a cold cache can take long enough (about 15 minutes) for an idle SSH connection to drop, so the push fails after the hook passes. For such a push, keep the connection alive:

@@ -10,6 +10,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 - `tools actions check` audits the `uses:` references of `.github/workflows/` against the opt-in rules of a new `[actions]` table in `tools.toml` (`latest_major`, `pin_format`, `sha_matches_comment`, `allow`/`deny`/`ignore`), understanding `@vX` and `<sha> # vX`. It is a new `actions` cargo feature (default on) and the composite action gets `check-actions` and `actions-args` (#120, #121)
 
+### Changed
+
+- The Lefthook `pre-push` hook no longer runs `just issues-check`, so a push is not refused over issue-tracker state its commits do not touch; it runs `just check` only, and the `Audit Issue Workflow Rules` CI job keeps auditing the open issues (#140, #148)
+
 ### Fixed
 
 - `just bump-version` runs `just check` and `just issues-check` on the bump commit and then pushes with `--no-verify`, so a slow `pre-push` hook can no longer drop the SSH connection mid-push; a failed push and a failed PR creation are reported separately with the underlying `git` or `gh` error (#109, #128)
