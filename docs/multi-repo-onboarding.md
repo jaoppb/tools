@@ -117,8 +117,9 @@ A GitHub Project (v2) belongs to the owner, so `[github.project]` is declared on
 
 ```toml
 [github.project]
-number = 10                      # required once any other key is set
-title = "Tools"                  # optional; sync renames the Project
+number = 10                      # absent until `settings create` has made the Project and written it here
+title = "Tools"                  # sync renames the Project; required by `settings create`
+visibility = "public"            # public or private; set by create, drift in check, fixed by sync (undeclared: GitHub's value is kept)
 unmanaged = "warn"               # undeclared custom fields and options: ignore, warn (default), error or prune
 deprecated = ["Old field"]       # custom fields sync deletes, with their values on every card
 renames = { "Points" = "Effort" }  # field renames, old name -> declared name
@@ -154,6 +155,7 @@ name = "Item closed"
 enabled = true
 ```
 
+- **Creating the Project.** GitHub assigns the number, so a new repository declares `[github.project]` with a `title` and no `number`, and runs `tools project settings create` (`--dry-run` prints the plan and writes nothing). It creates the Project under `[github.repository].owner` (a user or an organization), writes `number = N` as the first key of `[github.project]` in `tools.toml` (comments and the rest of the file untouched; if that write fails the Project exists, so the error prints the number to add by hand), then reconciles the new Project like `settings sync` (fields, options, links, views; a manual step exits 1). It refuses, with exit 2, when `[github.project]` already has a `number` and when the owner already has a Project with that title (the error names its number: set it, or change the title); it never adopts an existing Project. Until the number is there, `settings check|sync` and `cards` exit 2 and name `settings create`.
 - **Linked repositories.** The repositories the run targets (`[github.repository]`, `[github].repositories` or `--repo`) must be linked to the Project; `sync` links a missing one. A linked repository outside the targets is a warning and is never unlinked.
 - **Fields and options.** `sync` creates a missing field, renames (through `renames`) and updates a field in place, and writes a select field's whole option list in the declared order, undeclared options kept after the declared ones; an option keeps its id, so the cards keep their value. A declared `color` or `description` is compared; an undeclared one keeps GitHub's (a new option is gray with no description). GitHub's own fields (Title, Assignees, Labels, Status, ...) are never reported or deleted. A field whose kind differs on GitHub cannot be changed: it is a manual step.
 - **Removal.** `deprecated` fields and options are removed by `sync`; undeclared ones only under `unmanaged = "prune"`. Removing an option or a field clears it on every card, and the line says so.

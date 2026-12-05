@@ -5,6 +5,7 @@ use std::fmt;
 use crate::domain::Repo;
 use crate::domain::project::{
     FieldDiff, LinkDiff, ProjectPlan, ProjectPlanError, ProjectSpec, ProjectState, ViewSpec,
+    Visibility,
 };
 
 /// Port for reading and writing the settings of one Project.
@@ -22,6 +23,17 @@ pub trait SettingsPort {
     ///
     /// [`SettingsError::Write`] when the write fails.
     fn set_title(&self, project: &ProjectState, title: &str) -> Result<(), SettingsError>;
+
+    /// Makes the Project public or private.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Write`] when the write fails.
+    fn set_visibility(
+        &self,
+        project: &ProjectState,
+        visibility: Visibility,
+    ) -> Result<(), SettingsError>;
 
     /// Links `repo` to the Project.
     ///
@@ -43,6 +55,86 @@ pub trait SettingsPort {
     ///
     /// [`SettingsError::Write`] when the write fails.
     fn create_view(&self, project: &ProjectState, view: &ViewSpec) -> Result<(), SettingsError>;
+}
+
+/// Port for creating a Project.
+pub trait CreatePort {
+    /// The numbers of the owner's Projects titled exactly `title`.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Read`] when the owner's Projects cannot be listed.
+    fn numbers_titled(&self, title: &str) -> Result<Vec<u32>, SettingsError>;
+
+    /// Creates an empty Project titled `title` and returns its number.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::Write`] when the Project cannot be created.
+    fn create(&self, title: &str) -> Result<u32, SettingsError>;
+}
+
+/// Why a Project cannot be created from the declaration.
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    /// `[github.project]` declares no `title`.
+    #[error("declare `title` in [github.project]: it names the Project to create")]
+    MissingTitle,
+    /// `[github.project]` already names a Project.
+    #[error(
+        "[github.project] already declares `number = {0}`: remove it to create another Project, or run `tools project settings sync` to reconcile that one"
+    )]
+    HasNumber(u32),
+    /// The owner already has a Project with the title.
+    #[error(
+        "Project #{number} \"{title}\" already exists: set `number = {number}` in [github.project] and run `tools project settings sync`, or change the title"
+    )]
+    Exists {
+        /// The title.
+        title: String,
+        /// The number of the Project that has it.
+        number: u32,
+    },
+    /// Listing or creating failed.
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+}
+
+/// The title `spec` creates a Project with, after checking that it may.
+///
+/// # Errors
+///
+/// [`CreateError`] when `spec` declares a number, declares no title, or the owner already has a
+/// Project with that title.
+pub fn creatable_title<'a, P: CreatePort>(
+    port: &P,
+    spec: &'a ProjectSpec,
+) -> Result<&'a str, CreateError> {
+    if let Some(number) = spec.number {
+        return Err(CreateError::HasNumber(number));
+    }
+    let title = spec
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .ok_or(CreateError::MissingTitle)?;
+    if let Some(number) = port.numbers_titled(title)?.into_iter().min() {
+        return Err(CreateError::Exists {
+            title: title.to_owned(),
+            number,
+        });
+    }
+    Ok(title)
+}
+
+/// Creates the Project `spec` declares and returns its number.
+///
+/// # Errors
+///
+/// [`CreateError`] as [`creatable_title`] does, and when the creation fails.
+pub fn create_project<P: CreatePort>(port: &P, spec: &ProjectSpec) -> Result<u32, CreateError> {
+    let title = creatable_title(port, spec)?;
+    Ok(port.create(title)?)
 }
 
 /// Whether a run writes.
@@ -171,11 +263,14 @@ impl<P: SettingsPort> SettingsSync<P> {
         Ok(outcome)
     }
 
-    /// Title, then links, then field creates and updates, then deletions, then views (on a fresh
+    /// Title, then visibility, then links, then field creates and updates, then deletions, then views (on a fresh
     /// read when fields changed, so a view can name a field this run created).
     fn apply(&self, state: &ProjectState, plan: &ProjectPlan) -> Result<(), SettingsError> {
         if let Some(title) = plan.title() {
             self.port.set_title(state, &title.desired)?;
+        }
+        if let Some(visibility) = plan.visibility() {
+            self.port.set_visibility(state, visibility.desired)?;
         }
         for link in plan.links() {
             if let LinkDiff::Link(repo) = link {
@@ -247,6 +342,18 @@ mod tests {
             Ok(())
         }
 
+        fn set_visibility(
+            &self,
+            _: &ProjectState,
+            visibility: Visibility,
+        ) -> Result<(), SettingsError> {
+            self.writes
+                .lock()
+                .expect("unpoisoned")
+                .push(format!("visibility {visibility}"));
+            Ok(())
+        }
+
         fn link(&self, _: &ProjectState, repo: &Repo) -> Result<(), SettingsError> {
             self.writes
                 .lock()
@@ -292,6 +399,69 @@ mod tests {
             FieldSpec::new("Effort", FieldKind::Number),
         ];
         spec
+    }
+
+    struct Owner {
+        existing: Vec<u32>,
+    }
+
+    impl CreatePort for Owner {
+        fn numbers_titled(&self, _: &str) -> Result<Vec<u32>, SettingsError> {
+            Ok(self.existing.clone())
+        }
+
+        fn create(&self, _: &str) -> Result<u32, SettingsError> {
+            Ok(42)
+        }
+    }
+
+    fn declared(number: Option<u32>, title: Option<&str>) -> ProjectSpec {
+        let mut spec = ProjectSpec::new(0);
+        spec.number = number;
+        spec.title = title.map(str::to_owned);
+        spec
+    }
+
+    #[test]
+    fn a_project_is_created_only_from_a_title_and_no_number() {
+        let owner = Owner { existing: vec![] };
+        assert_eq!(
+            create_project(&owner, &declared(None, Some("Tools"))).expect("creates"),
+            42
+        );
+        assert!(matches!(
+            create_project(&owner, &declared(None, None)),
+            Err(CreateError::MissingTitle)
+        ));
+        assert!(matches!(
+            create_project(&owner, &declared(None, Some("  "))),
+            Err(CreateError::MissingTitle)
+        ));
+        assert!(matches!(
+            create_project(&owner, &declared(Some(3), Some("Tools"))),
+            Err(CreateError::HasNumber(3))
+        ));
+    }
+
+    #[test]
+    fn a_title_the_owner_already_has_is_refused_naming_its_number() {
+        let owner = Owner {
+            existing: vec![9, 4],
+        };
+        let failure = create_project(&owner, &declared(None, Some("Tools"))).expect_err("exists");
+        assert!(matches!(failure, CreateError::Exists { number: 4, .. }));
+        assert!(failure.to_string().contains("number = 4"));
+    }
+
+    #[test]
+    fn sync_makes_the_project_public_before_the_rest() {
+        let fake = Fake::new(state());
+        let mut declared = spec();
+        declared.visibility = Some(Visibility::Public);
+        let sync = SettingsSync::new(&fake, declared, vec![Repo::new("o", "tools")]);
+        let _ = sync.run(SettingsMode::Apply);
+        let writes = fake.writes();
+        assert_eq!(writes[1], "visibility public", "{writes:?}");
     }
 
     #[test]

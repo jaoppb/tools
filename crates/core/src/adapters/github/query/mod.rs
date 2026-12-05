@@ -23,10 +23,17 @@ const REPO_LABELS: &str = include_str!("repo_labels.graphql");
 const REPO_MILESTONES: &str = include_str!("repo_milestones.graphql");
 const PROJECT_SETTINGS: &str = include_str!("project_settings.graphql");
 const REPOSITORY_ID: &str = include_str!("repository_id.graphql");
+const OWNER_PROJECTS: &str = include_str!("owner_projects.graphql");
 
 /// The mutation that links a repository to a Project. It takes two variables: `project` and
 /// `repository`.
 pub const LINK_PROJECT: &str = include_str!("link_project.graphql");
+
+/// The mutation that creates a Project. It takes two variables: `owner` and `title`.
+pub const CREATE_PROJECT: &str = include_str!("create_project.graphql");
+
+/// The mutation that makes a Project public or private. It takes one JSON variable: `input`.
+pub const SET_PROJECT_VISIBILITY: &str = include_str!("set_project_visibility.graphql");
 
 /// The mutation that creates a Project field. It takes one JSON variable: `input`.
 pub const CREATE_PROJECT_FIELD: &str = include_str!("create_project_field.graphql");
@@ -167,6 +174,12 @@ pub fn repo_milestones(target: &Target) -> String {
 #[must_use]
 pub fn project_settings(target: &Target) -> String {
     fill(PROJECT_SETTINGS, target)
+}
+
+/// The node id of the owner of `target` and its Projects.
+#[must_use]
+pub fn owner_projects(target: &Target) -> String {
+    fill(OWNER_PROJECTS, target)
 }
 
 /// The node id of `repo`.

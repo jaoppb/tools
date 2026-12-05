@@ -13,7 +13,7 @@ pub use self::field::{
     Color, FieldDiff, FieldKind, FieldOption, FieldSpec, Iteration, IterationConfig, OptionChange,
     OptionSpec, OptionWrite, ProjectField,
 };
-pub use self::plan::{LinkDiff, ProjectPlan, ProjectState, TitleDiff};
+pub use self::plan::{LinkDiff, ProjectPlan, ProjectState, TitleDiff, Visibility, VisibilityDiff};
 pub use self::view::{
     Direction, Layout, ManualDiff, ProjectView, ProjectWorkflow, SortBy, ViewCreate, ViewSpec,
     WorkflowSpec,
@@ -53,10 +53,12 @@ impl From<RepoPlanError> for ProjectPlanError {
 /// The declared Project settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSpec {
-    /// The Project number.
-    pub number: u32,
+    /// The Project number; `None` until `tools project settings create` has written it.
+    pub number: Option<u32>,
     /// The title it must have, when declared.
     pub title: Option<String>,
+    /// Whether the Project is public or private, when declared.
+    pub visibility: Option<Visibility>,
     /// What to do with undeclared custom fields and undeclared options of declared fields.
     pub unmanaged: Unmanaged,
     /// Custom fields to delete.
@@ -76,8 +78,9 @@ impl ProjectSpec {
     #[must_use]
     pub const fn new(number: u32) -> Self {
         Self {
-            number,
+            number: Some(number),
             title: None,
+            visibility: None,
             unmanaged: Unmanaged::Warn,
             deprecated: Vec::new(),
             renames: BTreeMap::new(),

@@ -4,8 +4,8 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use std::path::PathBuf;
 
 use tools_core::adapters::github::Target;
-use tools_core::application::{Mode, SettingsMode};
-use tools_core::config::{ConfigError, load_or_find};
+use tools_core::application::{CreateError, Mode, SettingsMode};
+use tools_core::config::{ConfigError, load_or_find, resolve_path};
 use tools_core::domain::Repo;
 use tools_core::domain::project::{ProjectPlanError, ProjectSpec};
 use tools_core::workflow::{LoadError, Workflow};
@@ -18,6 +18,10 @@ pub const CARDS: &str = "cards";
 pub const SETTINGS: &str = "settings";
 /// The verb that prints what would change and writes nothing.
 pub const CHECK: &str = "check";
+/// The verb that creates the Project.
+pub const CREATE: &str = "create";
+/// `--dry-run`: print what `create` would do and write nothing.
+pub const DRY_RUN: &str = "dry-run";
 /// The verb that writes.
 pub const SYNC: &str = "sync";
 /// `--explain <ISSUE>`: print the trace of one issue instead of the run report.
@@ -42,10 +46,16 @@ pub enum ResolveError {
     MissingOwner,
     #[error("repository is required (specify via --repo or in tools.toml)")]
     MissingRepository,
-    #[error("project number is required (specify via --project or in tools.toml)")]
-    MissingProject,
     #[error(
-        "no [github.project] in tools.toml: declare `number` and the settings to reconcile (see docs/multi-repo-onboarding.md)"
+        "project number is required (specify via --project or in tools.toml); `tools project settings create` creates the Project and writes its number"
+    )]
+    MissingProject,
+    #[error(transparent)]
+    Create(#[from] CreateError),
+    #[error("{0}")]
+    Write(String),
+    #[error(
+        "no [github.project] in tools.toml: declare `title` and the settings to create the Project from, or `number` for an existing one (see docs/multi-repo-onboarding.md)"
     )]
     MissingSettings,
 }
@@ -69,6 +79,8 @@ pub struct Arguments {
     repos: Vec<String>,
     project: Option<u32>,
     explain: Option<String>,
+    create: bool,
+    dry_run: bool,
 }
 
 /// Reads `tools project <noun> <verb>` from the matches of the `project` group.
@@ -98,11 +110,13 @@ pub fn parse(group: &ArgMatches) -> Result<Arguments, UsageError> {
     let Some((verb, matches)) = noun_matches.subcommand() else {
         return Err(usage(
             clap::error::ErrorKind::MissingSubcommand,
-            "a verb is required: check or sync",
+            "a verb is required: check, sync or (for settings) create",
         ));
     };
     Ok(Arguments {
         part,
+        create: verb == CREATE,
+        dry_run: matches.try_get_one::<bool>(DRY_RUN).ok().flatten().copied() == Some(true),
         mode: if verb == CHECK {
             Mode::Preview
         } else {
@@ -112,7 +126,9 @@ pub fn parse(group: &ArgMatches) -> Result<Arguments, UsageError> {
         owner: matches.get_one::<String>(OWNER).cloned(),
         repos: repos_of(matches),
         project: matches
-            .get_one::<String>(PROJECT)
+            .try_get_one::<String>(PROJECT)
+            .ok()
+            .flatten()
             .and_then(|p| p.parse().ok()),
         explain: matches
             .try_get_one::<String>(EXPLAIN)
@@ -131,6 +147,18 @@ impl Arguments {
     #[must_use]
     pub const fn part(&self) -> Part {
         self.part
+    }
+
+    /// Whether the run is `settings create`.
+    #[must_use]
+    pub const fn creates(&self) -> bool {
+        self.create
+    }
+
+    /// Whether `create` only prints what it would do.
+    #[must_use]
+    pub const fn dry_run(&self) -> bool {
+        self.dry_run
     }
 
     /// Whether the run writes.
@@ -155,8 +183,9 @@ impl Arguments {
     }
 
     /// The target of the run: `tools.toml` with the `--owner`, `--repo` and `--project`
-    /// overrides; `None` from the configuration when there is no `tools.toml`.
-    fn target(&self, configured: Option<Target>) -> Result<Target, ResolveError> {
+    /// overrides; `None` from the configuration when there is no `tools.toml`. The Project
+    /// number is whatever is declared, which may be none yet.
+    fn target_without_project(&self, configured: Option<Target>) -> Result<Target, ResolveError> {
         if !self.repos.is_empty() {
             let owner = self
                 .owner
@@ -165,13 +194,11 @@ impl Arguments {
                 .ok_or(ResolveError::MissingOwner)?;
             let project = self
                 .project
-                .or_else(|| configured.as_ref().and_then(Target::project))
-                .ok_or(ResolveError::MissingProject)?;
-            return Ok(Target::multi(owner, self.repos.clone(), Some(project)));
+                .or_else(|| configured.as_ref().and_then(Target::project));
+            return Ok(Target::multi(owner, self.repos.clone(), project));
         }
         let Some(mut target) = configured else {
             self.owner.as_ref().ok_or(ResolveError::MissingOwner)?;
-            self.project.ok_or(ResolveError::MissingProject)?;
             return Err(ResolveError::MissingRepository);
         };
         if let Some(owner) = self.owner.clone() {
@@ -180,6 +207,12 @@ impl Arguments {
         if let Some(project) = self.project {
             target = target.with_project(Some(project));
         }
+        Ok(target)
+    }
+
+    /// The target of a run that works on an existing Project.
+    fn target(&self, configured: Option<Target>) -> Result<Target, ResolveError> {
+        let target = self.target_without_project(configured)?;
         if target.project().is_none() {
             return Err(ResolveError::MissingProject);
         }
@@ -216,11 +249,43 @@ impl Arguments {
         let mut spec = cfg.project()?.ok_or(ResolveError::MissingSettings)?;
         let target = self.target(Some(cfg.target()))?;
         if let Some(number) = target.project() {
-            spec.number = number;
+            spec.number = Some(number);
         }
         let repos = target.repo_coords();
         Ok((target, spec, repos))
     }
+
+    /// Resolves what `settings create` works on: the target without a Project, the declared
+    /// settings, the repositories to link and the `tools.toml` that gets the new number.
+    ///
+    /// # Errors
+    ///
+    /// Fails when configuration cannot be found or read, when it declares no `[github.project]`,
+    /// when it already names a Project (or `--project` does), or when the target lacks
+    /// owner/repo.
+    pub fn resolve_create(
+        &self,
+    ) -> Result<(Target, ProjectSpec, Vec<Repo>, PathBuf), ResolveError> {
+        let path = resolve_path(self.config_path.as_deref())?;
+        let cfg = load_or_find(Some(&path))?;
+        let spec = cfg.project()?.ok_or(ResolveError::MissingSettings)?;
+        let target = self.target_without_project(Some(cfg.target()))?;
+        let repos = target.repo_coords();
+        Ok((target, spec, repos, path))
+    }
+}
+
+fn create_verb() -> Command {
+    Command::new(CREATE)
+        .about(
+            "Create the Project [github.project] declares, write its number into tools.toml, then reconcile it like `sync`",
+        )
+        .arg(
+            Arg::new(DRY_RUN)
+                .long(DRY_RUN)
+                .action(ArgAction::SetTrue)
+                .help("Print what would be created and planned, and write nothing"),
+        )
 }
 
 fn verbs(noun: Command, explain: bool) -> Command {
@@ -246,10 +311,16 @@ fn verbs(noun: Command, explain: bool) -> Command {
     } else {
         "Write the title, links, fields, options and missing views; exits 1 while a manual step or an undeclared item at `error` remains"
     });
-    noun.subcommand_required(true)
+    let noun = noun
+        .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(check)
-        .subcommand(sync)
+        .subcommand(sync);
+    if explain {
+        noun
+    } else {
+        noun.subcommand(create_verb())
+    }
 }
 
 /// A hidden verb that only exists to name its replacement.

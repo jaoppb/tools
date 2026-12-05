@@ -7,8 +7,25 @@ use serde::{Deserialize, Deserializer};
 use super::UnmanagedConfig;
 use crate::domain::project::{
     Color, Direction, FieldKind, FieldSpec, IterationConfig, Layout, OptionSpec, ProjectPlanError,
-    ProjectSpec, SortBy, ViewSpec, WorkflowSpec,
+    ProjectSpec, SortBy, ViewSpec, Visibility, WorkflowSpec,
 };
+
+/// The `visibility` of `[github.project]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum VisibilityConfig {
+    Public,
+    Private,
+}
+
+impl From<VisibilityConfig> for Visibility {
+    fn from(visibility: VisibilityConfig) -> Self {
+        match visibility {
+            VisibilityConfig::Public => Self::Public,
+            VisibilityConfig::Private => Self::Private,
+        }
+    }
+}
 
 /// The `[github.project]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -20,6 +37,9 @@ pub struct ProjectConfig {
     /// Project title, if declared.
     #[serde(default)]
     title: Option<String>,
+    /// Whether the Project is public or private, if declared.
+    #[serde(default)]
+    visibility: Option<VisibilityConfig>,
     /// What to do with undeclared custom fields and options (default `warn`).
     #[serde(default)]
     unmanaged: Option<UnmanagedConfig>,
@@ -50,6 +70,7 @@ impl ProjectConfig {
     /// Whether a key other than `number` is set.
     fn declares_settings(&self) -> bool {
         self.title.is_some()
+            || self.visibility.is_some()
             || self.unmanaged.is_some()
             || !self.deprecated.is_empty()
             || !self.renames.is_empty()
@@ -58,22 +79,17 @@ impl ProjectConfig {
             || !self.workflows.is_empty()
     }
 
-    /// The declared settings, `None` when the table only has no number and nothing else.
+    /// The declared settings, `None` when the table declares nothing. Without a `number` the
+    /// Project does not exist yet: `tools project settings create` makes it from them.
     ///
     /// # Errors
     ///
-    /// [`ProjectPlanError::Validation`] when settings are declared without a number, or a value
-    /// is malformed.
+    /// [`ProjectPlanError::Validation`] when a value is malformed.
     pub fn spec(&self) -> Result<Option<ProjectSpec>, ProjectPlanError> {
-        let Some(number) = self.number else {
-            return if self.declares_settings() {
-                Err(ProjectPlanError::Validation(
-                    "`number` is required in [github.project] when other keys are set".into(),
-                ))
-            } else {
-                Ok(None)
-            };
-        };
+        let number = self.number;
+        if number.is_none() && !self.declares_settings() {
+            return Ok(None);
+        }
         let fields = self
             .fields
             .iter()
@@ -82,6 +98,7 @@ impl ProjectConfig {
         Ok(Some(ProjectSpec {
             number,
             title: self.title.clone(),
+            visibility: self.visibility.map(Visibility::from),
             unmanaged: self.unmanaged.unwrap_or(UnmanagedConfig::Warn).into(),
             deprecated: self.deprecated.clone(),
             renames: self.renames.clone(),
@@ -350,7 +367,7 @@ mod tests {
         )
         .expect("valid")
         .expect("declared");
-        assert_eq!(spec.number, 10);
+        assert_eq!(spec.number, Some(10));
         assert_eq!(spec.title.as_deref(), Some("Tools"));
         assert_eq!(spec.unmanaged, crate::domain::repo::Unmanaged::Error);
         let status = spec.field("status").expect("declared");
@@ -383,9 +400,15 @@ mod tests {
     }
 
     #[test]
-    fn settings_without_a_number_are_an_error() {
-        let failure = spec("title = \"Tools\"").expect_err("no number");
-        assert!(failure.to_string().contains("`number` is required"));
+    fn settings_without_a_number_describe_a_project_to_create() {
+        let spec = spec("title = \"Tools\"\nvisibility = \"public\"")
+            .expect("valid")
+            .expect("declared");
+        assert_eq!(spec.number, None);
+        assert_eq!(spec.title.as_deref(), Some("Tools"));
+        assert_eq!(spec.visibility, Some(Visibility::Public));
+        let bad: Result<ProjectConfig, _> = toml::from_str("visibility = \"internal\"");
+        assert!(bad.is_err());
     }
 
     #[test]

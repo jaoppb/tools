@@ -17,7 +17,8 @@ pub use crate::application::repo::{
     RepoPort, RepoSync, RepoSyncError, RepoSyncMode, RepoSyncOutcome,
 };
 pub use crate::application::settings::{
-    SettingsError, SettingsMode, SettingsOutcome, SettingsPort, SettingsSync,
+    CreateError, CreatePort, SettingsError, SettingsMode, SettingsOutcome, SettingsPort,
+    SettingsSync, creatable_title, create_project,
 };
 
 use crate::domain::{IssueNumber, Snapshot, StatusName};

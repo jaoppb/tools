@@ -608,9 +608,61 @@ pub fn load_or_find(explicit_path: Option<&Path>) -> Result<Config, ConfigError>
     }
 }
 
+/// The path of the `tools.toml` [`load_or_find`] reads.
+///
+/// # Errors
+///
+/// [`ConfigError::NotFound`] when there is none, [`ConfigError::Io`] when the working directory
+/// cannot be read.
+pub fn resolve_path(explicit_path: Option<&Path>) -> Result<PathBuf, ConfigError> {
+    if let Some(path) = explicit_path {
+        return Ok(path.to_path_buf());
+    }
+    let cwd = std::env::current_dir().map_err(|source| ConfigError::Io {
+        path: PathBuf::from("."),
+        source,
+    })?;
+    find_config(&cwd).ok_or(ConfigError::NotFound)
+}
+
+/// Writes `number = <number>` as the first key of `[github.project]` in `contents`, leaving
+/// everything else, comments included, as it was.
+///
+/// # Errors
+///
+/// A message when `contents` is not TOML or has no `[github.project]` table.
+pub fn with_project_number(contents: &str, number: u32) -> Result<String, String> {
+    let mut document: toml_edit::DocumentMut = contents
+        .parse()
+        .map_err(|error: toml_edit::TomlError| error.to_string())?;
+    let project = document
+        .get_mut("github")
+        .and_then(|github| github.get_mut("project"))
+        .ok_or("there is no [github.project] table")?;
+    let table = project
+        .as_table_like_mut()
+        .ok_or("[github.project] is not a table")?;
+    table.insert("number", toml_edit::value(i64::from(number)));
+    if let Some(table) = project.as_table_mut() {
+        table.sort_values_by(|left, _, right, _| (*right == "number").cmp(&(*left == "number")));
+    }
+    Ok(document.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_project_number_becomes_the_first_key_and_comments_survive() {
+        let toml = "[github.repository]\nowner = \"o\"\nname = \"n\"\n\n# The Project.\n[github.project]\ntitle = \"Tools\" # name\nvisibility = \"public\"\n\n[[github.project.fields]]\nname = \"Status\"\nkind = \"single_select\"\n";
+        let written = with_project_number(toml, 7).expect("written");
+        assert_eq!(
+            written,
+            toml.replace("[github.project]\n", "[github.project]\nnumber = 7\n")
+        );
+        assert!(with_project_number("[github.repository]\n", 7).is_err());
+    }
 
     #[test]
     fn the_release_block_is_optional_and_validated_at_load() {
@@ -765,7 +817,7 @@ mod tests {
             .project()
             .expect("valid")
             .expect("project should exist");
-        assert_eq!(project.number, 4);
+        assert_eq!(project.number, Some(4));
         assert_eq!(project.title.as_deref(), Some("Tools Roadmap"));
 
         let labels = config
@@ -1037,14 +1089,15 @@ mod tests {
     }
 
     #[test]
-    fn project_settings_without_a_number_fail_to_load() {
-        let failure = load_from_str(
+    fn project_settings_without_a_number_load_and_leave_the_target_without_a_project() {
+        let config = load_from_str(
             "[github.repository]\nowner = \"o\"\nname = \"n\"\n\n[github.project]\ntitle = \"T\"\n",
         )
-        .expect_err("no number");
-        assert!(
-            failure.to_string().contains("`number` is required"),
-            "{failure}"
+        .expect("a Project to create is a valid declaration");
+        assert_eq!(config.target().project(), None);
+        assert_eq!(
+            config.project().expect("valid").expect("declared").number,
+            None
         );
     }
 }

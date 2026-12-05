@@ -4,6 +4,7 @@ fragment ProjectSettings on ProjectV2 {
   id
   number
   title
+  public
   fields(first: 100) {
     nodes {
       ... on ProjectV2Field { id databaseId name dataType }

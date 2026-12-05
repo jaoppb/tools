@@ -5,11 +5,17 @@
 //! settings against `[github.project]` and exits with 1 on drift; `settings sync` writes the
 //! title, links, fields, options and missing views and exits with 1 while a manual step (a view
 //! difference, a workflow, a field's kind) or an undeclared item at `error` remains.
+//! `settings create` creates the declared Project, writes its number into `tools.toml`, then
+//! syncs it.
 
 pub mod cli;
 
 use tools_core::adapters::github::{GhProject, GhProjectSettings};
-use tools_core::application::{Mode, Outcome, SettingsError, SettingsSync, Sync};
+use tools_core::application::{
+    CreateError, Mode, Outcome, SettingsError, SettingsSync, Sync, creatable_title, create_project,
+};
+use tools_core::config::with_project_number;
+use tools_core::domain::project::ProjectState;
 use tools_core::workflow::Decision;
 
 use crate::Exit;
@@ -41,12 +47,62 @@ fn cards(arguments: &Arguments) -> Result<Exit, Exit> {
 }
 
 fn settings(arguments: &Arguments) -> Result<Exit, Exit> {
+    if arguments.creates() {
+        return create(arguments);
+    }
     let (target, spec, repos) = arguments.resolve_settings().map_err(Exit::failed)?;
     let sync = SettingsSync::new(GhProjectSettings::new(target), spec, repos);
     match sync.run(arguments.settings_mode()) {
         Ok(outcome) => Ok(Exit::new(outcome.to_string(), 0)),
         Err(SettingsError::Drift(outcome)) => Err(Exit::new(outcome.to_string(), 1)),
         Err(error) => Err(Exit::failed(error)),
+    }
+}
+
+/// `settings create`: makes the Project, writes its number into `tools.toml`, then reconciles it
+/// like `settings sync`.
+fn create(arguments: &Arguments) -> Result<Exit, Exit> {
+    let (target, mut spec, repos, path) = arguments.resolve_create().map_err(Exit::failed)?;
+    let owner = target.owner().to_owned();
+    let port = GhProjectSettings::new(target.clone());
+    if arguments.dry_run() {
+        let title = creatable_title(&port, &spec).map_err(Exit::failed)?;
+        let plan = ProjectState::new("", 0, title)
+            .plan(&spec, &repos)
+            .map_err(Exit::failed)?;
+        return Ok(Exit::new(
+            format!(
+                "would create the Project \"{title}\" of {owner} and write its number into {}\nthen reconcile it (against an empty Project):\n{plan}",
+                path.display()
+            ),
+            0,
+        ));
+    }
+    let number = create_project(&port, &spec).map_err(|error: CreateError| Exit::failed(error))?;
+    let written = std::fs::read_to_string(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|contents| with_project_number(&contents, number))
+        .and_then(|contents| std::fs::write(&path, contents).map_err(|error| error.to_string()));
+    if let Err(error) = written {
+        return Err(Exit::failed(format!(
+            "created Project #{number} of {owner} but could not write {}: {error}; add `number = {number}` to [github.project] and run `tools project settings sync`",
+            path.display()
+        )));
+    }
+    let created = format!(
+        "created Project #{number} of {owner}; wrote `number = {number}` into {}\n",
+        path.display()
+    );
+    spec.number = Some(number);
+    let sync = SettingsSync::new(
+        GhProjectSettings::new(target.with_project(Some(number))),
+        spec,
+        repos,
+    );
+    match sync.run(tools_core::application::SettingsMode::Apply) {
+        Ok(outcome) => Ok(Exit::new(format!("{created}{outcome}"), 0)),
+        Err(SettingsError::Drift(outcome)) => Err(Exit::new(format!("{created}{outcome}"), 1)),
+        Err(error) => Err(Exit::failed(format!("{created}{error}"))),
     }
 }
 

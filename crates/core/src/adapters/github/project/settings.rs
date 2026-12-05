@@ -4,15 +4,16 @@ use serde_json::{Value, json};
 
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{
-    parse_project_settings, parse_projects_owner, parse_repository_id,
+    parse_created_project, parse_owner_projects, parse_project_settings, parse_projects_owner,
+    parse_repository_id,
 };
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
 use crate::adapters::github::target::Target;
-use crate::application::{SettingsError, SettingsPort};
+use crate::application::{CreatePort, SettingsError, SettingsPort};
 use crate::domain::Repo;
 use crate::domain::project::{
-    FieldDiff, FieldKind, IterationConfig, Layout, OptionWrite, ProjectState, ViewSpec,
+    FieldDiff, FieldKind, IterationConfig, Layout, OptionWrite, ProjectState, ViewSpec, Visibility,
 };
 
 /// The REST API version that can create Project views.
@@ -66,6 +67,42 @@ impl GhProjectSettings {
     }
 }
 
+impl GhProjectSettings {
+    fn owner_projects(&self) -> Result<(String, Vec<(u32, String)>), GhError> {
+        let reply = self
+            .runner
+            .graphql(&query::owner_projects(&self.target), &[])?;
+        parse_owner_projects(&reply)
+    }
+}
+
+impl CreatePort for GhProjectSettings {
+    fn numbers_titled(&self, title: &str) -> Result<Vec<u32>, SettingsError> {
+        let (_, projects) = self.owner_projects().map_err(|error| {
+            SettingsError::Read(format!(
+                "cannot list the Projects of {}: {error}",
+                self.target.owner()
+            ))
+        })?;
+        Ok(projects
+            .into_iter()
+            .filter(|(_, existing)| existing == title)
+            .map(|(number, _)| number)
+            .collect())
+    }
+
+    fn create(&self, title: &str) -> Result<u32, SettingsError> {
+        let created = self.owner_projects().and_then(|(owner, _)| {
+            let fields = [format!("owner={owner}"), format!("title={title}")];
+            let reply = self.runner.graphql(query::CREATE_PROJECT, &fields)?;
+            parse_created_project(&reply)
+        });
+        created.map_err(|error| {
+            SettingsError::Write(format!("failed to create the Project '{title}': {error}"))
+        })
+    }
+}
+
 impl SettingsPort for GhProjectSettings {
     fn read(&self) -> Result<ProjectState, SettingsError> {
         self.read_state().map_err(|error| {
@@ -82,6 +119,19 @@ impl SettingsPort for GhProjectSettings {
         self.write(
             &format!("set the Project title to '{title}'"),
             self.runner.graphql(query::UPDATE_PROJECT_TITLE, &fields),
+        )
+    }
+
+    fn set_visibility(
+        &self,
+        project: &ProjectState,
+        visibility: Visibility,
+    ) -> Result<(), SettingsError> {
+        let input = json!({ "projectId": project.id, "public": visibility.is_public() });
+        self.write(
+            &format!("make the Project {visibility}"),
+            self.runner
+                .graphql_json(query::SET_PROJECT_VISIBILITY, &json!({ "input": input })),
         )
     }
 
