@@ -157,6 +157,10 @@ impl Case {
             .args(words)
             .current_dir(self.work())
             .envs(git_env())
+            // A git hook (pre-push) exports these: the binary must work in the clone, not there.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
             .env("PATH", search)
             .env("GH_LOG", self.root.join("gh.log"))
             .env("GITHUB_ACTIONS", "true")
