@@ -33,7 +33,7 @@ runs:
       uses: actions/github-script@v9
       with:
         script: |
-          for (const name of ['ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
+          for (const name of ['ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
             if (process.env[name]) core.exportVariable(name, process.env[name]);
           }
 
