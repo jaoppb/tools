@@ -69,7 +69,9 @@ fn create(arguments: &Arguments) -> Result<Exit, Exit> {
         let title = creatable_title(&port, &spec).map_err(Exit::failed)?;
         let plan = ProjectState::new("", 0, title)
             .plan(&spec, &repos)
-            .map_err(Exit::failed)?;
+            .map_err(Exit::failed)?
+            .to_string()
+            .replace("Project #0:", "Project:");
         return Ok(Exit::new(
             format!(
                 "would create the Project \"{title}\" of {owner} and write its number into {}\nthen reconcile it (against an empty Project):\n{plan}",
