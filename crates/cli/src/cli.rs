@@ -12,6 +12,17 @@ pub const OWNER: &str = "owner";
 /// `--repo`: a repository name, repeatable.
 pub const REPO: &str = "repo";
 
+/// What `--version` prints: the version, then the commit, target and enabled cargo features.
+const LONG_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    "\ncommit: ",
+    env!("TOOLS_BUILD_COMMIT"),
+    "\ntarget: ",
+    env!("TOOLS_BUILD_TARGET"),
+    "\nfeatures: ",
+    env!("TOOLS_BUILD_FEATURES"),
+);
+
 /// `--project`: the GitHub Project number, on the verbs that read a Project.
 pub const PROJECT: &str = "project";
 
@@ -90,6 +101,8 @@ pub enum Invocation {
 pub fn command() -> Command {
     let root = Command::new("tools")
         .about("Issue workflow, repository and project automation")
+        .version(env!("CARGO_PKG_VERSION"))
+        .long_version(LONG_VERSION)
         .subcommand_required(true)
         .arg_required_else_help(true)
         .arg(

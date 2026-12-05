@@ -163,6 +163,13 @@ jobs:
 
       - name: Verify the installed binary on PATH
         run: |
+          # `tools` writes its reports to standard error.
+          first_line="$(tools --version 2>&1 | head -n 1)"
+          expected="tools $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "$first_line" != "$expected" ]; then
+            echo "::error::tools --version printed '$first_line', expected '$expected'"
+            exit 1
+          fi
           tools --help
           tools issues check --help
           tools repo check --help

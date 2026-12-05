@@ -8,6 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Added
 
+- `tools --version` (and `-V`) prints the version, then the build commit, target and enabled cargo features; the composite action checks the installed binary's version against the resolved one and fails on a mismatch (skipping, with a warning, a release too old to report one), and the `action-test` job asserts it (#108, #160)
 - `tools actions check` audits the `uses:` references of `.github/workflows/` against the opt-in rules of a new `[actions]` table in `tools.toml` (`latest_major`, `pin_format`, `sha_matches_comment`, `allow`/`deny`/`ignore`), understanding `@vX` and `<sha> # vX`. It is a new `actions` cargo feature (default on) and the composite action gets `check-actions` and `actions-args` (#120, #121)
 - `[github.rulesets]` declares repository branch rulesets (matched by name, with `[github.overrides.<repo>.rulesets]`), and `tools repo check|sync` reconciles them like labels and milestones; `--rulesets` and `just rulesets-sync` select them. The modeled rule types (`deletion`, `non_fast_forward`, `pull_request`, `required_status_checks`, `required_linear_history`, `required_signatures`) are authoritative, their parameters are compared only when declared, and rule types or parameters `tools.toml` does not model are kept on update and reported. `allowed_merge_methods` must agree with `[github.repository.settings]` (#126, #161)
 
