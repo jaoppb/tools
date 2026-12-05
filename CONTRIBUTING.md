@@ -22,6 +22,7 @@ This repository enforces strict issue hygiene and commit conventions as document
   - [Commit Messages](#commit-messages)
 - [Pull Requests & Merge Policy](#pull-requests--merge-policy)
 - [Releasing](#releasing)
+- [Patch releases from a maintenance branch](#patch-releases-from-a-maintenance-branch)
 - [Workspace Verification & Recipes](#workspace-verification--recipes)
 
 ---
@@ -113,6 +114,8 @@ Examples:
 - `docs/31`
 - `fix/42`
 
+A backport to a maintenance branch (see [Patch releases from a maintenance branch](#patch-releases-from-a-maintenance-branch)) adds the line to the name: `<type>/<issue>-v<major>.<minor>` (for example `fix/42-v0.3`).
+
 ### Commit Messages
 
 Commit titles must strictly conform to:
@@ -168,6 +171,24 @@ or set `ServerAliveInterval 30` and `ServerAliveCountMax 60` for `github.com` in
 - `Release` replaces an existing GitHub Release for the tag (the tag stays) and uploads every binary again, so re-running is safe. "Re-run failed jobs" on the original run still works when only part of `Release` failed.
 
 `scripts/release-tag.sh` holds this logic; `just workflows-check` lints the workflows and runs its tests.
+
+---
+
+## Patch releases from a maintenance branch
+
+[Releasing](#releasing) only covers releases from `main`. When `main` already carries features of the next minor, a patch of the previous line (for example v0.3.1, cut from `v0.3.0` plus backports) is cut from a maintenance branch instead. The commands below are the current ones; they change when the release tooling does.
+
+1. **Create the branch.** `release/v<major>.<minor>`, from the last tag of that line (`git branch release/v0.3 v0.3.0`).
+2. **Protect it.** Add `refs/heads/release/v<major>.<minor>` to `include` of the `main` item in `[github.rulesets]` in `tools.toml`, merge that to `main`, and run `tools repo sync --rulesets` (`just rulesets-sync`) from `main`. The required outcome is the one `main` has: a pull request is required, merge commit only, the strict required status checks, no deletion and no force-push, and no bypass actors, so not even an admin can merge past a red required check. Check the live ruleset matches it (`tools repo check`).
+3. **Keep `tools.toml` in step.** The branch's `tools.toml` is a verbatim copy of `main`'s, re-copied in a dedicated PR after each change to milestones, labels or rulesets has merged on `main` and been synced.
+4. **Create the patch milestone first.** The milestone must exist on GitHub before the `main` PR that declares it can merge. `main`'s required checks apply to admins too, so "merge, then sync" fails while any required audit is red: create the milestone (`gh api repos/<owner>/<repo>/milestones`, same title, description and state as `tools.toml`), re-run the checks, merge, then run `just milestones-sync` from `main` to confirm it reports in sync. Closing it after the release is the reverse: `repo-check` is not required on `main`, so the closing PR merges and the sync closes it live, and only then is `tools.toml` re-copied to the maintenance branch.
+5. **Backport one fix per PR.** `git cherry-pick -x -m 1 <merge sha>` onto a branch named `<type>/<issue>-v<major>.<minor>`, targeting the maintenance branch, with `Refs #<original issue>` (closing keywords do not fire on a non-default base). A `CHANGELOG.md` conflict resolves to `### Fixed` plus the bullet text as on `main`.
+6. **Bump by hand.** `just bump-version` opens its PR against `main`, so do what it does: change `[workspace.package].version` with the same `sed`, run `cargo check --workspace`, run `scripts/rotate-changelog.sh`, and add the migration guide (`docs/migrations/<version>.md`). Close the bump issue by hand, for the same non-default-base reason.
+7. **Tag.** Run `Tag Release` by hand on the maintenance branch with an explicit `ref=<bump merge sha>` (`gh workflow run tag-release.yml --ref release/v0.3 -f tag=v0.3.1 -f ref=<sha>`). Never move a tag: fix forward with the next patch.
+8. **Reconcile `main`.** After the tag, `main` gets the `## [X.Y.Z]` `CHANGELOG.md` section (bullets moved out of `Unreleased`, the migration guide copied, `[Unreleased]` still comparing from the last minor) and the milestone close.
+9. **Freeze it.** When the next minor ships, remove the branch's ref from the ruleset `include` (same `tools.toml` change and `tools repo sync --rulesets` from `main`), so no patch of an older line ever becomes the GitHub "latest" release.
+
+Live GitHub configuration (settings, labels, milestones, rulesets) is reconciled only from `main`, never from the maintenance branch.
 
 ---
 
