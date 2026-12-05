@@ -23,13 +23,19 @@ runs:
         purge-created: 0
         purge-primary-key: never
 
-    # The devShell sets RUSTC_WRAPPER=sccache (flake.nix) and provides the binary. This step only
-    # exports the runtime variables (ACTIONS_CACHE_URL, ACTIONS_RESULTS_URL, ACTIONS_RUNTIME_TOKEN)
-    # that the sccache GitHub Actions backend needs, and `nix develop` passes them on. It also
-    # installs its own sccache, which the devShell's shadows. `nix build` and `nix flake check` run
-    # in the sandbox, which sees none of this.
+    # The devShell sets RUSTC_WRAPPER=sccache (flake.nix) and provides the binary. The GitHub Actions
+    # cache backend needs the runtime variables that only JavaScript actions see, so this step
+    # exports them to the later steps, and `nix develop` passes them on. mozilla-actions/sccache-action
+    # is not used: it installs a second sccache whose post step then queries the devShell's server
+    # and fails on the version mismatch. `nix build` and `nix flake check` run in the sandbox, which
+    # sees none of this.
     - name: Export the GitHub Actions cache variables for sccache
-      uses: mozilla-actions/sccache-action@v0.0.11
+      uses: actions/github-script@v9
+      with:
+        script: |
+          for (const name of ['ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN']) {
+            if (process.env[name]) core.exportVariable(name, process.env[name]);
+          }
 
     # sccache does not cache incremental compilations, so the CI builds are not incremental.
     - name: Point sccache at the GitHub Actions cache
