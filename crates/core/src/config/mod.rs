@@ -1,6 +1,7 @@
 //! Configuration for repository target, repository settings, and the workflow, read from `tools.toml`.
 
 use crate::adapters::github::target::Target;
+use crate::domain::release::{Release, ReleaseError};
 pub use crate::domain::repo::{
     MergeCommitMessage, MergeCommitTitle, MilestoneState, ProjectDiff, RepoLabel,
     RepoLabelsOverlay, RepoLabelsSpec, RepoMilestone, RepoMilestoneSpec, RepoMilestonesOverlay,
@@ -13,7 +14,7 @@ pub mod migrate;
 mod schema;
 use schema::{
     ActionsConfig, LabelsConfig, LabelsOverlayConfig, MilestonesConfig, MilestonesOverlayConfig,
-    RepositorySettingsConfig,
+    ReleaseConfig, RepositorySettingsConfig,
 };
 use schema::{RulesetsConfig, RulesetsOverlayConfig};
 
@@ -32,6 +33,9 @@ pub struct Config {
     /// The `[actions]` block, when the file has one.
     #[serde(default)]
     actions: Option<ActionsConfig>,
+    /// The `[release]` block, when the file has one.
+    #[serde(default)]
+    release: Option<ReleaseConfig>,
 }
 
 impl Config {
@@ -83,6 +87,16 @@ impl Config {
     #[must_use]
     pub fn actions(&self) -> Option<crate::domain::actions::Rules> {
         self.actions.clone().map(Into::into)
+    }
+
+    /// The `[release]` settings, `None` when the file has no such block.
+    ///
+    /// # Errors
+    ///
+    /// A [`ReleaseError`]; a file read by the `load_*` functions has been validated already, so
+    /// this only fails for a `Config` built another way.
+    pub fn release(&self) -> Result<Option<Release>, ReleaseError> {
+        self.release.clone().map(Release::try_from).transpose()
     }
 
     /// The legacy-to-canonical label mappings of `[github.labels].migrations`, empty when unset.
@@ -326,6 +340,15 @@ pub enum ConfigError {
         #[source]
         source: Box<LoadError>,
     },
+    /// The `[release]` block is invalid.
+    #[error("invalid [release] block in {path}: {source}")]
+    Release {
+        /// File path.
+        path: PathBuf,
+        /// What is wrong.
+        #[source]
+        source: ReleaseError,
+    },
     /// A key that no longer exists is still set.
     #[error(
         "{path}: `prune_unmanaged` in [{table}] was removed; set `unmanaged = \"prune\"` (was true) or `unmanaged = \"warn\"` (was false)"
@@ -380,7 +403,7 @@ pub fn load_from_str(contents: &str) -> Result<Config, ConfigError> {
     parse(contents, Path::new("<memory>"))
 }
 
-/// Parses `contents` and validates its `[workflow]` block.
+/// Parses `contents` and validates its `[workflow]` and `[release]` blocks.
 fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
     reject_prune_unmanaged(contents, path)?;
     reject_status_mapping(contents, path)?;
@@ -397,6 +420,10 @@ fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
                 source: Box::new(source),
             })?;
     }
+    config.release().map_err(|source| ConfigError::Release {
+        path: path.to_path_buf(),
+        source,
+    })?;
     Ok(config)
 }
 
@@ -507,6 +534,26 @@ pub fn load_or_find(explicit_path: Option<&Path>) -> Result<Config, ConfigError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_release_block_is_optional_and_validated_at_load() {
+        let base = "[github.repository]\nowner = \"o\"\nname = \"n\"\n";
+        assert_eq!(load_from_str(base).unwrap().release(), Ok(None));
+        let release = load_from_str(&format!(
+            "{base}[release.version]\nsource = \"builtin:pnpm\"\n"
+        ))
+        .unwrap()
+        .release()
+        .unwrap()
+        .expect("declared");
+        assert_eq!(release.tag_prefix(), "v");
+        assert_eq!(release.source().file(), "package.json");
+        let invalid = load_from_str(&format!("{base}[release.version]\nformat = \"toml\"\n"));
+        assert!(
+            matches!(invalid, Err(ConfigError::Release { .. })),
+            "{invalid:?}"
+        );
+    }
 
     #[test]
     fn issue_templates_default_to_requiring_a_label() {

@@ -1,19 +1,21 @@
-//! The `tools.toml` schema of repository settings, labels and milestones.
+//! The `tools.toml` schema of repository settings, labels, milestones, `[actions]` and `[release]`.
 //!
 //! These types own every serde attribute of that part of the file (strict tables, defaults,
 //! aliases, spelling of the enums). The domain types in [`crate::domain::repo`] know nothing about
-//! TOML; each DTO here maps into its domain counterpart through one `From` impl, and
-//! `Config::spec_for` and `Config::actions` are the only callers.
+//! TOML; each DTO here maps into its domain counterpart through one `From` (or `TryFrom`) impl, and
+//! `Config::spec_for`, `Config::actions` and `Config::release` are the only callers.
 
 mod actions;
 mod labels;
 mod milestones;
+mod release;
 mod rulesets;
 mod settings;
 
 pub use actions::ActionsConfig;
 pub use labels::{LabelsConfig, LabelsOverlayConfig};
 pub use milestones::{MilestonesConfig, MilestonesOverlayConfig};
+pub use release::ReleaseConfig;
 pub use rulesets::{RulesetsConfig, RulesetsOverlayConfig};
 pub use settings::RepositorySettingsConfig;
 

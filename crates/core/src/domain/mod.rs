@@ -8,6 +8,7 @@ pub mod card;
 pub mod facts;
 pub mod issue;
 pub mod links;
+pub mod release;
 pub mod repo;
 pub mod snapshot;
 

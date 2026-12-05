@@ -1,0 +1,421 @@
+//! `tools release check`: the command line, and runs of the binary against throwaway repositories
+//! (a bare `origin` and a clone holding `tools.toml` and the manifest).
+#![cfg(feature = "release")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tools::cli::{Invocation, parse};
+
+fn arguments(words: &[&str]) -> tools::release::cli::Arguments {
+    let line = ["tools", "release"]
+        .into_iter()
+        .chain(words.iter().copied())
+        .map(str::to_owned);
+    match parse(line).expect("parses") {
+        Invocation::Release(arguments) => arguments,
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("a release command line parses to the release group"),
+    }
+}
+
+#[test]
+fn check_takes_an_optional_tag_and_the_global_config() {
+    let plain = arguments(&["check"]);
+    assert_eq!(plain.tag(), None);
+    assert_eq!(plain.config(), None);
+    let tagged = arguments(&["check", "--tag", "v1.0.0", "--config", "t.toml"]);
+    assert_eq!(tagged.tag(), Some("v1.0.0"));
+    assert_eq!(tagged.config(), Some(Path::new("t.toml")));
+}
+
+#[test]
+fn release_needs_a_verb() {
+    let line = ["tools", "release"].map(str::to_owned);
+    assert!(parse(line).is_err());
+}
+
+const CARGO_RELEASE: &str = "[release.version]\nsource = \"builtin:cargo\"\n";
+
+/// A fresh directory per case.
+struct Case {
+    root: PathBuf,
+}
+
+impl Case {
+    fn new(name: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "tools-release-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        if root.exists() {
+            std::fs::remove_dir_all(&root).expect("clean");
+        }
+        std::fs::create_dir_all(root.join("work")).expect("dir");
+        Self { root }
+    }
+
+    fn work(&self) -> PathBuf {
+        self.root.join("work")
+    }
+
+    fn output_file(&self) -> PathBuf {
+        self.root.join("output")
+    }
+
+    /// A clone of a bare `origin`, with `tools.toml` (`release` is its `[release]` part) and one
+    /// manifest file committed and pushed.
+    fn repository(&self, release: &str, manifest: (&str, &str)) -> String {
+        let origin = self.root.join("origin.git");
+        git(
+            &self.root,
+            &["init", "--quiet", "--bare", "--initial-branch=main"],
+            Some(&origin),
+        );
+        git(
+            &self.root,
+            &["clone", "--quiet", path(&origin), path(&self.work())],
+            None,
+        );
+        self.write(release, manifest);
+        git(&self.work(), &["add", "."], None);
+        git(&self.work(), &["commit", "--quiet", "-m", "init"], None);
+        git(
+            &self.work(),
+            &["push", "--quiet", "origin", "HEAD:main"],
+            None,
+        );
+        rev_parse(&self.work())
+    }
+
+    fn write(&self, release: &str, (file, text): (&str, &str)) {
+        let config = format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n\n{release}");
+        std::fs::write(self.work().join("tools.toml"), config).expect("tools.toml");
+        if !file.is_empty() {
+            let path = self.work().join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, text).expect("manifest");
+        }
+    }
+
+    /// Runs the binary in the clone, inside GitHub Actions (outputs to the output file) or not.
+    fn run(&self, words: &[&str], github: bool) -> Run {
+        std::fs::write(self.output_file(), "").expect("output file");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tools"));
+        command
+            .arg("release")
+            .args(words)
+            .current_dir(self.work())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GITHUB_OUTPUT", self.output_file());
+        if github {
+            command.env("GITHUB_ACTIONS", "true");
+        } else {
+            command.env_remove("GITHUB_ACTIONS");
+        }
+        let Output {
+            status,
+            stdout,
+            stderr,
+        } = command.output().expect("runs tools");
+        Run {
+            code: status.code().expect("exit code"),
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+            output: std::fs::read_to_string(self.output_file()).expect("output file"),
+        }
+    }
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[derive(Debug)]
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+    output: String,
+}
+
+fn path(path: &Path) -> &str {
+    path.to_str().expect("utf-8 path")
+}
+
+fn git(dir: &Path, args: &[&str], extra: Option<&Path>) {
+    let mut command = Command::new("git");
+    command
+        .args(args)
+        .args(extra.map(path))
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE");
+    let status = command.status().expect("runs git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+fn rev_parse(dir: &Path) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .output()
+        .expect("runs git");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn cargo(version: &str) -> (&'static str, String) {
+    (
+        "Cargo.toml",
+        format!("[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"{version}\"\n"),
+    )
+}
+
+#[test]
+fn check_reports_a_tag_missing_on_origin() {
+    let case = Case::new("missing");
+    let (file, text) = cargo("0.4.0");
+    case.repository(CARGO_RELEASE, (file, &text));
+    let run = case.run(&["check"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(run.output, "version=0.4.0\ntag=v0.4.0\ntag-exists=false\n");
+    assert!(
+        run.stderr
+            .contains("::notice::version 0.4.0 (Cargo.toml: workspace.package.version)"),
+        "{run:?}"
+    );
+    assert!(
+        run.stderr.contains("::notice::tag v0.4.0 is not on origin"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn check_reports_the_peeled_commit_of_an_annotated_tag() {
+    let case = Case::new("annotated");
+    let (file, text) = cargo("0.4.0");
+    let commit = case.repository(CARGO_RELEASE, (file, &text));
+    git(&case.work(), &["tag", "-a", "v0.4.0", "-m", "v0.4.0"], None);
+    git(&case.work(), &["push", "--quiet", "origin", "v0.4.0"], None);
+    let run = case.run(&["check"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(run.output.ends_with("tag-exists=true\n"), "{run:?}");
+    assert!(
+        run.stderr
+            .contains(&format!("tag v0.4.0 exists on origin at {commit}")),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn a_local_tag_does_not_count() {
+    let case = Case::new("local");
+    let (file, text) = cargo("0.4.0");
+    case.repository(CARGO_RELEASE, (file, &text));
+    git(&case.work(), &["tag", "v0.4.0"], None);
+    let run = case.run(&["check"], true);
+    assert!(run.output.ends_with("tag-exists=false\n"), "{run:?}");
+}
+
+#[test]
+fn outside_github_actions_outputs_go_to_stdout_and_messages_are_plain() {
+    let case = Case::new("plain");
+    let (file, text) = cargo("0.4.0");
+    case.repository(CARGO_RELEASE, (file, &text));
+    let run = case.run(&["check"], false);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(run.stdout, "version=0.4.0\ntag=v0.4.0\ntag-exists=false\n");
+    assert_eq!(
+        run.output, "",
+        "GITHUB_OUTPUT is ignored outside GitHub Actions"
+    );
+    assert!(!run.stderr.contains("::"), "{run:?}");
+    assert!(
+        run.stderr.contains("tag v0.4.0 is not on origin"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn check_reads_an_npm_manifest_with_a_custom_prefix() {
+    let case = Case::new("npm");
+    case.repository(
+        "[release]\ntag_prefix = \"web-v\"\n\n[release.version]\nsource = \"builtin:npm\"\nfile = \"web/package.json\"\n",
+        (
+            "web/package.json",
+            "{\n  \"dependencies\": {\"version\": \"9.9.9\"},\n  \"version\": \"2.1.0\"\n}\n",
+        ),
+    );
+    let run = case.run(&["check"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=2.1.0\ntag=web-v2.1.0\ntag-exists=false\n"
+    );
+}
+
+#[test]
+fn a_pre_release_version_is_reported_as_never_tagged() {
+    let case = Case::new("pre");
+    let (file, text) = cargo("0.4.0-rc.1");
+    case.repository(CARGO_RELEASE, (file, &text));
+    let run = case.run(&["check"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr.contains("not a plain release version"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn a_failed_tag_query_fails_the_run() {
+    let case = Case::new("no-origin");
+    let (file, text) = cargo("0.4.0");
+    case.repository(CARGO_RELEASE, (file, &text));
+    let missing = case.root.join("missing.git");
+    git(
+        &case.work(),
+        &["remote", "set-url", "origin"],
+        Some(&missing),
+    );
+    let run = case.run(&["check"], true);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert_eq!(run.output, "");
+    assert!(
+        run.stderr
+            .contains("::error::could not query tags on origin"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn the_tag_flag_checks_offline() {
+    let case = Case::new("tag");
+    // No git repository at all: --tag never queries origin.
+    let (file, text) = cargo("0.4.0");
+    case.write(CARGO_RELEASE, (file, &text));
+
+    let matching = case.run(&["check", "--tag", "v0.4.0"], true);
+    assert_eq!(matching.code, 0, "{matching:?}");
+    assert_eq!(matching.output, "version=0.4.0\ntag=v0.4.0\n");
+    assert!(
+        matching
+            .stderr
+            .contains("Release tag v0.4.0 matches Cargo.toml version 0.4.0"),
+        "{matching:?}"
+    );
+
+    let other = case.run(&["check", "--tag", "v0.3.0"], true);
+    assert_eq!(other.code, 1, "{other:?}");
+    assert_eq!(other.output, "");
+    assert!(
+        other.stderr.contains(
+            "::error::Tag 'v0.3.0' does not match Cargo.toml version '0.4.0' (expected 'v0.4.0')"
+        ),
+        "{other:?}"
+    );
+
+    let unprefixed = case.run(&["check", "--tag", "0.4.0"], true);
+    assert_eq!(unprefixed.code, 1, "{unprefixed:?}");
+}
+
+#[test]
+fn the_tag_flag_rejects_a_pre_release_version() {
+    let case = Case::new("tag-pre");
+    let (file, text) = cargo("0.4.0-rc.1");
+    case.write(CARGO_RELEASE, (file, &text));
+    let run = case.run(&["check", "--tag", "v0.4.0-rc.1"], false);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(
+        run.stderr.contains(
+            "error: Cargo.toml has version '0.4.0-rc.1', which is not a plain release version"
+        ),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn without_a_release_table_the_run_names_what_to_declare() {
+    let case = Case::new("no-release");
+    case.write("", ("", ""));
+    let run = case.run(&["check"], false);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("tools.toml has no [release] table"),
+        "{run:?}"
+    );
+    assert!(run.stderr.contains("source = \"builtin:cargo\""), "{run:?}");
+}
+
+#[test]
+fn an_invalid_release_table_fails_at_load() {
+    let case = Case::new("invalid");
+    case.write("[release.version]\nsource = \"builtin:bun\"\n", ("", ""));
+    let run = case.run(&["check"], false);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("invalid [release] block"), "{run:?}");
+    assert!(
+        run.stderr.contains("unknown version source `builtin:bun`"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn a_missing_manifest_or_version_fails_the_run() {
+    let case = Case::new("no-manifest");
+    case.write(CARGO_RELEASE, ("", ""));
+    let run = case.run(&["check", "--tag", "v1.0.0"], false);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("cannot read"), "{run:?}");
+
+    case.write(CARGO_RELEASE, ("Cargo.toml", "[workspace]\nmembers = []\n"));
+    let run = case.run(&["check", "--tag", "v1.0.0"], false);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("Cargo.toml has no workspace.package.version or package.version"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn the_manifest_is_read_next_to_the_given_config() {
+    let case = Case::new("config");
+    let (file, text) = cargo("1.2.3");
+    case.write(CARGO_RELEASE, (file, &text));
+    let config = case.work().join("tools.toml");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tools"));
+    let output = command
+        .args([
+            "release",
+            "check",
+            "--tag",
+            "v1.2.3",
+            "--config",
+            path(&config),
+        ])
+        .current_dir(&case.root)
+        .env_remove("GITHUB_ACTIONS")
+        .output()
+        .expect("runs tools");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}

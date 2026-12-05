@@ -111,6 +111,21 @@ tools config migrate             # writes it; comments are kept, a second run ch
 
 `membership = false` together with `parent = false` selects `builtin:tools`, otherwise `builtin:cosmo`; `area_prefixes` and `milestone_format` become params; with `priority` or `effort` off (the old default) a `triaged` fact is written that keeps the relaxed gate, because `builtin:cosmo` alone requires both. Every toggle that was `false` becomes a `[[workflow.audit]]` shadow with `when = 'false'` for the preset rules it switched (`priority`/`effort` off shadow the `builtin:cosmo` triage gaps), and `[github.issues.rules]` is removed. A `status_mapping` that renames board columns cannot be migrated: rename the columns on the board to the `statuses` names.
 
+### The `[release]` block
+
+`tools release` reads the repository's version from the manifest `[release.version]` names: a preset (`builtin:cargo`, `builtin:npm`, `builtin:pnpm`, `builtin:yarn`) whose `file`, `format`, `key` and `lock` can each be overridden, or those fields declared without a preset. `tag_prefix` (default `v`) maps version `1.2.3` to tag `v1.2.3`. Without the table, `tools release` exits 2. The [README](../README.md#release-release) lists every preset and key.
+
+```toml
+[release.version]
+source = "builtin:npm"
+file = "web/package.json"        # override: the manifest is not at the root
+```
+
+```bash
+tools release check              # version, tag, and whether origin has the tag
+tools release check --tag v1.2.3 # exit 1 unless v1.2.3 is the release tag of the version
+```
+
 ### Per-Repository Overrides
 
 Subsystem-specific labels and milestones go in `[github.overrides.<repo>.labels]` and `[github.overrides.<repo>.milestones]`. `tools repo` resolves the shared declarations plus the overlay of each target repository; repositories without an overlay get the shared declarations only, and overlays of repositories that are not targeted are ignored.

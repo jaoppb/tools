@@ -96,3 +96,7 @@ items = [
 
 [workflow]
 extends = "builtin:tools"
+
+# Where the release version lives and how it maps to a tag (`tools release`).
+[release.version]
+source = "builtin:cargo"
