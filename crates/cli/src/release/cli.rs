@@ -26,13 +26,17 @@ pub enum Arguments {
     Tag(TagArguments),
     /// `tools release bump`.
     Bump(super::bump::cli::Arguments),
+    /// `tools release notes`.
+    Notes(super::notes::cli::Arguments),
 }
 
 impl Arguments {
     /// Reads the arguments of `verb`.
     #[must_use]
     pub fn from_matches(verb: &str, matches: &ArgMatches) -> Self {
-        if verb == super::bump::cli::BUMP {
+        if verb == super::notes::cli::NOTES {
+            Self::Notes(super::notes::cli::Arguments::from_matches(matches))
+        } else if verb == super::bump::cli::BUMP {
             Self::Bump(super::bump::cli::Arguments::from_matches(matches))
         } else if verb == TAG {
             Self::Tag(TagArguments::from_matches(matches))
@@ -57,6 +61,7 @@ impl Arguments {
             Self::Check(arguments) => arguments.config(),
             Self::Tag(arguments) => arguments.config(),
             Self::Bump(arguments) => arguments.config(),
+            Self::Notes(arguments) => arguments.config(),
         }
     }
 }
@@ -224,4 +229,5 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(super::bump::cli::command())
+        .subcommand(super::notes::cli::command())
 }

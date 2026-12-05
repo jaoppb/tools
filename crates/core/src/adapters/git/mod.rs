@@ -67,6 +67,15 @@ impl Git {
         Ok(peel(&listing, &reference))
     }
 
+    /// The URL of `remote`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git is missing or the repository has no such remote.
+    pub fn remote_url(&self, remote: &str) -> Result<String, GitError> {
+        Ok(self.run(&["remote", "get-url", remote])?.trim().to_owned())
+    }
+
     /// The text of `file` (relative to the directory git runs in) at `revision`; `None` when
     /// the revision or the file does not exist there.
     ///

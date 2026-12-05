@@ -391,6 +391,27 @@ jobs:
 
 Outputs: `tag` (empty when nothing should be released) and `prerelease` (`true` for an `X.Y.Z-rc.N` tag). The binary is also put on `PATH`. This repository's `tag-release.yml` uses the action with `build-from-source`, and CI runs it in `dry-run` on every pull request.
 
+### Release notes and the release page (`tools release notes`)
+
+A release page resolves a relative link of the notes against `/<owner>/<repo>/releases/tag/`, so `[guide](docs/migrations/v0.4.0.md)` that works in `CHANGELOG.md` breaks there. `tools release notes <tag>` prints the `## [<version>]` section of the changelog (`--changelog`, else `[release.changelog] file`) with those links made absolute at the tag, to standard output or `--output`; the repository comes from `--repo`, `$GITHUB_REPOSITORY` or the `origin` remote. A missing or empty section exits 1, and a link to a path missing at the tag is a warning. A release candidate (`vX.Y.Z-rc.N`) uses its own `## [X.Y.Z-rc.N]` section, which `tools release bump` writes.
+
+A release job then needs the notes and one `gh release create`; a release candidate must be a pre-release and never the "latest" release:
+
+```yaml
+- name: Write the release notes
+  run: tools release notes "${TAG}" --output "${RUNNER_TEMP}/release-notes.md"
+- name: Create the release
+  env:
+    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    TAG: ${{ needs.tag.outputs.tag }}
+    PRERELEASE: ${{ needs.tag.outputs.prerelease }} # from actions/release-tag
+  run: |
+    if [ "${PRERELEASE}" = true ]; then flags=(--prerelease --latest=false); else flags=(--latest); fi
+    gh release create "${TAG}" --verify-tag --title "${TAG}" --notes-file "${RUNNER_TEMP}/release-notes.md" "${flags[@]}"
+```
+
+This repository's `release.yml` does exactly that (after `tools release check --tag`), and also runs on pushed `vX.Y.Z-rc.N` tags.
+
 ### Nix Flake Execution
 For environments using Nix, the binary can be executed directly without local installation:
 
