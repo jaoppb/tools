@@ -4,11 +4,12 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
   # Called by tag-release.yml: tags pushed with GITHUB_TOKEN do not trigger the push event.
   workflow_call:
     inputs:
       tag:
-        description: Release tag (vX.Y.Z) to validate, release and build
+        description: Release tag (vX.Y.Z or vX.Y.Z-rc.N) to validate, release and build
         required: true
         type: string
 
@@ -22,6 +23,9 @@ jobs:
   validate-version:
     name: Validate Release Version
     runs-on: ubuntu-latest
+    outputs:
+      # 'true' for a release candidate (vX.Y.Z-rc.N), which is never the GitHub "latest" release.
+      prerelease: ${{ steps.check.outputs.prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -35,36 +39,51 @@ jobs:
           build-from-source: 'true'
 
       - name: Validate the tag against the [release] version
+        id: check
         env:
           TAG: ${{ env.RELEASE_TAG }}
         run: tools release check --tag "${TAG}"
+
+      # The tag's CHANGELOG section with its links made absolute: a release page resolves a
+      # relative link against /releases/tag/, so they point at the tag instead.
+      - name: Write the release notes
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: tools release notes "${TAG}" --output "${RUNNER_TEMP}/release-notes.md"
+
+      - name: Keep the release notes for the release job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
 
   create-release:
     name: Create GitHub Release
     needs: validate-version
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - name: Download the release notes
+        uses: actions/download-artifact@v8
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          name: release-notes
 
-      # A release page resolves relative links against /releases/tag/, so point them at the tag.
-      - name: Make CHANGELOG links absolute for the release notes
-        env:
-          TAG: ${{ env.RELEASE_TAG }}
-          REPO: ${{ github.repository }}
-        run: |
-          scripts/release-notes-links.sh "${TAG}" "${REPO}" <CHANGELOG.md >"${RUNNER_TEMP}/CHANGELOG.md"
-          mv "${RUNNER_TEMP}/CHANGELOG.md" CHANGELOG.md
-
+      # A release candidate is a pre-release and never the "latest" release, which the composite
+      # action's `version: latest` resolves through.
       - name: Create GitHub Release
-        uses: taiki-e/create-gh-release-action@v1
-        with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
-          # The release notes are this version's CHANGELOG section, which links its migration guide.
-          changelog: CHANGELOG.md
-          token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ env.RELEASE_TAG }}
+          PRERELEASE: ${{ needs.validate-version.outputs.prerelease }}
+        run: |
+          if [ "${PRERELEASE}" = true ]; then
+            channel=(--prerelease --latest=false)
+          else
+            channel=(--latest)
+          fi
+          gh release create "${TAG}" --verify-tag --title "${TAG}" --notes-file release-notes.md "${channel[@]}"
 
   upload-assets:
     name: Build and Upload Assets (${{ matrix.target }})
