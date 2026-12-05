@@ -8,11 +8,19 @@
 
 use std::fmt;
 
+pub mod bump;
+pub mod changelog;
+mod lock;
+
+pub use lock::Lock;
+
 /// The `[release]` settings of a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     tag_prefix: String,
     source: VersionSource,
+    bump: bump::Bump,
+    changelog: Option<String>,
 }
 
 impl Release {
@@ -31,7 +39,46 @@ impl Release {
         if !valid {
             return Err(ReleaseError::TagPrefix(tag_prefix));
         }
-        Ok(Self { tag_prefix, source })
+        Ok(Self {
+            tag_prefix,
+            source,
+            bump: bump::Bump::default(),
+            changelog: None,
+        })
+    }
+
+    /// These settings with `[release.bump]` replaced.
+    #[must_use]
+    pub fn with_bump(self, bump: bump::Bump) -> Self {
+        Self { bump, ..self }
+    }
+
+    /// These settings rotating the changelog `file` (relative to the repository root) on a bump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::File`] when the path is blank, absolute or leaves the repository.
+    pub fn with_changelog(self, file: impl Into<String>) -> Result<Self, ReleaseError> {
+        let file = file.into();
+        if !inside_repository(&file) {
+            return Err(ReleaseError::File(file));
+        }
+        Ok(Self {
+            changelog: Some(file),
+            ..self
+        })
+    }
+
+    /// `[release.bump]`, its defaults when the table is absent.
+    #[must_use]
+    pub const fn bump(&self) -> &bump::Bump {
+        &self.bump
+    }
+
+    /// The changelog a bump rotates, `None` when it rotates none.
+    #[must_use]
+    pub fn changelog(&self) -> Option<&str> {
+        self.changelog.as_deref()
     }
 
     /// What every release tag starts with (`v` by default).
@@ -335,7 +382,7 @@ pub struct VersionSource {
     file: String,
     format: Format,
     keys: Vec<KeyPath>,
-    lock: Option<String>,
+    lock: Option<Lock>,
 }
 
 impl VersionSource {
@@ -350,20 +397,15 @@ impl VersionSource {
         file: impl Into<String>,
         format: Format,
         keys: Vec<KeyPath>,
-        lock: Option<String>,
+        lock: Option<Lock>,
     ) -> Result<Self, ReleaseError> {
         let file = file.into();
-        let escapes = file.starts_with('/')
-            || file.starts_with('\\')
-            || file.split(['/', '\\']).any(|part| part == "..")
-            || file.get(1..2) == Some(":");
-        if file.trim().is_empty() || escapes {
+        if !inside_repository(&file) {
             return Err(ReleaseError::File(file));
         }
         if keys.is_empty() {
             return Err(ReleaseError::NoKey);
         }
-        let lock = lock.filter(|command| !command.trim().is_empty());
         Ok(Self {
             file,
             format,
@@ -390,11 +432,20 @@ impl VersionSource {
         &self.keys
     }
 
-    /// The shell command that syncs the lockfile after the version is written, if any.
+    /// How the lockfile is synced after the version is written, if at all.
     #[must_use]
-    pub fn lock(&self) -> Option<&str> {
-        self.lock.as_deref()
+    pub const fn lock(&self) -> Option<&Lock> {
+        self.lock.as_ref()
     }
+}
+
+/// Whether `file` is a non-blank relative path that stays inside the repository.
+fn inside_repository(file: &str) -> bool {
+    let escapes = file.starts_with('/')
+        || file.starts_with('\\')
+        || file.split(['/', '\\']).any(|part| part == "..")
+        || file.get(1..2) == Some(":");
+    !file.trim().is_empty() && !escapes
 }
 
 /// A package manager `tools` knows, named `builtin:<name>` in `tools.toml`.
@@ -480,6 +531,16 @@ impl Preset {
             Self::Pnpm | Self::Yarn => None,
         }
     }
+
+    /// The lockfile the lock command rewrites, `None` when there is no lock command.
+    #[must_use]
+    pub const fn lock_file(self) -> Option<&'static str> {
+        match self {
+            Self::Cargo => Some("Cargo.lock"),
+            Self::Npm => Some("package-lock.json"),
+            Self::Pnpm | Self::Yarn => None,
+        }
+    }
 }
 
 /// Why a `[release]` setting is invalid.
@@ -507,6 +568,22 @@ pub enum ReleaseError {
         "tag_prefix `{0}` may only hold letters, digits, `.`, `_`, `/` and `-`, and may not start with `-` or `/`"
     )]
     TagPrefix(String),
+    /// `lock = true`: only `false` or a table is allowed.
+    #[error("`lock` is `false` (no lock sync) or a table with `command` and `file`")]
+    LockTrue,
+    /// A setting that must hold text is blank.
+    #[error("`{0}` must not be blank")]
+    Blank(&'static str),
+    /// A template names an unknown placeholder.
+    #[error(
+        "`{setting}` uses the unknown placeholder {{{placeholder}}}; use {{version}}, {{previous}}, {{tag}} or {{issue}}"
+    )]
+    Placeholder {
+        /// The template setting.
+        setting: &'static str,
+        /// The unknown placeholder name.
+        placeholder: String,
+    },
 }
 
 #[cfg(test)]
@@ -519,7 +596,9 @@ mod tests {
             preset.file(),
             preset.format(),
             preset.keys(),
-            preset.lock().map(str::to_owned),
+            preset
+                .lock()
+                .map(|command| Lock::new(command, preset.lock_file().map(str::to_owned)).unwrap()),
         )
         .unwrap();
         Release::new("v", source).unwrap()
@@ -728,8 +807,10 @@ mod tests {
             assert_eq!(preset.keys(), vec![KeyPath::parse("version").unwrap()]);
         }
         assert!(Preset::Npm.lock().is_some());
+        assert_eq!(Preset::Npm.lock_file(), Some("package-lock.json"));
         assert_eq!(Preset::Pnpm.lock(), None);
         assert_eq!(Preset::Yarn.lock(), None);
+        assert_eq!(Preset::Yarn.lock_file(), None);
     }
 
     #[test]
@@ -775,14 +856,15 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_lock_command_means_none() {
-        let source = VersionSource::new(
-            "x.json",
-            Format::Json,
-            vec![KeyPath::parse("version").unwrap()],
-            Some("  ".into()),
-        )
-        .unwrap();
-        assert_eq!(source.lock(), None);
+    fn the_changelog_stays_inside_the_repository_and_bump_defaults_apply() {
+        let release = cargo();
+        assert_eq!(release.changelog(), None);
+        assert_eq!(release.bump().base(), "main");
+        let release = release.with_changelog("CHANGELOG.md").unwrap();
+        assert_eq!(release.changelog(), Some("CHANGELOG.md"));
+        assert_eq!(
+            cargo().with_changelog("../CHANGELOG.md"),
+            Err(ReleaseError::File("../CHANGELOG.md".into()))
+        );
     }
 }

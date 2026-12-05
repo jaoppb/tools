@@ -2,9 +2,11 @@
 //!
 //! - [`check`]: report the version, its tag and whether `origin` has it; check a tag offline.
 //! - [`tag`]: create and push the release tag after a push, or as a manual recovery.
+//! - [`bump`]: open the pull request that bumps the version and rotates the changelog.
 //!
 //! Messages and outputs of every verb follow [`report`].
 
+pub mod bump;
 pub mod check;
 pub mod cli;
 pub mod report;
@@ -44,6 +46,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
     match arguments {
         Arguments::Check(arguments) => check::run_with(arguments, reporter),
         Arguments::Tag(arguments) => tag::run_with(arguments, reporter),
+        Arguments::Bump(arguments) => bump::run_with(arguments, reporter),
     }
 }
 

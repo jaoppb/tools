@@ -1,0 +1,203 @@
+//! The local repository operations of `tools release bump`: branch and tree state, fetching,
+//! committing on a new branch, rolling back and pushing.
+
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use super::GitError;
+
+/// `git` run in one working tree.
+#[derive(Debug, Clone)]
+pub struct Worktree {
+    directory: PathBuf,
+}
+
+/// A command's result when its failure output must be shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    /// Whether the command succeeded.
+    pub success: bool,
+    /// What it wrote on standard error.
+    pub stderr: String,
+}
+
+impl Worktree {
+    /// `git` run in `directory`.
+    #[must_use]
+    pub fn new(directory: &Path) -> Self {
+        Self {
+            directory: directory.to_path_buf(),
+        }
+    }
+
+    /// The checked-out branch, `None` on a detached `HEAD`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn current_branch(&self) -> Result<Option<String>, GitError> {
+        let branch = self.run(&["branch", "--show-current"])?;
+        let branch = branch.trim();
+        Ok((!branch.is_empty()).then(|| branch.to_owned()))
+    }
+
+    /// The path of `directory` inside the repository, ending in `/` (empty at the top level).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails, for example outside a repository.
+    pub fn prefix(&self) -> Result<String, GitError> {
+        Ok(self.run(&["rev-parse", "--show-prefix"])?.trim().to_owned())
+    }
+
+    /// The paths, relative to the repository top level, that differ from `HEAD` or are untracked
+    /// (ignored files excluded); a rename lists both paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn changed_paths(&self) -> Result<Vec<String>, GitError> {
+        let listing = self.run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+        let mut paths = Vec::new();
+        let mut entries = listing.split('\0').filter(|entry| !entry.is_empty());
+        while let Some(entry) = entries.next() {
+            let (status, path) = entry.split_at(entry.len().min(3));
+            paths.push(path.to_owned());
+            if status.starts_with('R') || status.starts_with('C') {
+                paths.extend(entries.next().map(str::to_owned));
+            }
+        }
+        Ok(paths)
+    }
+
+    /// Whether `path` (relative to the repository top level) is tracked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn is_tracked(&self, path: &str) -> Result<bool, GitError> {
+        let top = self.run(&["rev-parse", "--show-toplevel"])?;
+        let output = self.output_in(
+            Path::new(top.trim()),
+            &["ls-files", "--error-unmatch", "--", path],
+        )?;
+        Ok(output.status.success())
+    }
+
+    /// Fetches `branch` and every tag from `remote`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when the fetch fails.
+    pub fn fetch(&self, remote: &str, branch: &str) -> Result<(), GitError> {
+        self.run(&["fetch", "--quiet", "--tags", remote, branch])
+            .map(drop)
+    }
+
+    /// The commit `revision` names, `None` when it names none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git cannot run.
+    pub fn resolve(&self, revision: &str) -> Result<Option<String>, GitError> {
+        let output = self.output(&["rev-parse", "--verify", "--quiet", revision])?;
+        Ok(output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned()))
+    }
+
+    /// Whether `remote` has the branch `branch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when the remote cannot be queried.
+    pub fn remote_has_branch(&self, remote: &str, branch: &str) -> Result<bool, GitError> {
+        let reference = format!("refs/heads/{branch}");
+        let listing = self.run(&["ls-remote", "--heads", remote, &reference])?;
+        Ok(listing
+            .lines()
+            .any(|line| line.split('\t').nth(1) == Some(reference.as_str())))
+    }
+
+    /// Creates `branch` at `HEAD` and switches to it, keeping the working tree.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn create_branch(&self, branch: &str) -> Result<(), GitError> {
+        self.run(&["switch", "--quiet", "-c", branch]).map(drop)
+    }
+
+    /// Stages `paths` (relative to `directory`) and commits them with `title` and `body`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn commit(&self, paths: &[String], title: &str, body: &str) -> Result<(), GitError> {
+        let mut add = vec!["add", "--"];
+        add.extend(paths.iter().map(String::as_str));
+        self.run(&add)?;
+        self.run(&["commit", "--quiet", "-m", title, "-m", body])
+            .map(drop)
+    }
+
+    /// Puts the working tree back on `base` as it was: discards staged and unstaged changes to
+    /// tracked files, and when `branch` is checked out switches to `base` and deletes `branch`.
+    /// Each step is attempted even when an earlier one fails; untracked files are left alone.
+    pub fn roll_back(&self, base: &str, branch: &str) {
+        let _ = self.output(&["restore", "--staged", "--worktree", "--", ":/"]);
+        if self.current_branch().ok().flatten().as_deref() == Some(branch) {
+            let _ = self.output(&["switch", "--quiet", base]);
+            let _ = self.output(&["branch", "--quiet", "-D", branch]);
+        }
+    }
+
+    /// Pushes `branch` to `remote` and sets its upstream, skipping the `pre-push` hook when
+    /// `no_verify`. Its failure is returned with what git said, not as an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git cannot run at all.
+    pub fn push(&self, remote: &str, branch: &str, no_verify: bool) -> Result<Attempt, GitError> {
+        let mut arguments = vec!["push"];
+        if no_verify {
+            arguments.push("--no-verify");
+        }
+        arguments.extend(["-u", remote, branch]);
+        let output = self.output(&arguments)?;
+        Ok(Attempt {
+            success: output.status.success(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        })
+    }
+
+    fn output(&self, arguments: &[&str]) -> Result<Output, GitError> {
+        self.output_in(&self.directory, arguments)
+    }
+
+    fn output_in(&self, directory: &Path, arguments: &[&str]) -> Result<Output, GitError> {
+        Command::new("git")
+            .args(arguments)
+            .current_dir(directory)
+            .output()
+            .map_err(|error| match error.kind() {
+                ErrorKind::NotFound => GitError::Missing,
+                _ => GitError::Failed(format!("failed to run git: {error}")),
+            })
+    }
+
+    fn run(&self, arguments: &[&str]) -> Result<String, GitError> {
+        let output = self.output(arguments)?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(GitError::Failed(format!(
+                "git {} failed: {}",
+                arguments.first().copied().unwrap_or_default(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
+    }
+}

@@ -22,11 +22,9 @@ check:
     just check-features
     just workflows-check
 
-# Lint the GitHub workflows and test the release scripts (CHANGELOG rotation, release-note links)
+# Lint the GitHub workflows and test the release scripts (release-note links)
 workflows-check:
     actionlint
-    shellcheck scripts/rotate-changelog.sh scripts/tests/rotate-changelog.test.sh scripts/bump-version.sh
-    scripts/tests/rotate-changelog.test.sh
     shellcheck scripts/release-notes-links.sh scripts/tests/release-notes-links.test.sh
     scripts/tests/release-notes-links.test.sh
 
@@ -103,6 +101,6 @@ project-check:
 project-sync:
     cargo run -q -p tools -- project sync
 
-# Open a PR bumping the workspace version (major, minor, patch, or X.Y.Z): `just bump-version minor --issue 90 [--dry-run]`
+# Open a PR bumping the version (major, minor, patch [--rc], rc, final, or X.Y.Z[-rc.N]) with `tools release bump`: `just bump-version minor --issue 90 [--dry-run]`
 bump-version target *args:
-    ./scripts/bump-version.sh {{target}} {{args}}
+    cargo run -q -p tools -- release bump {{target}} {{args}}

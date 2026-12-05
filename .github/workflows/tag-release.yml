@@ -1,6 +1,6 @@
 name: Tag Release
 
-# A merged version bump (see scripts/bump-version.sh) changes the workspace version on
+# A merged version bump (opened by `tools release bump`) changes the workspace version on
 # main. This workflow tags that commit and publishes the release. `tools release tag push`
 # (through actions/release-tag) tags only when the push itself changed the [release] version,
 # so a later unrelated Cargo.toml change never releases under a version an earlier commit
