@@ -93,7 +93,7 @@ runs:
         FROM_SOURCE: ${{ inputs.build-from-source }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        bash "${ACTION_PATH}/scripts/install-tools.sh" --resolve-version "$TOOLS_VERSION"
+        bash "${ACTION_PATH}/actions/setup/install-tools.sh" --resolve-version "$TOOLS_VERSION"
 
     - name: Cache Tools Binary
       if: inputs.cache == 'true' && inputs.build-from-source != 'true'
@@ -117,7 +117,7 @@ runs:
         REPO: ${{ inputs.repo }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
-        bash "${ACTION_PATH}/scripts/install-tools.sh" "$TOOLS_VERSION" "$DEST_DIR"
+        bash "${ACTION_PATH}/actions/setup/install-tools.sh" "$TOOLS_VERSION" "$DEST_DIR"
 
     - name: Verify Installed Version
       if: inputs.build-from-source != 'true'
@@ -125,17 +125,9 @@ runs:
       env:
         EXPECTED_VERSION: ${{ steps.resolve-version.outputs.version }}
         DEST_DIR: ${{ inputs.install-dir }}
+        ACTION_PATH: ${{ github.action_path }}
       run: |
-        # Releases before the one adding `--version` cannot report one: warn and skip those.
-        if ! output="$("${DEST_DIR}/tools" --version 2>&1)"; then
-          echo "::warning::the installed tools binary does not support --version; skipping the version check"
-          exit 0
-        fi
-        actual="$(head -n 1 <<<"$output" | awk '{print $2}')"
-        if [ "${actual#v}" != "${EXPECTED_VERSION#v}" ]; then
-          echo "::error::installed tools reports version '${actual}', expected '${EXPECTED_VERSION}'"
-          exit 1
-        fi
+        bash "${ACTION_PATH}/actions/setup/verify-version.sh" "$EXPECTED_VERSION" "$DEST_DIR"
 
     - name: Add to PATH
       shell: bash
