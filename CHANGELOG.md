@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Changed
+
+- The release workflows no longer build `tools` from source: `tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step install the released `v0.4.0-rc.1` binary, pinned with an explicit `version` (a local action path has no ref, so the default `latest` would skip the pre-release). The pins move to `v0.4.0` once it ships (#177, #198)
+
 ## [0.4.0-rc.1] - 2026-12-06
 
 > **Migration guide:** [v0.3.1 → v0.4.0](docs/migrations/v0.4.0.md).
