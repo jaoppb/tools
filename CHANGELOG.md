@@ -8,7 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Changed
 
-- The release workflows (`tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step) now install the released `v0.4.0` binary instead of `v0.4.0-rc.1`. The pin stays a literal `version` (a local action path has no ref, so `latest` is the only alternative and it floats), bumped each release (#197, #200)
+- The release workflows (`tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step) now install the released `v0.4.0` binary instead of `v0.4.0-rc.1`. The pin stays a literal `version` (a local action path has no ref, so `latest` is the only alternative and it floats), bumped each release (#197, #202)
 
 ## [0.4.0] - 2026-12-06
 
