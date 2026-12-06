@@ -9,6 +9,7 @@ use crate::domain::repo::{
     StatusChecksRule,
 };
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// What a declared ruleset applies to; tag and push rulesets are not supported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -276,6 +277,12 @@ impl From<RulesetConfig> for RepoRulesetSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RulesetsConfig {
+    /// Ruleset names to delete.
+    #[serde(default)]
+    deprecated: Vec<String>,
+    /// Ruleset renames, old name to declared name.
+    #[serde(default)]
+    renames: BTreeMap<String, String>,
     /// What to do with rulesets that exist on GitHub but are not declared.
     #[serde(default = "default_rulesets")]
     unmanaged: UnmanagedConfig,
@@ -287,6 +294,8 @@ pub struct RulesetsConfig {
 impl From<RulesetsConfig> for RepoRulesetsSpec {
     fn from(config: RulesetsConfig) -> Self {
         Self {
+            deprecated: config.deprecated,
+            renames: config.renames,
             unmanaged: config.unmanaged.into(),
             items: config.items.into_iter().map(Into::into).collect(),
         }
@@ -297,6 +306,12 @@ impl From<RulesetsConfig> for RepoRulesetsSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RulesetsOverlayConfig {
+    /// Additional ruleset names to delete.
+    #[serde(default)]
+    deprecated: Vec<String>,
+    /// Additional or overriding renames.
+    #[serde(default)]
+    renames: BTreeMap<String, String>,
     /// Overrides what to do with undeclared rulesets when set.
     #[serde(default)]
     unmanaged: Option<UnmanagedConfig>,
@@ -308,6 +323,8 @@ pub struct RulesetsOverlayConfig {
 impl From<RulesetsOverlayConfig> for RepoRulesetsOverlay {
     fn from(config: RulesetsOverlayConfig) -> Self {
         Self {
+            deprecated: config.deprecated,
+            renames: config.renames,
             unmanaged: config.unmanaged.map(Into::into),
             items: config.items.into_iter().map(Into::into).collect(),
         }
@@ -427,5 +444,27 @@ mod tests {
             .unwrap()
             .into();
         assert_eq!(overlay.unmanaged, None);
+    }
+
+    #[test]
+    fn deprecated_and_renames_parse_in_both_tables() {
+        let spec = parse(
+            r#"
+            deprecated = ["legacy"]
+            renames = { protect-main = "main" }
+            items = [{ name = "main", include = ["~ALL"] }]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(spec.deprecated, ["legacy"]);
+        assert_eq!(spec.renames["protect-main"], "main");
+        let overlay: RepoRulesetsOverlay = toml::from_str::<RulesetsOverlayConfig>(
+            r#"deprecated = ["x"]
+renames = { a = "b" }"#,
+        )
+        .unwrap()
+        .into();
+        assert_eq!(overlay.deprecated, ["x"]);
+        assert_eq!(overlay.renames["a"], "b");
     }
 }
