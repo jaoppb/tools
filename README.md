@@ -199,10 +199,12 @@ items = [
 ```
 
 ### Rulesets (`[github.rulesets]`)
-Declares the repository's branch rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `--rulesets` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole:
+Declares the repository's branch rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `--rulesets` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole (`deprecated` and `renames` below also go in the overlay: `deprecated` is added to the shared list, `renames` entries are merged and win):
 ```toml
 [github.rulesets]
 unmanaged = "warn"             # ignore | warn (default) | error | prune
+deprecated = ["legacy"]        # names `sync` deletes (skipped by --no-delete); default []
+renames = { protect-main = "main" }  # old name = declared name: `sync` renames in place; default {}
 
 [[github.rulesets.items]]
 name = "main"
@@ -225,6 +227,7 @@ required_status_checks = { strict = true, checks = ["Flake Check", { context = "
 - **Ruleset fields are always compared**, with the defaults above, so a bypass actor added on GitHub is drift. Lists compare as sets.
 - **Status checks** are a context name, reported by GitHub Actions (`integration_id` 15368), or a `{ context, integration_id }` table naming another app.
 - **What is not modeled is kept.** A rule type `tools.toml` does not know (for example `code_scanning`) survives `sync` and is reported as a warning that never fails the run; unknown parameters of modeled rules are kept silently. Only repository rulesets are read, not those inherited from the organisation.
+- **Lifecycle.** A ruleset named in `deprecated` is deleted by `sync` and reported by `check` while it exists. A `renames` entry renames the live ruleset in place (its rules, including unmodeled ones, are kept); if the old name is not on GitHub the declared ruleset is created, and if both names exist it is a collision error. A name both declared and deprecated, a rename chain or cycle, and a target that is not declared fail to load.
 - **Validation at load:** each `allowed_merge_methods` entry needs its `allow_*_merge = true` in `[github.repository.settings]` (skipped without that table), and `required_linear_history` cannot be combined with merge commits.
 
 ### Workflow (`[workflow]`)

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::repo::{
     DeleteReason, ReconcileHandler, RepoPlanError, RepoSettings, Severity, Unmanaged,
-    overlay_by_key, reconcile_by_key, validate_collection_spec,
+    overlay_by_key, reconcile_by_key, union_names, validate_collection_spec,
 };
 
 /// The GitHub App id of GitHub Actions, the source a status check expects by default.
@@ -227,6 +227,10 @@ pub struct RepoRuleset {
 /// The `[github.rulesets]` table resolved for one repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoRulesetsSpec {
+    /// Names of rulesets to delete from GitHub.
+    pub deprecated: Vec<String>,
+    /// Ruleset renames, old name to declared name.
+    pub renames: BTreeMap<String, String>,
     /// What to do with rulesets on GitHub that are not declared.
     pub unmanaged: Unmanaged,
     /// Declared rulesets.
@@ -236,6 +240,8 @@ pub struct RepoRulesetsSpec {
 impl Default for RepoRulesetsSpec {
     fn default() -> Self {
         Self {
+            deprecated: Vec::new(),
+            renames: BTreeMap::new(),
             unmanaged: Unmanaged::rulesets(),
             items: Vec::new(),
         }
@@ -246,6 +252,10 @@ impl Default for RepoRulesetsSpec {
 /// the same name whole or are appended; `unmanaged` replaces the shared value only when set.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RepoRulesetsOverlay {
+    /// Additional ruleset names to delete.
+    pub deprecated: Vec<String>,
+    /// Additional or overriding renames.
+    pub renames: BTreeMap<String, String>,
     /// Overrides what to do with undeclared rulesets when set.
     pub unmanaged: Option<Unmanaged>,
     /// Additional or overriding rulesets.
@@ -266,6 +276,8 @@ impl RepoRulesetsOverlay {
         if let Some(unmanaged) = self.unmanaged {
             spec.unmanaged = unmanaged;
         }
+        union_names(&mut spec.deprecated, self.deprecated.clone());
+        spec.renames.extend(self.renames.clone());
         overlay_by_key(&mut spec.items, self.items.clone(), |ruleset| &ruleset.name)?;
         Ok(spec)
     }
@@ -276,14 +288,24 @@ impl RepoRulesetsSpec {
     ///
     /// # Errors
     ///
-    /// Returns [`RepoPlanError::Validation`] on a duplicate or empty name, an empty `include`, a
+    /// Returns [`RepoPlanError::Validation`] on a duplicate or empty name, a name both declared and
+    /// deprecated, a rename chain, cycle or undeclared target, an empty `include`, a
     /// merge method the settings forbid, or linear history required alongside merge commits.
     pub fn validate(&self, settings: Option<&RepoSettings>) -> Result<(), RepoPlanError> {
         validate_collection_spec(
             self.items.iter().map(|item| item.name.as_str()),
-            &[],
-            &BTreeMap::new(),
+            &self.deprecated,
+            &self.renames,
         )?;
+        if let Some(name) = self.deprecated.iter().find(|name| {
+            self.items
+                .iter()
+                .any(|item| item.name.eq_ignore_ascii_case(name))
+        }) {
+            return Err(RepoPlanError::Validation(format!(
+                "ruleset '{name}' is both declared in items and listed in deprecated"
+            )));
+        }
         for item in &self.items {
             item.validate(settings)?;
         }
@@ -344,16 +366,23 @@ impl RepoRuleset {
         let mut diffs = reconcile_by_key(
             current,
             &desired.items,
-            &[],
-            &BTreeMap::new(),
+            &desired.deprecated,
+            &desired.renames,
             desired.unmanaged,
             RulesetReconciler,
         )?;
         // Unmodeled rule types are reported on every declared ruleset that has them.
         for item in &desired.items {
+            // A ruleset still under its old name (a pending rename) counts as the declared one.
+            let matches_item = |name: &str| {
+                name.eq_ignore_ascii_case(&item.name)
+                    || desired.renames.iter().any(|(from, to)| {
+                        to.eq_ignore_ascii_case(&item.name) && name.eq_ignore_ascii_case(from)
+                    })
+            };
             if let Some(existing) = current
                 .iter()
-                .find(|ruleset| ruleset.spec.name.eq_ignore_ascii_case(&item.name))
+                .find(|ruleset| matches_item(&ruleset.spec.name))
                 && !existing.unmodeled_rules.is_empty()
             {
                 diffs.push(RulesetDiff::UnmodeledRules {
@@ -722,6 +751,7 @@ mod tests {
         RepoRulesetsSpec {
             unmanaged: Unmanaged::Warn,
             items,
+            ..RepoRulesetsSpec::default()
         }
     }
 
@@ -828,7 +858,7 @@ mod tests {
             &[other],
             &RepoRulesetsSpec {
                 unmanaged: Unmanaged::Prune,
-                items: Vec::new(),
+                ..RepoRulesetsSpec::default()
             },
         )
         .unwrap();
@@ -916,6 +946,7 @@ mod tests {
         let spec = RepoRulesetsOverlay {
             unmanaged: Some(Unmanaged::Error),
             items: vec![replacement, extra],
+            ..RepoRulesetsOverlay::default()
         }
         .apply_to(Some(&base))
         .unwrap();
@@ -923,5 +954,100 @@ mod tests {
         assert_eq!(spec.items.len(), 2);
         assert_eq!(spec.items[0].enforcement, Enforcement::Evaluate);
         assert_eq!(spec.items[1].name, "release");
+    }
+
+    #[test]
+    fn deprecated_rulesets_are_deleted_and_not_double_reported() {
+        let old = live(RepoRulesetSpec {
+            name: "legacy".into(),
+            ..main_spec()
+        });
+        let mut spec = rulesets(vec![main_spec()]);
+        spec.deprecated = vec!["Legacy".into()];
+        let diffs = RepoRuleset::diff(&[old], &spec).unwrap();
+        assert!(matches!(diffs[0], RulesetDiff::Create(_)));
+        assert!(matches!(
+            diffs[1],
+            RulesetDiff::Delete {
+                id: 7,
+                reason: DeleteReason::Deprecated,
+                ..
+            }
+        ));
+        assert_eq!(diffs.len(), 2);
+        assert!(diffs[1].is_delete());
+    }
+
+    #[test]
+    fn a_rename_updates_the_existing_ruleset_in_place() {
+        let mut old = main_spec();
+        old.name = "protect-main".into();
+        let mut spec = rulesets(vec![main_spec()]);
+        spec.renames = BTreeMap::from([("protect-main".into(), "main".into())]);
+        let diffs = RepoRuleset::diff(&[live(old)], &spec).unwrap();
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(
+            diffs[0].to_string(),
+            "ruleset 'main': update name 'protect-main' -> 'main'"
+        );
+        // Both names live is a collision.
+        let mut other = main_spec();
+        other.name = "protect-main".into();
+        let err = RepoRuleset::diff(&[live(main_spec()), live(other)], &spec).unwrap_err();
+        assert!(matches!(err, RepoPlanError::Collision(_)), "{err}");
+        // A missing source just creates the target.
+        let diffs = RepoRuleset::diff(&[], &spec).unwrap();
+        assert!(matches!(diffs[0], RulesetDiff::Create(_)));
+    }
+
+    #[test]
+    fn a_renamed_ruleset_still_reports_its_unmodeled_rules() {
+        let mut old = live(RepoRulesetSpec {
+            name: "protect-main".into(),
+            ..main_spec()
+        });
+        old.unmodeled_rules = vec!["code_scanning".into()];
+        let mut spec = rulesets(vec![main_spec()]);
+        spec.renames = BTreeMap::from([("protect-main".into(), "main".into())]);
+        let diffs = RepoRuleset::diff(&[old], &spec).unwrap();
+        assert!(
+            diffs
+                .iter()
+                .any(|d| matches!(d, RulesetDiff::UnmodeledRules { .. }))
+        );
+    }
+
+    #[test]
+    fn validation_rejects_conflicting_lifecycle_keys() {
+        let invalid = |deprecated: &[&str], renames: &[(&str, &str)]| {
+            let mut spec = rulesets(vec![main_spec()]);
+            spec.deprecated = deprecated.iter().map(|name| (*name).to_owned()).collect();
+            spec.renames = renames
+                .iter()
+                .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+                .collect();
+            spec.validate(None).is_err()
+        };
+        assert!(invalid(&["main"], &[]), "declared and deprecated");
+        assert!(invalid(&[], &[("a", "b"), ("b", "main")]), "chain");
+        assert!(invalid(&[], &[("a", "nope")]), "undeclared target");
+        assert!(invalid(&["a"], &[("a", "main")]), "renamed and deprecated");
+        assert!(!invalid(&["old"], &[("a", "main")]));
+    }
+
+    #[test]
+    fn the_overlay_unions_deprecated_and_merges_renames() {
+        let mut base = rulesets(vec![main_spec()]);
+        base.deprecated = vec!["a".into()];
+        base.renames = BTreeMap::from([("x".into(), "main".into())]);
+        let spec = RepoRulesetsOverlay {
+            deprecated: vec!["a".into(), "b".into()],
+            renames: BTreeMap::from([("y".into(), "main".into())]),
+            ..RepoRulesetsOverlay::default()
+        }
+        .apply_to(Some(&base))
+        .unwrap();
+        assert_eq!(spec.deprecated, ["a", "b"]);
+        assert_eq!(spec.renames.len(), 2);
     }
 }

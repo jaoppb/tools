@@ -803,6 +803,7 @@ mod tests {
         RepoSpec::default().with_rulesets(Some(crate::domain::repo::RepoRulesetsSpec {
             unmanaged: Unmanaged::Warn,
             items: vec![ruleset("main", true)],
+            ..crate::domain::repo::RepoRulesetsSpec::default()
         }))
     }
 
@@ -838,5 +839,49 @@ mod tests {
         let applied = sync.port.applied_rulesets.lock().unwrap();
         assert_eq!(applied.len(), 1);
         assert!(matches!(applied[0], RulesetDiff::Update { id: 9, .. }));
+    }
+
+    #[test]
+    fn no_delete_skips_deprecated_ruleset_deletions_but_applies_renames() {
+        let mut spec = RepoSpec::default().with_rulesets(Some({
+            let mut rulesets = crate::domain::repo::RepoRulesetsSpec::default();
+            rulesets.items = vec![ruleset("main", true)];
+            rulesets.deprecated = vec!["old".into()];
+            rulesets
+        }));
+        let main = ruleset_state(true, &[]).rulesets.unwrap()[0].clone();
+        let mut old = main.clone();
+        old.id = 4;
+        old.spec.name = "old".into();
+        let state = RepoState::default().with_rulesets(Some(vec![main, old]));
+
+        let sync = RepoSync::new(MockRepoPort::new(state.clone()), spec.clone());
+        assert!(matches!(
+            sync.run(RepoSyncMode::Check),
+            Err(RepoSyncError::Drift(_))
+        ));
+        let sync = RepoSync::new(MockRepoPort::new(state.clone()), spec.clone());
+        sync.run(RepoSyncMode::Apply).unwrap();
+        assert!(sync.port.applied_rulesets.lock().unwrap()[0].is_delete());
+
+        let sync = RepoSync::new(MockRepoPort::new(state), spec.clone()).with_no_delete(true);
+        let _ = sync.run(RepoSyncMode::Apply);
+        assert!(sync.port.applied_rulesets.lock().unwrap().is_empty());
+
+        // A rename is an update, which `no_delete` keeps.
+        spec.rulesets.as_mut().unwrap().deprecated.clear();
+        spec.rulesets.as_mut().unwrap().renames =
+            std::collections::BTreeMap::from([("old".into(), "main".into())]);
+        let renamed = RepoState::default().with_rulesets(Some(vec![{
+            let mut live = ruleset_state(true, &[]).rulesets.unwrap()[0].clone();
+            live.spec.name = "old".into();
+            live
+        }]));
+        let sync = RepoSync::new(MockRepoPort::new(renamed), spec).with_no_delete(true);
+        sync.run(RepoSyncMode::Apply).unwrap();
+        let applied = sync.port.applied_rulesets.lock().unwrap();
+        assert!(
+            matches!(&applied[0], RulesetDiff::Update { desired, .. } if desired.name == "main")
+        );
     }
 }
