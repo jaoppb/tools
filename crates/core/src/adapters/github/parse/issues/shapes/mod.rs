@@ -78,7 +78,8 @@ pub(super) struct Parented {
 #[serde(rename_all = "camelCase")]
 pub(super) struct BlockedBy {
     pub(super) total_count: u64,
-    pub(super) nodes: Vec<Blocking>,
+    /// `null` for a blocker the token cannot read.
+    pub(super) nodes: Vec<Option<Blocking>>,
 }
 
 #[derive(Debug, Deserialize)]

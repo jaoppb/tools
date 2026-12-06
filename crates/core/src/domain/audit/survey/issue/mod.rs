@@ -5,13 +5,28 @@ use crate::domain::issue::{IssueNumber, Lifecycle};
 
 /// The issues that block an issue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BlockedBy(Vec<IssueNumber>);
+pub struct BlockedBy {
+    numbers: Vec<IssueNumber>,
+    unreadable: usize,
+}
 
 impl BlockedBy {
     /// The blockers of an issue.
     #[must_use]
     pub const fn new(blockers: Vec<IssueNumber>) -> Self {
-        Self(blockers)
+        Self {
+            numbers: blockers,
+            unreadable: 0,
+        }
+    }
+
+    /// These blockers plus `count` the token cannot read; each counts as open.
+    #[must_use]
+    pub fn with_unreadable(self, count: usize) -> Self {
+        Self {
+            unreadable: count,
+            ..self
+        }
     }
 }
 
@@ -112,6 +127,12 @@ impl TreeIssue {
 
     /// The issues that block this one.
     pub fn blockers(&self) -> impl Iterator<Item = &IssueNumber> + '_ {
-        self.placement.blocked_by.0.iter()
+        self.placement.blocked_by.numbers.iter()
+    }
+
+    /// How many blockers the token could not read.
+    #[must_use]
+    pub const fn blockers_unreadable(&self) -> usize {
+        self.placement.blocked_by.unreadable
     }
 }

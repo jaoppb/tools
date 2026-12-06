@@ -142,13 +142,16 @@ fn with_effort(facts: Facts, values: &FieldValues) -> Facts {
 }
 
 fn links_of(detail: &Detail, repo: &Repo) -> Links {
-    let blockers = detail
-        .blocked_by
-        .iter()
-        .flat_map(|blocked| &blocked.nodes)
-        .filter_map(|blocking| blocker_of(blocking, repo))
-        .collect();
-    let links = Links::new(Blockers::new(blockers));
+    let nodes = detail.blocked_by.iter().flat_map(|blocked| &blocked.nodes);
+    let mut blockers = Vec::new();
+    let mut unreadable = 0;
+    for node in nodes {
+        match node {
+            Some(blocking) => blockers.extend(blocker_of(blocking, repo)),
+            None => unreadable += 1,
+        }
+    }
+    let links = Links::new(Blockers::new(blockers).with_unreadable(unreadable));
     match &detail.parent {
         Some(parent) => links.with_parent(parent_of(parent, repo)),
         None => links,

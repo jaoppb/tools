@@ -150,6 +150,41 @@ fn an_open_blocker_from_another_repository_keeps_issue_in_backlog() {
     assert!(report.iter().all(|line| !line.starts_with("cosmo#103 ")));
 }
 
+/// The edge page with an unreadable (`null`) blocker next to the closed
+/// cross-repository one of cosmo#103, as GitHub answers for a blocker the
+/// token cannot read (aegis#23 blocked by a private homelab issue, #152).
+fn with_unreadable_blocker() -> String {
+    let closed = "\"nodes\": [\n                    {\n                      \"number\": 9,";
+    assert!(
+        EDGE.contains(closed),
+        "the edge page still holds the blocker"
+    );
+    EDGE.replace(
+        closed,
+        "\"nodes\": [\n                    null,\n                    {\n                      \"number\": 9,",
+    )
+}
+
+#[test]
+fn a_null_blocker_does_not_fail_the_read_and_keeps_the_gate_closed() {
+    let json = with_unreadable_blocker();
+    let report = report_of(&json, &[], &fixture_remote()).expect("a null blocker parses");
+    assert!(report.iter().all(|line| !line.starts_with("cosmo#103 ")));
+}
+
+#[test]
+fn a_null_blocker_is_counted_as_unreadable() {
+    let json = with_unreadable_blocker();
+    let page = parse_items(&json, &fixture_target(), &statuses()).expect("a null blocker parses");
+    let counts: Vec<usize> = page
+        .cards()
+        .iter()
+        .filter(|card| card.links().blockers().unreadable() > 0)
+        .map(|card| card.links().blockers().unreadable())
+        .collect();
+    assert_eq!(counts, [1]);
+}
+
 #[test]
 fn a_parent_that_is_an_epic_has_the_epic_role() {
     let report = report_of(EDGE, &[], &fixture_remote()).expect("the edge page parses");

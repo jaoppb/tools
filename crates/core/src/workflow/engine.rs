@@ -1058,6 +1058,10 @@ fn issue_map(subject: &Subject, status: &StatusName, graph: &Graph) -> HashMap<S
         ),
         ("fields".to_owned(), Value::from(fields)),
         ("blockers".to_owned(), Value::from(blockers)),
+        (
+            "blockers_unreadable".to_owned(),
+            Value::from(i64::try_from(subject.blockers_unreadable).unwrap_or(i64::MAX)),
+        ),
         ("prs".to_owned(), Value::from(prs)),
     ])
 }
