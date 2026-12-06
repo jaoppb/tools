@@ -93,13 +93,25 @@ pub enum Mode {
 pub struct Outcome {
     evaluation: Evaluation,
     mode: Mode,
+    unreadable: Vec<(IssueNumber, usize)>,
 }
 
 impl Outcome {
     /// The outcome of a run in this mode.
     #[must_use]
     pub const fn new(evaluation: Evaluation, mode: Mode) -> Self {
-        Self { evaluation, mode }
+        Self {
+            evaluation,
+            mode,
+            unreadable: Vec::new(),
+        }
+    }
+
+    /// This outcome noting the cards with blockers the token cannot read, each
+    /// with how many. They count as open blockers; the report warns about them.
+    #[must_use]
+    pub fn with_unreadable(self, unreadable: Vec<(IssueNumber, usize)>) -> Self {
+        Self { unreadable, ..self }
     }
 
     /// The decision of every card, with its trace.
@@ -151,6 +163,12 @@ impl Outcome {
 
 impl fmt::Display for Outcome {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (number, count) in &self.unreadable {
+            writeln!(
+                formatter,
+                "warning: {number} has {count} blocker(s) the token cannot read (counted as open)"
+            )?;
+        }
         for decision in self.evaluation.iter() {
             if let Some(change) = decision.labels() {
                 writeln!(formatter, "{} labels {change}", decision.number())?;
@@ -212,7 +230,12 @@ impl<S: ProjectState + ParentResolver> Sync<S> {
         if mode == Mode::Apply {
             self.apply(&evaluation)?;
         }
-        Ok(Outcome::new(evaluation, mode))
+        let unreadable = snapshot
+            .cards()
+            .map(|card| (card.number().clone(), card.links().blockers().unreadable()))
+            .filter(|(_, count)| *count > 0)
+            .collect();
+        Ok(Outcome::new(evaluation, mode).with_unreadable(unreadable))
     }
 
     fn apply(&mut self, evaluation: &Evaluation) -> Result<(), SyncError> {

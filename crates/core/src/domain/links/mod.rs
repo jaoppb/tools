@@ -26,26 +26,53 @@ impl Blocker {
 
 /// The blockers of one issue.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Blockers(Vec<Blocker>);
+pub struct Blockers {
+    known: Vec<Blocker>,
+    unreadable: usize,
+}
 
 impl Blockers {
     /// The blockers of an issue.
     #[must_use]
     pub const fn new(blockers: Vec<Blocker>) -> Self {
-        Self(blockers)
+        Self {
+            known: blockers,
+            unreadable: 0,
+        }
+    }
+
+    /// These blockers plus `count` the token cannot read (GitHub answers
+    /// `null` for them). Each counts as open, so the Ready gate fails closed.
+    #[must_use]
+    pub fn with_unreadable(self, count: usize) -> Self {
+        Self {
+            unreadable: count,
+            ..self
+        }
+    }
+
+    /// How many blockers could not be read.
+    #[must_use]
+    pub const fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     /// The blockers: each issue number with whether it is closed.
     pub fn iter(&self) -> impl Iterator<Item = (&IssueNumber, bool)> {
-        self.0
+        self.known
             .iter()
             .map(|blocker| (&blocker.number, blocker.lifecycle.is_closed()))
     }
 
-    /// Whether every blocker is closed. No blockers counts as closed.
+    /// Whether every blocker is closed. No blockers counts as closed; a
+    /// blocker that could not be read counts as open.
     #[must_use]
     pub fn all_closed(&self) -> bool {
-        self.0.iter().all(|blocker| blocker.lifecycle.is_closed())
+        self.unreadable == 0
+            && self
+                .known
+                .iter()
+                .all(|blocker| blocker.lifecycle.is_closed())
     }
 }
 

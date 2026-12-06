@@ -31,6 +31,8 @@ pub struct Subject {
     pub fields: BTreeMap<String, FieldValue>,
     /// The blockers and whether each is closed.
     pub blockers: Vec<(IssueNumber, bool)>,
+    /// How many blockers the token could not read; each counts as open.
+    pub blockers_unreadable: usize,
     /// The parent issue.
     pub parent: Option<IssueNumber>,
     /// The open pull requests that close the issue.
@@ -87,6 +89,7 @@ impl Subject {
                 .iter()
                 .map(|(number, closed)| (number.clone(), closed))
                 .collect(),
+            blockers_unreadable: links.blockers().unreadable(),
             parent: links.parent_number().cloned(),
             prs,
             in_project: None,

@@ -86,6 +86,19 @@ fn refuses_a_reply_with_an_unknown_state() {
 }
 
 #[test]
+fn counts_a_null_blocker_as_unreadable_instead_of_failing() {
+    let json = TRUNCATED.replace("\"totalCount\": 61,", "\"totalCount\": 2,").replace(
+        "\"nodes\": [\n                {\n                  \"number\": 1,",
+        "\"nodes\": [\n                null,\n                {\n                  \"number\": 1,",
+    );
+    assert_ne!(json, TRUNCATED, "the fixture was rewritten");
+    let issues = page(&json).expect("a null blocker parses");
+    assert_eq!(issues.issues().len(), 1);
+    assert_eq!(issues.issues()[0].blockers_unreadable(), 1);
+    assert_eq!(issues.issues()[0].blockers().count(), 1);
+}
+
+#[test]
 fn refuses_an_issue_whose_blockers_were_cut_off() {
     let failure = page(TRUNCATED).expect_err("the blocker list is cut off");
     assert_eq!(

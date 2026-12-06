@@ -197,6 +197,7 @@ fn subject_of(
                 )
             })
             .collect(),
+        blockers_unreadable: issue.blockers_unreadable(),
         parent: issue.parent().cloned(),
         in_project,
         ..base

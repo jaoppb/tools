@@ -17,7 +17,7 @@ milestone_format = "semver"
 has_type   = 'issue.labels.filter(l, l.startsWith(params.type_prefix)).size() == 1'
 has_area   = 'issue.labels.exists(l, params.area_prefix.exists(p, fold(l).startsWith(fold(p))))'
 triaged    = 'has_type && has_area && issue.milestone != null'
-unblocked  = 'issue.blockers.all(b, b.state == "closed")'
+unblocked  = 'issue.blockers_unreadable == 0 && issue.blockers.all(b, b.state == "closed")'
 gate_holds = 'triaged && unblocked'
 
 [[workflow.status]]
