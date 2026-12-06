@@ -6,6 +6,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+> **Migration guide:** [v0.3.1 → v0.4.0](docs/migrations/v0.4.0.md).
+
 ### Breaking
 
 - The command line follows one shape, `tools <noun> [<sub-noun>] <verb>`, with `check`, `sync`, `migrate` and `create` meaning the same everywhere. `tools repo settings|labels|milestones|rulesets check|sync` narrow a run to one resource, and bare `tools repo check|sync` still covers all four; the `--settings`, `--labels`, `--milestones` and `--rulesets` flags are removed and exit 2 naming the sub-noun. The Project is created by `tools project create` (was `tools project settings create`). `tools release notes` drops its own `--repo <owner>/<repo>` for the global `--owner` and `--repo <name>`, each one not given taken from `$GITHUB_REPOSITORY`, then `origin`. The composite action's `check-project`/`sync-project` inputs are now `check-project-cards`/`sync-project-cards`; the old names fail the action, naming the new input. The just recipes follow the commands: `repo-settings-sync`, `repo-labels-sync`, `repo-milestones-sync`, `repo-rulesets-sync`, `project-cards-check|sync`, new `project-settings-check|sync`, and `release-bump` (was `bump-version`) (#178, #187)
