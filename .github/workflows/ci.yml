@@ -252,8 +252,8 @@ jobs:
 
   # Exercises actions/release-tag as a consumer would call it, in dry-run mode so nothing is
   # tagged: the push path compares this run's commit with the one before it, and the dispatch path
-  # checks the version's tag. Not a required check. Runs the released v0.4.0-rc.1 binary (#177); the
-  # pin moves to v0.4.0 once it ships (#197).
+  # checks the version's tag. Not a required check. Runs the released v0.4.0 binary (#177); the
+  # literal pin is bumped each release (#197).
   release-tag-dry-run:
     name: Release Tag Action (dry run)
     runs-on: ubuntu-latest
@@ -274,7 +274,7 @@ jobs:
           before: ${{ github.event.pull_request.base.sha || github.event.before }}
           after: ${{ github.sha }}
           dry-run: 'true'
-          version: v0.4.0-rc.1
+          version: v0.4.0
 
       - name: Read the version's tag
         id: check
@@ -287,7 +287,7 @@ jobs:
           mode: dispatch
           tag: ${{ steps.check.outputs.tag }}
           dry-run: 'true'
-          version: v0.4.0-rc.1
+          version: v0.4.0
 
       - name: Assert a dry run writes no outputs
         env:

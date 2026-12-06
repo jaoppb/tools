@@ -32,11 +32,11 @@ jobs:
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
 
-      # The released v0.4.0-rc.1 binary, not a build of the tag (#177); the pin moves to v0.4.0 once it ships (#197).
+      # The released v0.4.0 binary, not a build of the tag (#177); the literal pin is bumped each release (#197).
       - name: Install tools
         uses: ./
         with:
-          version: v0.4.0-rc.1
+          version: v0.4.0
 
       - name: Validate the tag against the [release] version
         id: check
