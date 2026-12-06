@@ -7,7 +7,8 @@ name: Tag Release
 # bumped. A release candidate (X.Y.Z-rc.N) is tagged too, as a pre-release.
 # workflow_dispatch is the recovery path: it tags and releases exactly the requested ref.
 # Tags pushed with GITHUB_TOKEN do not trigger release.yml, so it is called directly.
-# tools builds from this checkout (self-hosting) until it is pinned to a released binary (#177).
+# tools is the released v0.4.0-rc.1 binary (#177), never built from this checkout; the pins move
+# to v0.4.0 once it ships (#197).
 
 on:
   push:
@@ -57,7 +58,7 @@ jobs:
           mode: push
           before: ${{ github.event.before }}
           after: ${{ github.sha }}
-          build-from-source: 'true'
+          version: v0.4.0-rc.1
 
       - name: Tag or verify the requested release
         id: dispatch
@@ -67,7 +68,7 @@ jobs:
           mode: dispatch
           tag: ${{ inputs.tag }}
           ref: ${{ inputs.ref }}
-          build-from-source: 'true'
+          version: v0.4.0-rc.1
 
   release:
     name: Release
