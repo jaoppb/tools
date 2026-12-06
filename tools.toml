@@ -73,7 +73,7 @@ unmanaged = "warn"
 name = "main"
 target = "branch"
 enforcement = "active"
-include = ["~DEFAULT_BRANCH", "refs/heads/release/v0.3"]
+include = ["~DEFAULT_BRANCH"]
 exclude = []
 bypass_actors = []
 
