@@ -21,10 +21,10 @@ const NO_DELETE: &str = "no-delete";
 const NO_DELETE_HELP: &str = "Create and update only: skip every deletion (deprecated and pruned labels, milestones and rulesets) and report what was skipped. Use it to create the new labels before `tools issues migrate` rewrites the issues that still carry the deprecated ones";
 
 const SYNC_HELP: &str = "\
-Deleting a label (deprecated, or undeclared under unmanaged = \"prune\") is refused while open issues or pull
+Deleting a label (deprecated, or undeclared under unmanaged = \"prune\") is refused while issues or pull
 requests still carry it: the label is listed with its count, everything else is applied, and the run exits 1.
 Migrating a label taxonomy therefore goes in this order: `tools repo labels sync --no-delete` creates the new
-labels, `tools issues migrate` rewrites the issues, and a plain `tools repo labels sync` deletes the deprecated
+labels, `tools issues migrate` rewrites the labels of every issue and pull request (open and closed), and a plain `tools repo labels sync` deletes the deprecated
 ones.";
 
 fn no_delete_arg() -> Arg {

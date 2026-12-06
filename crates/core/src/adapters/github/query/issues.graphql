@@ -10,7 +10,7 @@ query($cursor: String) {
       nodes {
         number
         state
-        labels(first: 30) { nodes { name } }
+        labels(first: 30) { totalCount nodes { name } }
         milestone { title }
         parent { number }
         blockedBy(first: 50) {

@@ -55,13 +55,15 @@ pub(super) struct Placed {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Names {
-    pub(super) nodes: Vec<Named>,
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Names {
+    pub(crate) total_count: u64,
+    pub(crate) nodes: Vec<Named>,
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Named {
-    pub(super) name: String,
+pub(crate) struct Named {
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -12,6 +12,7 @@
             "number": 92,
             "state": "CLOSED",
             "labels": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "name": "type:chore"

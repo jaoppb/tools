@@ -150,23 +150,20 @@ impl RepoPort for GhRepo {
         Ok(())
     }
 
-    fn open_label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
-        let search = format!(
-            "repo:{} label:\"{name}\" state:open",
-            self.target.full_name()
-        );
+    fn label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
+        let search = label_usage_search(&self.target.full_name(), name);
         let endpoint = format!(
             "search/issues?per_page=1&q={}",
             percent_encode_path_segment(&search)
         );
         let reply = self.runner.rest_get(&endpoint).map_err(|err| {
             RepoSyncError::Read(format!(
-                "failed to count the open issues labelled '{name}': {err}"
+                "failed to count the issues and pull requests labelled '{name}': {err}"
             ))
         })?;
         parse_search_total(&reply).map_err(|reason| {
             RepoSyncError::Read(format!(
-                "failed to count the open issues labelled '{name}': {reason}"
+                "failed to count the issues and pull requests labelled '{name}': {reason}"
             ))
         })
     }
@@ -413,6 +410,24 @@ fn percent_encode_path_segment(input: &str) -> String {
         }
     }
     encoded
+}
+
+/// The search that counts every issue and pull request of the repository carrying `label`,
+/// open or closed: no `state:` qualifier, so the delete guard sees the whole history.
+fn label_usage_search(repository: &str, label: &str) -> String {
+    format!("repo:{repository} label:\"{label}\"")
+}
+
+#[cfg(test)]
+mod label_usage_tests {
+    use super::label_usage_search;
+
+    #[test]
+    fn the_label_usage_search_does_not_filter_on_state() {
+        let search = label_usage_search("o/r", "type:bug");
+        assert_eq!(search, "repo:o/r label:\"type:bug\"");
+        assert!(!search.contains("state:"));
+    }
 }
 
 fn paginate<T>(

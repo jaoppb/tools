@@ -1,0 +1,17 @@
+# One page of the repository's pull requests, open, closed and merged, with their labels.
+query($cursor: String) {
+  repository(owner: "@OWNER@", name: "@REPOSITORY@") {
+    pullRequests(first: 100, after: $cursor) {
+      totalCount
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        number
+        state
+        labels(first: 30) { totalCount nodes { name } }
+      }
+    }
+  }
+}

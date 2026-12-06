@@ -158,7 +158,14 @@ pub fn command() -> Command {
         )
         .subcommand(
             Command::new(MIGRATE)
-                .about("Rewrite issue labels to match the configured taxonomy")
+                .about("Rewrite issue and pull request labels to match the configured taxonomy")
+                .long_about(
+                    "Rewrite the labels of every issue and pull request of the repository, open, \
+                     closed and merged, to match the configured taxonomy. A write that fails (for \
+                     example a rate limit) stops the run and reports how many items were rewritten; \
+                     run it again to resume. Run it after `tools repo labels sync --no-delete` and \
+                     before a plain `tools repo labels sync` deletes the deprecated labels",
+                )
                 .arg(project_flag()),
         )
 }

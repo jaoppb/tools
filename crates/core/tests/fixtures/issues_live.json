@@ -12,6 +12,7 @@
             "number": 98,
             "state": "OPEN",
             "labels": {
+              "totalCount": 3,
               "nodes": [
                 {
                   "name": "epic"
@@ -37,6 +38,7 @@
             "number": 91,
             "state": "OPEN",
             "labels": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "name": "type:chore"
@@ -68,6 +70,7 @@
             "number": 92,
             "state": "CLOSED",
             "labels": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "name": "type:chore"

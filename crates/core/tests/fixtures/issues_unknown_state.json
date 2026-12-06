@@ -12,6 +12,7 @@
             "number": 5,
             "state": "LOCKED",
             "labels": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "name": "type:chore"
