@@ -94,6 +94,7 @@ Exit codes: `0` clean (or `--help`), `1` a `check` found something to fix, `2` t
 ```bash
 tools repo check                 # drift report, writes nothing (exit 1 on drift)
 tools repo sync                  # reconcile everything configured in tools.toml
+tools repo sync --no-delete       # create and update only: skip every deletion (labels still on open issues are never deleted anyway)
 tools repo labels sync           # one resource: settings, labels, milestones or rulesets, with check or sync
 ```
 

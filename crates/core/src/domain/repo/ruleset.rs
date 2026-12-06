@@ -636,6 +636,12 @@ impl RulesetDiff {
             Self::Create(_) | Self::Update { .. } | Self::Delete { .. }
         )
     }
+
+    /// Whether this difference deletes the item on GitHub.
+    #[must_use]
+    pub const fn is_delete(&self) -> bool {
+        matches!(self, Self::Delete { .. })
+    }
 }
 
 impl std::fmt::Display for RulesetDiff {

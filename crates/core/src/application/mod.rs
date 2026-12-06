@@ -14,7 +14,7 @@ pub use crate::application::migration::{
     IssueMigrationMode, IssueMigrationOutcome, IssueMigrationPort, IssueMigrator, MigrationError,
 };
 pub use crate::application::repo::{
-    RepoPort, RepoSync, RepoSyncError, RepoSyncMode, RepoSyncOutcome,
+    BlockedDeletion, RepoPort, RepoSync, RepoSyncError, RepoSyncMode, RepoSyncOutcome,
 };
 pub use crate::application::settings::{
     CreateError, CreatePort, SettingsError, SettingsMode, SettingsOutcome, SettingsPort,

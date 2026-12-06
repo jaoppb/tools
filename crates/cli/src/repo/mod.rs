@@ -4,7 +4,8 @@
 //! `check` exits with 0 when everything is in sync, with 1 on drift (an undeclared label,
 //! milestone or ruleset counts when its `unmanaged` policy is `error`) and with 2 on configuration
 //! or runtime errors; `sync` reconciles GitHub to `tools.toml` and exits with 1 while such an item
-//! remains.
+//! remains. A label that open issues or pull requests still carry is never deleted by `sync`
+//! (it exits 1 naming it); `sync --no-delete` skips every deletion.
 
 pub mod cli;
 pub mod consistency;
@@ -35,7 +36,8 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
 
     for (repo, spec) in &resolved.repos {
         let single_target = Target::single(repo.owner(), repo.name(), resolved.target.project());
-        let repo_sync = RepoSync::new(GhRepo::new(single_target), spec.clone());
+        let repo_sync = RepoSync::new(GhRepo::new(single_target), spec.clone())
+            .with_no_delete(arguments.no_delete());
         match repo_sync.run(arguments.mode()) {
             Ok(outcome) => {
                 let text = outcome.to_string();

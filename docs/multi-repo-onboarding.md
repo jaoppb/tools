@@ -238,6 +238,8 @@ Each reported item is named with its fix, for example `milestone 'v0.4.0' exists
 `prune_unmanaged` no longer exists. A file that still sets it fails to load with a message naming its table; replace `true` with `unmanaged = "prune"` and `false` with `unmanaged = "warn"`.
 
 ### Step 3.2: Preview Reconciliation
+**Migrating a label taxonomy.** `repo sync` refuses to delete a deprecated (or pruned) label while open issues or pull requests still carry it: it lists the label with its count, applies everything else and exits 1. The order is therefore (1) `tools repo labels sync --no-delete` creates the new labels and deletes nothing (any sub-noun `sync` and bare `repo sync` accept `--no-delete`), (2) `tools issues migrate` rewrites the issues, (3) a plain `tools repo labels sync` deletes the now unused deprecated labels. Closed issues are not counted: deleting a label also strips it from them (follow-up #189).
+
 `repo check` is the preview: it reports every addition, update or removal that `repo sync` would make (exit code 1 when there is any, and for an undeclared item whose `unmanaged` is `error`) and writes nothing. Run it as in Step 3.1.
 
 ### Step 3.3: Apply Provisioning Across All Repositories
