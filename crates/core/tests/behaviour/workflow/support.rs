@@ -61,6 +61,7 @@ pub fn outside(number: IssueNumber, labels: &[&str]) -> Subject {
         milestone: None,
         fields: BTreeMap::new(),
         blockers: Vec::new(),
+        blockers_unreadable: 0,
         parent: None,
         prs: Vec::new(),
         in_project: Some(false),

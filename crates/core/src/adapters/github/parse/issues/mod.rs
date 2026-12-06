@@ -128,7 +128,13 @@ fn blockers_of(node: &Node, repo: &Repo) -> Result<BlockedBy, GhError> {
     let numbers = blocked_by
         .nodes
         .iter()
+        .flatten()
         .map(|blocking| IssueNumber::new(blocking.repo(repo), blocking.number))
         .collect();
-    Ok(BlockedBy::new(numbers))
+    let unreadable = blocked_by
+        .nodes
+        .iter()
+        .filter(|node| node.is_none())
+        .count();
+    Ok(BlockedBy::new(numbers).with_unreadable(unreadable))
 }

@@ -117,7 +117,8 @@ pub(super) struct Parented {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct BlockedBy {
-    pub(super) nodes: Vec<Blocking>,
+    /// `null` for a blocker the token cannot read.
+    pub(super) nodes: Vec<Option<Blocking>>,
 }
 
 #[derive(Debug, Deserialize)]

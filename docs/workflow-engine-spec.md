@@ -204,7 +204,8 @@ Every expression sees `issue`, `params`, `repo`, the derived facts by name, and 
 | `issue.labels` | list of string | raw names |
 | `issue.milestone` | string or null | title |
 | `issue.fields` | map | only fields that are set; `has(issue.fields.X)` guards |
-| `issue.blockers` | list of `{number, ref, state, milestone}` | cross-repo blockers as the adapter reads them; `number` is the printed form, `milestone` is `null` for a blocker outside the evaluated set (#59) |
+| `issue.blockers` | list of `{number, ref, state, milestone}` | the blockers the token can read, cross-repo ones included (a readable cross-repo blocker gates Ready by its own state, so a closed one unblocks); `number` is the printed form, `milestone` is `null` for a blocker outside the evaluated set (#59) |
+| `issue.blockers_unreadable` | int | how many blockers the token could not read: GitHub answers `null` for a blocker in a repository it cannot see (a private one, a transferred issue). They are not in `issue.blockers`, count as open, and both presets' `unblocked` fact is false while any exists, so the Ready gate fails closed; `cards check|sync` warn `warning: <ref> has N blocker(s) the token cannot read (counted as open)` (#152) |
 | `issue.blocking` | list of `{number, ref, state, milestone}` | the issues of the evaluated set this one blocks, in issue order (#59) |
 | `issue.blocker_cycle` | list of string | the refs of the open blocked-by cycle the issue is on, lowest first; `[]` when none. A closed issue or one outside the set ends a chain (#59) |
 | `issue.prs` | list of `{number, repo}` | the open pull requests that close the issue; `closed_by_open_pr` is gone (#57) |
