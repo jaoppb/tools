@@ -6,6 +6,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+## [0.4.0-rc.1] - 2026-12-06
+
 > **Migration guide:** [v0.3.1 → v0.4.0](docs/migrations/v0.4.0.md).
 
 ### Breaking
@@ -142,7 +144,8 @@ Migration guide: none, this is the first release.
 - Issue templates, the PR template, merge-commit settings, Lefthook hooks, CI and the release workflow (#1, #3, #6, #7, #19)
 - Workspace architecture rules with arch-lint (#5)
 
-[Unreleased]: https://github.com/jaoppb/tools/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jaoppb/tools/compare/v0.4.0-rc.1...HEAD
+[0.4.0-rc.1]: https://github.com/jaoppb/tools/compare/v0.3.0...v0.4.0-rc.1
 [0.3.1]: https://github.com/jaoppb/tools/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jaoppb/tools/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jaoppb/tools/compare/v0.1.0...v0.2.0
