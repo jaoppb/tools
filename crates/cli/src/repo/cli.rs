@@ -16,6 +16,23 @@ use crate::cli::{CONFIG, OWNER, UsageError, config_root, repos_of};
 pub const CHECK: &str = "check";
 /// The verb that reconciles GitHub to `tools.toml`.
 pub const SYNC: &str = "sync";
+const NO_DELETE: &str = "no-delete";
+
+const NO_DELETE_HELP: &str = "Create and update only: skip every deletion (deprecated and pruned labels, milestones and rulesets) and report what was skipped. Use it to create the new labels before `tools issues migrate` rewrites the issues that still carry the deprecated ones";
+
+const SYNC_HELP: &str = "\
+Deleting a label (deprecated, or undeclared under unmanaged = \"prune\") is refused while open issues or pull
+requests still carry it: the label is listed with its count, everything else is applied, and the run exits 1.
+Migrating a label taxonomy therefore goes in this order: `tools repo labels sync --no-delete` creates the new
+labels, `tools issues migrate` rewrites the issues, and a plain `tools repo labels sync` deletes the deprecated
+ones.";
+
+fn no_delete_arg() -> Arg {
+    Arg::new(NO_DELETE)
+        .long(NO_DELETE)
+        .action(ArgAction::SetTrue)
+        .help(NO_DELETE_HELP)
+}
 
 /// One resource of the repository configuration, the sub-noun that narrows a run to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +155,7 @@ pub enum RepoResolveError {
 pub struct Arguments {
     mode: RepoSyncMode,
     entity: Option<Entity>,
+    no_delete: bool,
     config_path: Option<PathBuf>,
     owner: Option<String>,
     repos: Vec<String>,
@@ -237,6 +255,12 @@ impl Arguments {
         Self {
             mode,
             entity,
+            no_delete: matches
+                .try_get_one::<bool>(NO_DELETE)
+                .ok()
+                .flatten()
+                .copied()
+                .unwrap_or(false),
             config_path: matches.get_one::<String>(CONFIG).map(PathBuf::from),
             owner: matches.get_one::<String>(OWNER).cloned(),
             repos,
@@ -247,6 +271,12 @@ impl Arguments {
     #[must_use]
     pub const fn mode(&self) -> RepoSyncMode {
         self.mode
+    }
+
+    /// Whether `sync` skips every deletion (`--no-delete`).
+    #[must_use]
+    pub const fn no_delete(&self) -> bool {
+        self.no_delete
     }
 
     /// The entity the run is narrowed to; `None` covers all four.
@@ -371,9 +401,13 @@ pub fn command() -> Command {
                 .about("Audit the drift of the settings, labels, milestones and rulesets without modifying state")
                 .after_help(LOCAL_FILES_HELP),
         ))
-        .subcommand(removed_flags(Command::new(SYNC).about(
-            "Reconcile the settings, labels, milestones and rulesets with tools.toml (settings before rulesets)",
-        )));
+        .subcommand(
+            removed_flags(Command::new(SYNC).about(
+                "Reconcile the settings, labels, milestones and rulesets with tools.toml (settings before rulesets)",
+            ))
+            .arg(no_delete_arg())
+            .after_help(SYNC_HELP),
+        );
     Entity::ALL.into_iter().fold(group, |group, entity| {
         let check = Command::new(CHECK).about("Audit the drift without modifying state");
         let check = if entity == Entity::Labels {
@@ -387,7 +421,12 @@ pub fn command() -> Command {
                 .subcommand_required(true)
                 .arg_required_else_help(true)
                 .subcommand(check)
-                .subcommand(Command::new(SYNC).about("Reconcile GitHub with tools.toml")),
+                .subcommand(
+                    Command::new(SYNC)
+                        .about("Reconcile GitHub with tools.toml")
+                        .arg(no_delete_arg())
+                        .after_help(SYNC_HELP),
+                ),
         )
     })
 }
@@ -406,6 +445,32 @@ fn removed_flags(verb: Command) -> Command {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_delete_is_a_sync_flag_on_every_scope_and_not_a_check_flag() {
+        for words in [&["sync"][..], &["labels", "sync"], &["rulesets", "sync"]] {
+            let plain = parse(words.iter().map(ToString::to_string)).unwrap();
+            assert!(!plain.no_delete());
+            let flagged = parse(
+                words
+                    .iter()
+                    .map(ToString::to_string)
+                    .chain(["--no-delete".to_owned()]),
+            )
+            .unwrap();
+            assert!(flagged.no_delete());
+        }
+        for words in [&["check"][..], &["labels", "check"]] {
+            let failure = parse(
+                words
+                    .iter()
+                    .map(ToString::to_string)
+                    .chain(["--no-delete".to_owned()]),
+            )
+            .expect_err("check has no --no-delete");
+            assert_eq!(failure.exit_code(), 2);
+        }
+    }
+
     fn spec_of<'a>(resolved: &'a ResolvedRepo, name: &str) -> &'a RepoSpec {
         &resolved
             .repos

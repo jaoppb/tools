@@ -150,6 +150,27 @@ impl RepoPort for GhRepo {
         Ok(())
     }
 
+    fn open_label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
+        let search = format!(
+            "repo:{} label:\"{name}\" state:open",
+            self.target.full_name()
+        );
+        let endpoint = format!(
+            "search/issues?per_page=1&q={}",
+            percent_encode_path_segment(&search)
+        );
+        let reply = self.runner.rest_get(&endpoint).map_err(|err| {
+            RepoSyncError::Read(format!(
+                "failed to count the open issues labelled '{name}': {err}"
+            ))
+        })?;
+        parse_search_total(&reply).map_err(|reason| {
+            RepoSyncError::Read(format!(
+                "failed to count the open issues labelled '{name}': {reason}"
+            ))
+        })
+    }
+
     fn apply_label(&self, diff: &LabelDiff) -> Result<(), RepoSyncError> {
         match diff {
             LabelDiff::Create(label) => self.create_label(label),
@@ -368,6 +389,16 @@ fn settings_patch_payload(diffs: &[SettingDiff]) -> String {
     serde_json::Value::Object(map).to_string()
 }
 
+/// The `total_count` of a search reply.
+fn parse_search_total(reply: &str) -> Result<usize, String> {
+    let value: serde_json::Value = serde_json::from_str(reply).map_err(|err| err.to_string())?;
+    value
+        .get("total_count")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or_else(|| "the search reply has no total_count".to_owned())
+}
+
 fn percent_encode_path_segment(input: &str) -> String {
     let mut encoded = String::with_capacity(input.len());
     for byte in input.bytes() {
@@ -439,6 +470,16 @@ mod tests {
             serde_json::to_string(&MilestonePayload::from(&closed)).unwrap(),
             r#"{"title":"v1","description":"Stable","state":"closed"}"#
         );
+    }
+
+    #[test]
+    fn the_search_total_is_read_from_the_reply() {
+        assert_eq!(
+            parse_search_total(r#"{"total_count": 7, "items": []}"#),
+            Ok(7)
+        );
+        assert!(parse_search_total(r#"{"items": []}"#).is_err());
+        assert!(parse_search_total("not json").is_err());
     }
 
     #[test]

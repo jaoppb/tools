@@ -29,6 +29,13 @@ pub trait RepoPort {
     /// Returns [`RepoSyncError::Write`] if applying the difference fails.
     fn apply_label(&self, diff: &LabelDiff) -> Result<(), RepoSyncError>;
 
+    /// Counts the open issues and pull requests that carry the label `name`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepoSyncError::Read`] if the lookup fails.
+    fn open_label_usage(&self, name: &str) -> Result<usize, RepoSyncError>;
+
     /// Applies a repository milestone difference (create, update, or delete).
     ///
     /// # Errors
@@ -74,13 +81,55 @@ pub enum RepoSyncError {
 pub struct RepoSyncOutcome {
     plan: RepoPlan,
     mode: RepoSyncMode,
+    blocked: Vec<BlockedDeletion>,
+    skipped: Vec<String>,
+}
+
+/// A deletion held back because open issues or pull requests still carry the item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockedDeletion {
+    /// What would be deleted (e.g. `label 'old'`).
+    pub item: String,
+    /// How many open issues and pull requests still carry it.
+    pub open: usize,
 }
 
 impl RepoSyncOutcome {
     /// New outcome with diffs under `mode`.
     #[must_use]
     pub const fn new(plan: RepoPlan, mode: RepoSyncMode) -> Self {
-        Self { plan, mode }
+        Self {
+            plan,
+            mode,
+            blocked: Vec::new(),
+            skipped: Vec::new(),
+        }
+    }
+
+    /// The outcome with the deletions held back for `blocked`.
+    #[must_use]
+    pub fn with_blocked(mut self, blocked: Vec<BlockedDeletion>) -> Self {
+        self.blocked = blocked;
+        self
+    }
+
+    /// The outcome with the deletions `--no-delete` skipped, as their descriptions.
+    #[must_use]
+    pub fn with_skipped(mut self, skipped: Vec<String>) -> Self {
+        self.skipped = skipped;
+        self
+    }
+
+    /// Deletions held back because open issues or pull requests still carry the item.
+    #[must_use]
+    pub fn blocked(&self) -> &[BlockedDeletion] {
+        &self.blocked
+    }
+
+    /// Descriptions of the deletions `--no-delete` skipped.
+    #[must_use]
+    pub fn skipped(&self) -> &[String] {
+        &self.skipped
     }
 
     /// The reconciliation plan produced.
@@ -103,6 +152,27 @@ impl fmt::Display for RepoSyncOutcome {
         }
 
         write!(formatter, "{}", self.plan)?;
+        if !self.blocked.is_empty() {
+            let state = if self.mode == RepoSyncMode::Apply {
+                "not deleted"
+            } else {
+                "blocked"
+            };
+            writeln!(formatter, "Deletions held back:")?;
+            for blocked in &self.blocked {
+                writeln!(
+                    formatter,
+                    "  • {}: {state}, {} open issue(s) or pull request(s) still carry it; run `tools issues migrate` first",
+                    blocked.item, blocked.open
+                )?;
+            }
+        }
+        if !self.skipped.is_empty() {
+            writeln!(formatter, "Skipped by --no-delete:")?;
+            for skipped in &self.skipped {
+                writeln!(formatter, "  • {skipped}")?;
+            }
+        }
 
         let unmanaged_failure = self.plan.has_unmanaged_errors();
         match self.mode {
@@ -125,6 +195,9 @@ impl fmt::Display for RepoSyncOutcome {
                 if unmanaged_failure {
                     writeln!(formatter, "undeclared items remain (sync failed)")?;
                 }
+                if !self.blocked.is_empty() {
+                    writeln!(formatter, "deletions held back (sync failed)")?;
+                }
                 Ok(())
             }
         }
@@ -136,13 +209,26 @@ impl fmt::Display for RepoSyncOutcome {
 pub struct RepoSync<P> {
     port: P,
     desired: RepoSpec,
+    no_delete: bool,
 }
 
 impl<P: RepoPort> RepoSync<P> {
     /// Creates a `RepoSync` handler with desired configuration specification.
     #[must_use]
     pub const fn new(port: P, desired: RepoSpec) -> Self {
-        Self { port, desired }
+        Self {
+            port,
+            desired,
+            no_delete: false,
+        }
+    }
+
+    /// Skips every deletion (labels, milestones, rulesets) when `no_delete`, so a sync can
+    /// create and update without removing anything. Has no effect on [`RepoSyncMode::Check`].
+    #[must_use]
+    pub const fn with_no_delete(mut self, no_delete: bool) -> Self {
+        self.no_delete = no_delete;
+        self
     }
 
     /// Runs repository sync under `mode`.
@@ -157,9 +243,18 @@ impl<P: RepoPort> RepoSync<P> {
             .plan(&self.desired)
             .map_err(|err| RepoSyncError::Read(err.to_string()))?;
 
-        let outcome = RepoSyncOutcome::new(plan, mode);
+        let mut outcome = RepoSyncOutcome::new(plan, mode);
         if !outcome.plan().has_diffs() {
             return Ok(outcome);
+        }
+
+        let skip_deletes = self.no_delete && mode != RepoSyncMode::Check;
+        if skip_deletes {
+            let skipped = skipped_deletions(outcome.plan());
+            outcome = outcome.with_skipped(skipped);
+        } else {
+            let blocked = self.blocked_deletions(outcome.plan())?;
+            outcome = outcome.with_blocked(blocked);
         }
 
         match mode {
@@ -172,8 +267,8 @@ impl<P: RepoPort> RepoSync<P> {
             }
             RepoSyncMode::Preview => Ok(outcome),
             RepoSyncMode::Apply => {
-                self.apply(outcome.plan())?;
-                if outcome.plan().has_unmanaged_errors() {
+                self.apply(outcome.plan(), skip_deletes, outcome.blocked())?;
+                if outcome.plan().has_unmanaged_errors() || !outcome.blocked().is_empty() {
                     Err(RepoSyncError::Drift(Box::new(outcome)))
                 } else {
                     Ok(outcome)
@@ -182,22 +277,87 @@ impl<P: RepoPort> RepoSync<P> {
         }
     }
 
-    fn apply(&self, plan: &RepoPlan) -> Result<(), RepoSyncError> {
+    /// The label deletions open issues or pull requests still depend on. One lookup per label
+    /// with a pending deletion, so nothing is queried when no label is deprecated or pruned. A
+    /// failed lookup fails the run: an unknown count is never read as zero.
+    fn blocked_deletions(&self, plan: &RepoPlan) -> Result<Vec<BlockedDeletion>, RepoSyncError> {
+        let mut blocked = Vec::new();
+        for diff in plan.label_diffs() {
+            if let LabelDiff::Delete { name, .. } = diff {
+                let open = self.port.open_label_usage(name)?;
+                if open > 0 {
+                    blocked.push(BlockedDeletion {
+                        item: format!("label '{name}'"),
+                        open,
+                    });
+                }
+            }
+        }
+        Ok(blocked)
+    }
+
+    fn apply(
+        &self,
+        plan: &RepoPlan,
+        skip_deletes: bool,
+        blocked: &[BlockedDeletion],
+    ) -> Result<(), RepoSyncError> {
         if !plan.setting_diffs().is_empty() {
             self.port.update_settings(plan.setting_diffs())?;
         }
-        for diff in plan.label_diffs().iter().filter(|d| d.is_actionable()) {
+        let held_back = |diff: &LabelDiff| match diff {
+            LabelDiff::Delete { name, .. } => {
+                skip_deletes
+                    || blocked
+                        .iter()
+                        .any(|item| item.item == format!("label '{name}'"))
+            }
+            _ => false,
+        };
+        for diff in plan
+            .label_diffs()
+            .iter()
+            .filter(|d| d.is_actionable() && !held_back(d))
+        {
             self.port.apply_label(diff)?;
         }
-        for diff in plan.milestone_diffs().iter().filter(|d| d.is_actionable()) {
+        for diff in plan
+            .milestone_diffs()
+            .iter()
+            .filter(|d| d.is_actionable() && !(skip_deletes && d.is_delete()))
+        {
             self.port.apply_milestone(diff)?;
         }
         // After the settings, which the rulesets' merge methods are validated against.
-        for diff in plan.ruleset_diffs().iter().filter(|d| d.is_actionable()) {
+        for diff in plan
+            .ruleset_diffs()
+            .iter()
+            .filter(|d| d.is_actionable() && !(skip_deletes && d.is_delete()))
+        {
             self.port.apply_ruleset(diff)?;
         }
         Ok(())
     }
+}
+
+/// Every deletion in `plan`, described, for `--no-delete` to report.
+fn skipped_deletions(plan: &RepoPlan) -> Vec<String> {
+    let labels = plan
+        .label_diffs()
+        .iter()
+        .filter(|diff| diff.is_delete())
+        .map(ToString::to_string);
+    let milestones = plan
+        .milestone_diffs()
+        .iter()
+        .filter(|diff| diff.is_delete())
+        .map(ToString::to_string);
+    let rulesets = plan
+        .ruleset_diffs()
+        .iter()
+        .filter(|diff| diff.is_delete())
+        .map(ToString::to_string);
+    labels.chain(milestones).chain(rulesets).collect()
 }
 
 #[cfg(test)]
@@ -215,6 +375,8 @@ mod tests {
         applied_labels: Mutex<Vec<LabelDiff>>,
         applied_milestones: Mutex<Vec<MilestoneDiff>>,
         applied_rulesets: Mutex<Vec<RulesetDiff>>,
+        open_usage: std::collections::BTreeMap<String, usize>,
+        fail_usage: bool,
     }
 
     impl MockRepoPort {
@@ -225,7 +387,14 @@ mod tests {
                 applied_labels: Mutex::new(Vec::new()),
                 applied_milestones: Mutex::new(Vec::new()),
                 applied_rulesets: Mutex::new(Vec::new()),
+                open_usage: std::collections::BTreeMap::new(),
+                fail_usage: false,
             }
+        }
+
+        fn with_usage(mut self, name: &str, open: usize) -> Self {
+            self.open_usage.insert(name.into(), open);
+            self
         }
     }
 
@@ -245,6 +414,13 @@ mod tests {
         fn apply_label(&self, diff: &LabelDiff) -> Result<(), RepoSyncError> {
             self.applied_labels.lock().unwrap().push(diff.clone());
             Ok(())
+        }
+
+        fn open_label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
+            if self.fail_usage {
+                return Err(RepoSyncError::Read("search failed".into()));
+            }
+            Ok(self.open_usage.get(name).copied().unwrap_or(0))
         }
 
         fn apply_milestone(&self, diff: &MilestoneDiff) -> Result<(), RepoSyncError> {
@@ -343,6 +519,157 @@ mod tests {
         assert!(outcome.plan().has_diffs());
         assert_eq!(outcome.mode(), RepoSyncMode::Apply);
         assert_eq!(sync.port.applied_labels.lock().unwrap().len(), 1);
+    }
+
+    fn deprecated_labels_spec() -> RepoLabelsSpec {
+        RepoLabelsSpec {
+            deprecated: vec!["old-label".into()],
+            renames: Default::default(),
+            unmanaged: Unmanaged::Warn,
+            migrations: Default::default(),
+            items: vec![RepoLabel::new("type:feat", "1d76db", "Feature")],
+        }
+    }
+
+    fn labels_state() -> RepoState {
+        RepoState::new(
+            None,
+            Some(vec![RepoLabel::new("old-label", "cccccc", "Old")]),
+            None,
+        )
+    }
+
+    fn applied_label_names(port: &MockRepoPort) -> Vec<String> {
+        port.applied_labels
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|diff| match diff {
+                LabelDiff::Create(label) => format!("create {}", label.name),
+                LabelDiff::Delete { name, .. } => format!("delete {name}"),
+                other => other.to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_deprecated_label_on_open_issues_is_not_deleted_and_fails_the_sync() {
+        let port = MockRepoPort::new(labels_state()).with_usage("old-label", 3);
+        let sync = RepoSync::new(
+            port,
+            RepoSpec::new(None, Some(deprecated_labels_spec()), None),
+        );
+
+        let RepoSyncError::Drift(outcome) = sync.run(RepoSyncMode::Apply).unwrap_err() else {
+            panic!("a held-back deletion fails the sync");
+        };
+        assert_eq!(
+            outcome.blocked(),
+            [BlockedDeletion {
+                item: "label 'old-label'".into(),
+                open: 3
+            }]
+        );
+        assert!(outcome.to_string().contains("3 open"));
+        assert!(outcome.to_string().contains("tools issues migrate"));
+        // the new label is still created
+        assert_eq!(applied_label_names(&sync.port), ["create type:feat"]);
+    }
+
+    #[test]
+    fn a_deprecated_label_on_no_open_issue_is_deleted() {
+        let port = MockRepoPort::new(labels_state());
+        let sync = RepoSync::new(
+            port,
+            RepoSpec::new(None, Some(deprecated_labels_spec()), None),
+        );
+
+        let outcome = sync.run(RepoSyncMode::Apply).unwrap();
+        assert!(outcome.blocked().is_empty());
+        assert_eq!(
+            applied_label_names(&sync.port),
+            ["create type:feat", "delete old-label"]
+        );
+    }
+
+    #[test]
+    fn a_pruned_undeclared_label_on_open_issues_is_held_back_too() {
+        let mut spec = deprecated_labels_spec();
+        spec.deprecated.clear();
+        spec.unmanaged = Unmanaged::Prune;
+        let port = MockRepoPort::new(labels_state()).with_usage("old-label", 1);
+        let sync = RepoSync::new(port, RepoSpec::new(None, Some(spec), None));
+
+        assert!(matches!(
+            sync.run(RepoSyncMode::Apply),
+            Err(RepoSyncError::Drift(_))
+        ));
+        assert_eq!(applied_label_names(&sync.port), ["create type:feat"]);
+    }
+
+    #[test]
+    fn check_reports_a_blocked_label_as_drift_without_writing() {
+        let port = MockRepoPort::new(labels_state()).with_usage("old-label", 2);
+        let sync = RepoSync::new(
+            port,
+            RepoSpec::new(None, Some(deprecated_labels_spec()), None),
+        );
+
+        let RepoSyncError::Drift(outcome) = sync.run(RepoSyncMode::Check).unwrap_err() else {
+            panic!("check fails on the pending deletion");
+        };
+        assert!(outcome.to_string().contains("blocked, 2 open"));
+        assert!(applied_label_names(&sync.port).is_empty());
+    }
+
+    #[test]
+    fn a_failed_usage_lookup_fails_closed() {
+        let mut port = MockRepoPort::new(labels_state());
+        port.fail_usage = true;
+        let sync = RepoSync::new(
+            port,
+            RepoSpec::new(None, Some(deprecated_labels_spec()), None),
+        );
+
+        assert!(matches!(
+            sync.run(RepoSyncMode::Apply),
+            Err(RepoSyncError::Read(_))
+        ));
+        assert!(applied_label_names(&sync.port).is_empty());
+    }
+
+    #[test]
+    fn no_delete_creates_and_updates_but_never_deletes_or_looks_up_usage() {
+        let mut port = MockRepoPort::new(labels_state());
+        port.fail_usage = true; // proves no lookup happens
+        let sync = RepoSync::new(
+            port,
+            RepoSpec::new(None, Some(deprecated_labels_spec()), None),
+        )
+        .with_no_delete(true);
+
+        let outcome = sync.run(RepoSyncMode::Apply).unwrap();
+        assert_eq!(applied_label_names(&sync.port), ["create type:feat"]);
+        assert_eq!(outcome.skipped().len(), 1);
+        assert!(outcome.to_string().contains("Skipped by --no-delete"));
+        assert!(outcome.to_string().contains("delete (deprecated)"));
+    }
+
+    #[test]
+    fn no_delete_also_skips_milestone_deletions() {
+        let spec = milestone_spec(Unmanaged::Prune);
+        let port = MockRepoPort::new(milestone_state(&["stale"]));
+        let sync = RepoSync::new(port, spec).with_no_delete(true);
+
+        sync.run(RepoSyncMode::Apply).unwrap();
+        assert!(
+            sync.port
+                .applied_milestones
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|diff| !diff.is_delete())
+        );
     }
 
     fn milestone_state(titles: &[&str]) -> RepoState {
