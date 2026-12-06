@@ -94,7 +94,7 @@ Exit codes: `0` clean (or `--help`), `1` a `check` found something to fix, `2` t
 ```bash
 tools repo check                 # drift report, writes nothing (exit 1 on drift)
 tools repo sync                  # reconcile everything configured in tools.toml
-tools repo sync --no-delete       # create and update only: skip every deletion (labels still on open issues are never deleted anyway)
+tools repo sync --no-delete       # create and update only: skip every deletion (a label still on any issue or PR, open or closed, is never deleted anyway)
 tools repo labels sync           # one resource: settings, labels, milestones or rulesets, with check or sync
 ```
 
@@ -108,7 +108,7 @@ tools config migrate             # rewrite them into [workflow]; --dry-run print
 ```bash
 tools issues check               # the [[workflow.audit]] rules; also previews pending label migrations (exit 1 if any)
 tools issues check --explain 57  # the facts and audit rules behind one issue (`57` or `repo#57`)
-tools issues migrate             # rewrite legacy labels (e.g. `bug`, `enhancement`) to the configured taxonomy
+tools issues migrate             # rewrite legacy labels (e.g. `bug`, `enhancement`) to the configured taxonomy on every issue and PR, open or closed
 ```
 
 **`tools project`**: GitHub Projects V2. `cards` moves the board Status from issue states, blocked-by relationships, and native sub-issues; `settings` reconciles the Project itself with `[github.project]`.

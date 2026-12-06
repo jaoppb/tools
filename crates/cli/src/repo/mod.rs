@@ -4,7 +4,7 @@
 //! `check` exits with 0 when everything is in sync, with 1 on drift (an undeclared label,
 //! milestone or ruleset counts when its `unmanaged` policy is `error`) and with 2 on configuration
 //! or runtime errors; `sync` reconciles GitHub to `tools.toml` and exits with 1 while such an item
-//! remains. A label that open issues or pull requests still carry is never deleted by `sync`
+//! remains. A label that issues or pull requests (open or closed) still carry is never deleted by `sync`
 //! (it exits 1 naming it); `sync --no-delete` skips every deletion.
 
 pub mod cli;

@@ -29,12 +29,12 @@ pub trait RepoPort {
     /// Returns [`RepoSyncError::Write`] if applying the difference fails.
     fn apply_label(&self, diff: &LabelDiff) -> Result<(), RepoSyncError>;
 
-    /// Counts the open issues and pull requests that carry the label `name`.
+    /// Counts the issues and pull requests, open or closed, that carry the label `name`.
     ///
     /// # Errors
     ///
     /// Returns [`RepoSyncError::Read`] if the lookup fails.
-    fn open_label_usage(&self, name: &str) -> Result<usize, RepoSyncError>;
+    fn label_usage(&self, name: &str) -> Result<usize, RepoSyncError>;
 
     /// Applies a repository milestone difference (create, update, or delete).
     ///
@@ -85,13 +85,13 @@ pub struct RepoSyncOutcome {
     skipped: Vec<String>,
 }
 
-/// A deletion held back because open issues or pull requests still carry the item.
+/// A deletion held back because issues or pull requests (open or closed) still carry the item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockedDeletion {
     /// What would be deleted (e.g. `label 'old'`).
     pub item: String,
-    /// How many open issues and pull requests still carry it.
-    pub open: usize,
+    /// How many issues and pull requests (open or closed) still carry it.
+    pub count: usize,
 }
 
 impl RepoSyncOutcome {
@@ -120,7 +120,7 @@ impl RepoSyncOutcome {
         self
     }
 
-    /// Deletions held back because open issues or pull requests still carry the item.
+    /// Deletions held back because issues or pull requests (open or closed) still carry the item.
     #[must_use]
     pub fn blocked(&self) -> &[BlockedDeletion] {
         &self.blocked
@@ -162,8 +162,8 @@ impl fmt::Display for RepoSyncOutcome {
             for blocked in &self.blocked {
                 writeln!(
                     formatter,
-                    "  • {}: {state}, {} open issue(s) or pull request(s) still carry it; run `tools issues migrate` first",
-                    blocked.item, blocked.open
+                    "  • {}: {state}, {} issue(s) or pull request(s), open or closed, still carry it; run `tools issues migrate` first",
+                    blocked.item, blocked.count
                 )?;
             }
         }
@@ -277,18 +277,18 @@ impl<P: RepoPort> RepoSync<P> {
         }
     }
 
-    /// The label deletions open issues or pull requests still depend on. One lookup per label
+    /// The label deletions issues or pull requests (open or closed) still depend on. One lookup per label
     /// with a pending deletion, so nothing is queried when no label is deprecated or pruned. A
     /// failed lookup fails the run: an unknown count is never read as zero.
     fn blocked_deletions(&self, plan: &RepoPlan) -> Result<Vec<BlockedDeletion>, RepoSyncError> {
         let mut blocked = Vec::new();
         for diff in plan.label_diffs() {
             if let LabelDiff::Delete { name, .. } = diff {
-                let open = self.port.open_label_usage(name)?;
-                if open > 0 {
+                let count = self.port.label_usage(name)?;
+                if count > 0 {
                     blocked.push(BlockedDeletion {
                         item: format!("label '{name}'"),
-                        open,
+                        count,
                     });
                 }
             }
@@ -375,7 +375,7 @@ mod tests {
         applied_labels: Mutex<Vec<LabelDiff>>,
         applied_milestones: Mutex<Vec<MilestoneDiff>>,
         applied_rulesets: Mutex<Vec<RulesetDiff>>,
-        open_usage: std::collections::BTreeMap<String, usize>,
+        usage: std::collections::BTreeMap<String, usize>,
         fail_usage: bool,
     }
 
@@ -387,13 +387,13 @@ mod tests {
                 applied_labels: Mutex::new(Vec::new()),
                 applied_milestones: Mutex::new(Vec::new()),
                 applied_rulesets: Mutex::new(Vec::new()),
-                open_usage: std::collections::BTreeMap::new(),
+                usage: std::collections::BTreeMap::new(),
                 fail_usage: false,
             }
         }
 
-        fn with_usage(mut self, name: &str, open: usize) -> Self {
-            self.open_usage.insert(name.into(), open);
+        fn with_usage(mut self, name: &str, count: usize) -> Self {
+            self.usage.insert(name.into(), count);
             self
         }
     }
@@ -416,11 +416,11 @@ mod tests {
             Ok(())
         }
 
-        fn open_label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
+        fn label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
             if self.fail_usage {
                 return Err(RepoSyncError::Read("search failed".into()));
             }
-            Ok(self.open_usage.get(name).copied().unwrap_or(0))
+            Ok(self.usage.get(name).copied().unwrap_or(0))
         }
 
         fn apply_milestone(&self, diff: &MilestoneDiff) -> Result<(), RepoSyncError> {
@@ -567,10 +567,10 @@ mod tests {
             outcome.blocked(),
             [BlockedDeletion {
                 item: "label 'old-label'".into(),
-                open: 3
+                count: 3
             }]
         );
-        assert!(outcome.to_string().contains("3 open"));
+        assert!(outcome.to_string().contains("3 issue(s)"));
         assert!(outcome.to_string().contains("tools issues migrate"));
         // the new label is still created
         assert_eq!(applied_label_names(&sync.port), ["create type:feat"]);
@@ -618,7 +618,7 @@ mod tests {
         let RepoSyncError::Drift(outcome) = sync.run(RepoSyncMode::Check).unwrap_err() else {
             panic!("check fails on the pending deletion");
         };
-        assert!(outcome.to_string().contains("blocked, 2 open"));
+        assert!(outcome.to_string().contains("blocked, 2 issue(s)"));
         assert!(applied_label_names(&sync.port).is_empty());
     }
 

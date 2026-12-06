@@ -108,6 +108,27 @@ fn refuses_an_issue_whose_blockers_were_cut_off() {
 }
 
 #[test]
+fn refuses_an_issue_whose_labels_were_cut_off() {
+    let json = EDGE.replacen(
+        "\"labels\": {\n              \"totalCount\": 0,",
+        "\"labels\": {\n              \"totalCount\": 31,",
+        1,
+    );
+    assert_ne!(json, EDGE, "the fixture was rewritten");
+    let failure = page(&json).expect_err("the label list is cut off");
+    assert!(
+        failure.to_string().contains("has 0 of 31 labels"),
+        "{failure}"
+    );
+}
+
+#[test]
+fn reads_closed_issues_with_their_labels() {
+    let issues = page(EDGE).expect(RECORDED);
+    assert!(issues.issues().iter().any(TreeIssue::is_closed));
+}
+
+#[test]
 fn refuses_an_unreadable_reply() {
     let failure = page("not json").expect_err("not a reply");
     assert!(

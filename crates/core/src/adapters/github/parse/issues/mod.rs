@@ -1,6 +1,6 @@
 //! One page of the repository's issues, read into tree issues.
 
-mod shapes;
+pub(crate) mod shapes;
 
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::bad_reply;
@@ -75,8 +75,9 @@ pub fn parse_issues_for(json: &str, repo: &Repo) -> Result<IssuesPage, GhError> 
 
 fn issue_of(node: &Node, repo: &Repo) -> Result<TreeIssue, GhError> {
     let number = IssueNumber::new(repo.clone(), node.head.number);
+    let labels = labels_of(&number, &node.placed.labels)?;
     let issue = TreeIssue::new(number, lifecycle_of(&node.head.state)?)
-        .with_labels(labels_of(node))
+        .with_labels(labels)
         .with_blocked_by(blockers_of(node, repo)?);
     Ok(with_placement(issue, node, repo))
 }
@@ -102,15 +103,22 @@ fn lifecycle_of(state: &str) -> Result<Lifecycle, GhError> {
     }
 }
 
-fn labels_of(node: &Node) -> Labels {
-    Labels::new(
-        node.placed
-            .labels
+/// The labels of an issue or pull request, only when the page carries all of them: a rewrite
+/// replaces every label, so a truncated list would silently drop the rest.
+pub(crate) fn labels_of(number: &IssueNumber, names: &shapes::Names) -> Result<Labels, GhError> {
+    let returned = u64::try_from(names.nodes.len()).unwrap_or(u64::MAX);
+    if returned < names.total_count {
+        return Err(GhError::Incomplete {
+            what: format!("{number} has {returned} of {} labels", names.total_count),
+        });
+    }
+    Ok(Labels::new(
+        names
             .nodes
             .iter()
             .map(|named| Label::new(&named.name))
             .collect(),
-    )
+    ))
 }
 
 fn blockers_of(node: &Node, repo: &Repo) -> Result<BlockedBy, GhError> {

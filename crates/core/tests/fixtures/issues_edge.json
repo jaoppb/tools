@@ -12,6 +12,7 @@
             "number": 40,
             "state": "OPEN",
             "labels": {
+              "totalCount": 0,
               "nodes": []
             },
             "milestone": null,
@@ -25,6 +26,7 @@
             "number": 41,
             "state": "OPEN",
             "labels": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "name": "type:chore"
@@ -62,6 +64,7 @@
             "number": 92,
             "state": "CLOSED",
             "labels": {
+              "totalCount": 2,
               "nodes": [
                 {
                   "name": "type:chore"

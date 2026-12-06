@@ -9,6 +9,7 @@ use crate::domain::Repo;
 const ITEMS: &str = include_str!("items.graphql");
 const ISSUES: &str = include_str!("issues.graphql");
 const PULLS: &str = include_str!("pulls.graphql");
+const PULL_LABELS: &str = include_str!("pull_labels.graphql");
 const TEXTS_ISSUES: &str = include_str!("texts_issues.graphql");
 const TEXTS_PULLS: &str = include_str!("texts_pulls.graphql");
 const TEXT_ISSUE_COMMENTS: &str = include_str!("text_issue_comments.graphql");
@@ -91,6 +92,12 @@ pub fn issues(target: &Target) -> String {
 #[must_use]
 pub fn issues_for_repo(target: &Target, repo: &Repo) -> String {
     fill_for_repo(ISSUES, target, repo)
+}
+
+/// One page of a specific repository's pull requests, open, closed and merged, with their labels.
+#[must_use]
+pub fn pull_labels_for_repo(target: &Target, repo: &Repo) -> String {
+    fill_for_repo(PULL_LABELS, target, repo)
 }
 
 /// One page of the open pull requests and the issues they close.

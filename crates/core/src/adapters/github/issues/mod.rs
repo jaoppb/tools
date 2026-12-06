@@ -2,7 +2,7 @@
 
 use crate::adapters::github::cursor_fields;
 use crate::adapters::github::error::GhError;
-use crate::adapters::github::parse::{IssuesPage, parse_issues_for};
+use crate::adapters::github::parse::{IssuesPage, parse_issues_for, parse_pull_labels};
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
 use crate::adapters::github::target::Target;
@@ -81,6 +81,42 @@ impl GhIssues {
         Ok(IssueTree::new(all_issues))
     }
 
+    /// The pull requests of the repository, open, closed and merged, with their labels, as a tree
+    /// the label migration reads. The audit never sees them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuditError`] when a page cannot be read or fewer pull requests were gathered
+    /// than the repository says it has.
+    pub fn pull_labels(&self) -> Result<IssueTree, AuditError> {
+        self.read_pull_labels().map_err(|error| AuditError::Issues {
+            reason: error.to_string(),
+        })
+    }
+
+    fn read_pull_labels(&self) -> Result<IssueTree, GhError> {
+        let mut all = Vec::new();
+        for repo in self.target.repos() {
+            let mut pulls = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let query_str = query::pull_labels_for_repo(&self.target, repo);
+                let reply = self
+                    .runner
+                    .graphql(&query_str, &cursor_fields(cursor.as_deref()))?;
+                let page = parse_pull_labels(&reply, repo)?;
+                pulls.extend_from_slice(page.pulls());
+                let total = page.total();
+                cursor = page.next().map(String::from);
+                if cursor.is_none() {
+                    all.extend(complete(pulls, total)?.into_issues());
+                    break;
+                }
+            }
+        }
+        Ok(IssueTree::new(all))
+    }
+
     fn gather_for_repo(
         &self,
         repo: &Repo,
@@ -132,6 +168,7 @@ impl IssueMigrationPort for GhIssues {
             .map_err(|error| MigrationError::Update {
                 issue: issue.clone(),
                 reason: error.to_string(),
+                applied: 0,
             })?;
         Ok(())
     }
