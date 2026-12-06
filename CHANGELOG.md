@@ -6,11 +6,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
-### Changed
-
-- The release workflows no longer build `tools` from source: `tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step install the released `v0.4.0-rc.1` binary, pinned with an explicit `version` (a local action path has no ref, so the default `latest` would skip the pre-release). The pins move to `v0.4.0` once it ships (#177, #198)
-
-## [0.4.0-rc.1] - 2026-12-06
+## [0.4.0] - 2026-12-06
 
 > **Migration guide:** [v0.3.1 → v0.4.0](docs/migrations/v0.4.0.md).
 
@@ -47,6 +43,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 - The flake devShell sets `RUSTC_WRAPPER=sccache`, sharing compiled crates across worktrees and `just check-features` builds (opt out with `RUSTC_WRAPPER=`, see CONTRIBUTING.md), and the CI `just` jobs use sccache with the GitHub Actions cache backend and `CARGO_INCREMENTAL=0`, printing `sccache --show-stats`; `swatinem/rust-cache` is narrowed to the registry and git caches (`cache-targets: false`). `nix build` and `nix flake check` do not use the wrapper (#119, #169)
 - The Lefthook `pre-push` hook no longer runs `just issues-check`, so a push is not refused over issue-tracker state its commits do not touch; it runs `just check` only, and the `Audit Issue Workflow Rules` CI job keeps auditing the open issues (#140, #153)
 - `tools actions check` quotes the trailing comment of a SHA that is not a `# vX` version (for example `# pinned v4`) in the `pin-format` and `sha-matches-comment` findings, instead of reporting a missing comment (#125, #156)
+- The release workflows no longer build `tools` from source: `tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step install the released `v0.4.0-rc.1` binary, pinned with an explicit `version` (a local action path has no ref, so the default `latest` would skip the pre-release). The pins move to `v0.4.0` once it ships (#177, #198)
 
 ### Fixed
 
@@ -148,8 +145,8 @@ Migration guide: none, this is the first release.
 - Issue templates, the PR template, merge-commit settings, Lefthook hooks, CI and the release workflow (#1, #3, #6, #7, #19)
 - Workspace architecture rules with arch-lint (#5)
 
-[Unreleased]: https://github.com/jaoppb/tools/compare/v0.4.0-rc.1...HEAD
-[0.4.0-rc.1]: https://github.com/jaoppb/tools/compare/v0.3.0...v0.4.0-rc.1
+[Unreleased]: https://github.com/jaoppb/tools/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jaoppb/tools/compare/v0.3.0...v0.4.0
 [0.3.1]: https://github.com/jaoppb/tools/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/jaoppb/tools/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jaoppb/tools/compare/v0.1.0...v0.2.0
