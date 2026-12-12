@@ -94,6 +94,22 @@ impl Reporter {
     }
 }
 
+impl Reporter {
+    /// Like [`Reporter::outputs`], but only into `GITHUB_OUTPUT` in GitHub Actions mode: for a
+    /// verb whose standard output is its result and must not carry `key=value` lines.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the outputs cannot be written.
+    pub fn outputs_to_file(&self, pairs: &[(&str, &str)]) -> std::io::Result<()> {
+        if self.github && self.output.is_some() {
+            self.outputs(pairs)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +141,21 @@ mod tests {
         let written = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(written, "earlier=1\ntag=v1.0.0\nversion=1.0.0\n");
+    }
+
+    #[test]
+    fn file_outputs_are_written_only_in_github_mode() {
+        let path = std::env::temp_dir().join(format!("tools-report-file-{}", std::process::id()));
+        std::fs::remove_file(&path).ok();
+        Reporter::new(false, Some(path.clone()))
+            .outputs_to_file(&[("a", "1")])
+            .unwrap();
+        assert!(!path.exists());
+        Reporter::new(true, Some(path.clone()))
+            .outputs_to_file(&[("a", "1")])
+            .unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(written, "a=1\n");
     }
 }

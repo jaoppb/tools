@@ -10,6 +10,7 @@ use crate::domain::release::arch::{
 use crate::domain::release::bump::{
     Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
 };
+use crate::domain::release::image::Image;
 use crate::domain::release::{
     Format, KeyPath, Lock, Preset, Release, ReleaseError, Target, VersionSource,
 };
@@ -32,6 +33,18 @@ pub struct ReleaseConfig {
     /// `[release.arch]`, no Arch packages when absent.
     #[serde(default)]
     arch: Option<ArchConfig>,
+    /// `[release.image]`, its defaults when absent.
+    #[serde(default)]
+    image: Option<ImageConfig>,
+}
+
+/// `[release.image]`: how the container image tags are derived.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageConfig {
+    /// Whether a final release also gets `X.Y` and `latest` (default true).
+    #[serde(default)]
+    floating: Option<bool>,
 }
 
 /// `[release.arch]`: the PKGBUILDs that follow the release.
@@ -256,6 +269,12 @@ impl TryFrom<ReleaseConfig> for Release {
         };
         let release = match config.arch {
             Some(arch) => release.with_arch(Arch::try_from(arch)?),
+            None => release,
+        };
+        let release = match config.image {
+            Some(image) => {
+                release.with_image(Image::default().with_floating(image.floating.unwrap_or(true)))
+            }
             None => release,
         };
         match config.changelog {
@@ -698,6 +717,39 @@ mod arch_tests {
         assert!(
             toml::from_str::<ReleaseConfig>(
                 "[version]\nsource = \"builtin:cargo\"\n[arch]\nbogus = 1\n"
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    fn release(text: &str) -> Result<Release, ReleaseError> {
+        let config: ReleaseConfig =
+            toml::from_str(&format!("[version]\nsource = \"builtin:cargo\"\n{text}")).unwrap();
+        Release::try_from(config)
+    }
+
+    #[test]
+    fn floating_tags_are_on_by_default() {
+        assert!(release("").unwrap().image().floating());
+        assert!(release("[image]\n").unwrap().image().floating());
+    }
+
+    #[test]
+    fn floating_can_be_turned_off() {
+        let release = release("[image]\nfloating = false\n").unwrap();
+        assert!(!release.image().floating());
+    }
+
+    #[test]
+    fn unknown_image_keys_are_refused() {
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[version]\nsource = \"builtin:cargo\"\n[image]\nlatest = false\n"
             )
             .is_err()
         );
