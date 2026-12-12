@@ -4,7 +4,9 @@
 use serde::Deserialize;
 
 use crate::domain::release::bump::{Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template};
-use crate::domain::release::{Format, KeyPath, Lock, Preset, Release, ReleaseError, VersionSource};
+use crate::domain::release::{
+    Format, KeyPath, Lock, Preset, Release, ReleaseError, Target, VersionSource,
+};
 
 /// `[release]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -80,6 +82,36 @@ pub struct VersionConfig {
     /// `builtin:cargo`, off otherwise.
     #[serde(default)]
     pins: Option<bool>,
+    /// Other manifests the bump writes the same version into and `release check` verifies.
+    #[serde(default)]
+    mirrors: Vec<TargetConfig>,
+    /// Where the integer version code is kept.
+    #[serde(default)]
+    version_code: Option<TargetConfig>,
+}
+
+/// `{ file = "...", format = "toml", key = "a.b" }`: one value in one manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetConfig {
+    /// The manifest file, relative to `tools.toml`.
+    file: String,
+    /// The manifest syntax.
+    format: FormatConfig,
+    /// One dotted key path.
+    key: String,
+}
+
+impl TryFrom<TargetConfig> for Target {
+    type Error = ReleaseError;
+
+    fn try_from(config: TargetConfig) -> Result<Self, Self::Error> {
+        let format = match config.format {
+            FormatConfig::Toml => Format::Toml,
+            FormatConfig::Json => Format::Json,
+        };
+        Self::new(config.file, format, KeyPath::parse(&config.key)?)
+    }
 }
 
 /// `lock = { command = "...", file = "..." }` or `lock = false`.
@@ -207,7 +239,15 @@ impl TryFrom<VersionConfig> for VersionSource {
             (None, None) => return Err(ReleaseError::Missing("key")),
         };
         let pins = config.pins.unwrap_or(preset == Some(Preset::Cargo));
-        Self::new(file, format, keys, lock(config.lock, preset)?)?.with_pins(pins)
+        let mirrors = config
+            .mirrors
+            .into_iter()
+            .map(Target::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        let version_code = config.version_code.map(Target::try_from).transpose()?;
+        Self::new(file, format, keys, lock(config.lock, preset)?)?
+            .with_pins(pins)?
+            .with_targets(mirrors, version_code)
     }
 }
 
@@ -234,6 +274,38 @@ mod tests {
         assert_eq!(
             release("[version]\nsource = \"builtin:npm\"\npins = true\n"),
             Err(ReleaseError::PinsFormat)
+        );
+    }
+
+    #[test]
+    fn mirrors_and_the_version_code_are_declared_as_targets() {
+        let release = release(
+            "[version]\nsource = \"builtin:cargo\"\nversion_code = { file = \"app/libs.versions.toml\", format = \"toml\", key = \"versions.code\" }\n[[version.mirrors]]\nfile = \"app/libs.versions.toml\"\nformat = \"toml\"\nkey = \"versions.app\"\n[[version.mirrors]]\nfile = \"app/package.json\"\nformat = \"json\"\nkey = \"meta.version\"\n",
+        )
+        .unwrap();
+        let source = release.source();
+        let files: Vec<&str> = source.mirrors().iter().map(Target::file).collect();
+        assert_eq!(files, ["app/libs.versions.toml", "app/package.json"]);
+        assert_eq!(source.mirrors()[1].format(), Format::Json);
+        assert_eq!(
+            source.version_code().unwrap().key().to_string(),
+            "versions.code"
+        );
+    }
+
+    #[test]
+    fn a_mirror_needs_file_format_and_one_key_and_not_the_primary_file() {
+        for text in [
+            "[version]\nsource = \"builtin:cargo\"\n[[version.mirrors]]\nfile = \"a.toml\"\nkey = \"v\"\n",
+            "[version]\nsource = \"builtin:cargo\"\n[[version.mirrors]]\nfile = \"a.toml\"\nformat = \"toml\"\nkey = [\"v\", \"w\"]\n",
+        ] {
+            assert!(toml::from_str::<ReleaseConfig>(text).is_err(), "{text}");
+        }
+        assert!(
+            release(
+                "[version]\nsource = \"builtin:cargo\"\n[[version.mirrors]]\nfile = \"Cargo.toml\"\nformat = \"toml\"\nkey = \"v\"\n"
+            )
+            .is_err()
         );
     }
 

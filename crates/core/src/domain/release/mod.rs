@@ -310,7 +310,44 @@ impl ReleaseVersion {
     pub const fn is_prerelease(&self) -> bool {
         self.rc.is_some()
     }
+
+    /// The Android-style integer version code of this version:
+    /// `major * 1_000_000 + minor * 10_000 + patch * 100 + slot`, where the slot is the candidate
+    /// number `N` (1 to 98) of `X.Y.Z-rc.N` and 99 for the final release, so every later version,
+    /// candidate or final, gets a higher code.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::Code`] when `minor` or `patch` is above 99, the candidate number
+    /// above 98, or the code does not fit in 2_100_000_000 (the Play Store limit): the code never
+    /// wraps.
+    pub fn code(&self) -> Result<u64, ReleaseError> {
+        let fail = |reason: &'static str| ReleaseError::Code {
+            version: self.to_string(),
+            reason,
+        };
+        if self.minor > 99 || self.patch > 99 {
+            return Err(fail("minor and patch must be at most 99"));
+        }
+        let slot = match self.rc {
+            Some(rc) if rc > 98 => {
+                return Err(fail("the release candidate number must be at most 98"));
+            }
+            Some(rc) => rc,
+            None => 99,
+        };
+        let code = self
+            .major
+            .checked_mul(1_000_000)
+            .map(|major| major + self.minor * 10_000 + self.patch * 100 + slot)
+            .filter(|code| *code <= MAX_CODE)
+            .ok_or_else(|| fail("the code would exceed 2100000000"))?;
+        Ok(code)
+    }
 }
+
+/// The highest version code Google Play accepts.
+const MAX_CODE: u64 = 2_100_000_000;
 
 impl fmt::Display for ReleaseVersion {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -385,6 +422,8 @@ pub struct VersionSource {
     keys: Vec<KeyPath>,
     lock: Option<Lock>,
     pins: bool,
+    mirrors: Vec<Target>,
+    version_code: Option<Target>,
 }
 
 impl VersionSource {
@@ -414,7 +453,54 @@ impl VersionSource {
             keys,
             lock,
             pins: false,
+            mirrors: Vec::new(),
+            version_code: None,
         })
+    }
+
+    /// This source with `mirrors`, the other manifests a bump writes the same version into and
+    /// `release check` verifies, and the optional `version_code` target holding the integer
+    /// derived by [`ReleaseVersion::code`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::Target`] when a target is the primary's own file, or two targets
+    /// name the same key of the same file.
+    pub fn with_targets(
+        self,
+        mirrors: Vec<Target>,
+        version_code: Option<Target>,
+    ) -> Result<Self, ReleaseError> {
+        let all: Vec<&Target> = mirrors.iter().chain(version_code.iter()).collect();
+        for (index, target) in all.iter().enumerate() {
+            let place = || format!("{} ({})", target.file, target.key);
+            if target.file == self.file {
+                return Err(ReleaseError::Target(place(), "is the version file itself"));
+            }
+            if all[..index]
+                .iter()
+                .any(|other| other.file == target.file && other.key == target.key)
+            {
+                return Err(ReleaseError::Target(place(), "is declared twice"));
+            }
+        }
+        Ok(Self {
+            mirrors,
+            version_code,
+            ..self
+        })
+    }
+
+    /// The manifests a bump writes the version into besides the primary one.
+    #[must_use]
+    pub fn mirrors(&self) -> &[Target] {
+        &self.mirrors
+    }
+
+    /// Where the integer version code (see [`ReleaseVersion::code`]) is kept, when declared.
+    #[must_use]
+    pub const fn version_code(&self) -> Option<&Target> {
+        self.version_code.as_ref()
     }
 
     /// This source rewriting the exact versions of the workspace path dependencies (`pins`) on a
@@ -459,6 +545,65 @@ impl VersionSource {
     #[must_use]
     pub const fn lock(&self) -> Option<&Lock> {
         self.lock.as_ref()
+    }
+}
+
+/// One value in one manifest: a mirror of the version, or the version code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    file: String,
+    format: Format,
+    key: KeyPath,
+}
+
+impl Target {
+    /// The value at `key` of `file`, relative to the repository root.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::File`] when `file` is empty, absolute or leaves the repository.
+    pub fn new(
+        file: impl Into<String>,
+        format: Format,
+        key: KeyPath,
+    ) -> Result<Self, ReleaseError> {
+        let file = file.into();
+        if !inside_repository(&file) {
+            return Err(ReleaseError::File(file));
+        }
+        Ok(Self { file, format, key })
+    }
+
+    /// The file, relative to the repository root.
+    #[must_use]
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// The file's syntax.
+    #[must_use]
+    pub const fn format(&self) -> Format {
+        self.format
+    }
+
+    /// The key path of the value.
+    #[must_use]
+    pub const fn key(&self) -> &KeyPath {
+        &self.key
+    }
+
+    /// A [`VersionSource`] reading and writing just this value (no lock, no pins).
+    #[must_use]
+    pub fn source(&self) -> VersionSource {
+        VersionSource {
+            file: self.file.clone(),
+            format: self.format,
+            keys: vec![self.key.clone()],
+            lock: None,
+            pins: false,
+            mirrors: Vec::new(),
+            version_code: None,
+        }
     }
 }
 
@@ -597,6 +742,17 @@ pub enum ReleaseError {
     /// `pins = true` on a manifest that is not TOML.
     #[error("`pins` rewrites Cargo manifests, so it needs `format = \"toml\"`")]
     PinsFormat,
+    /// A version code cannot be derived from a release version.
+    #[error("no version code for {version}: {reason}")]
+    Code {
+        /// The release version.
+        version: String,
+        /// Why.
+        reason: &'static str,
+    },
+    /// A mirror or the version code target is unusable.
+    #[error("the mirror or version code target {0} {1}")]
+    Target(String, &'static str),
     /// A setting that must hold text is blank.
     #[error("`{0}` must not be blank")]
     Blank(&'static str),
@@ -628,6 +784,75 @@ mod tests {
         )
         .unwrap();
         Release::new("v", source).unwrap()
+    }
+
+    #[test]
+    fn version_codes_rise_with_every_later_version() {
+        let code = |text: &str| Version::new(text).release().unwrap().code().unwrap();
+        let ordered = [
+            "1.2.3-rc.1",
+            "1.2.3-rc.2",
+            "1.2.3-rc.98",
+            "1.2.3",
+            "1.2.4-rc.1",
+            "1.2.4",
+            "1.3.0-rc.1",
+            "1.3.0",
+            "2.0.0-rc.1",
+            "2.0.0",
+        ];
+        let codes: Vec<u64> = ordered.iter().map(|text| code(text)).collect();
+        assert!(codes.windows(2).all(|pair| pair[0] < pair[1]), "{codes:?}");
+        assert_eq!(code("1.2.3-rc.1"), 1_020_301);
+        assert_eq!(code("1.2.3"), 1_020_399);
+        assert_eq!(code("0.5.0"), 50_099);
+    }
+
+    #[test]
+    fn version_codes_refuse_instead_of_wrapping() {
+        for text in ["1.100.0", "1.0.100", "1.0.0-rc.99", "2147.0.0"] {
+            let version = Version::new(text).release().unwrap();
+            assert!(version.code().is_err(), "{text}");
+        }
+        assert!(
+            Version::new("1.99.99-rc.98")
+                .release()
+                .unwrap()
+                .code()
+                .is_ok()
+        );
+        assert!(Version::new("2099.99.99").release().unwrap().code().is_ok());
+    }
+
+    #[test]
+    fn targets_reject_the_primary_file_and_duplicates() {
+        let primary = || {
+            VersionSource::new(
+                "Cargo.toml",
+                Format::Toml,
+                vec![KeyPath::parse("package.version").unwrap()],
+                None,
+            )
+            .unwrap()
+        };
+        let target = |file: &str, key: &str| {
+            Target::new(file, Format::Toml, KeyPath::parse(key).unwrap()).unwrap()
+        };
+        assert!(
+            primary()
+                .with_targets(vec![target("Cargo.toml", "a")], None)
+                .is_err()
+        );
+        assert!(
+            primary()
+                .with_targets(vec![target("a.toml", "x")], Some(target("a.toml", "x")))
+                .is_err()
+        );
+        let both = primary()
+            .with_targets(vec![target("a.toml", "x")], Some(target("a.toml", "y")))
+            .unwrap();
+        assert_eq!(both.mirrors().len(), 1);
+        assert!(both.version_code().is_some());
     }
 
     #[test]
