@@ -1,0 +1,33 @@
+{
+  "name": "@tools/design-lints-web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ESLint and Stylelint plugins for the design linter, configured from `tools design rules --format json`",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./eslint": "./src/eslint.js",
+    "./stylelint": "./src/stylelint.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "peerDependencies": {
+    "eslint": "^9.0.0",
+    "stylelint": "^16.0.0"
+  },
+  "peerDependenciesMeta": {
+    "eslint": { "optional": true },
+    "stylelint": { "optional": true }
+  },
+  "dependencies": {
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "postcss-value-parser": "^4.2.0"
+  },
+  "devDependencies": {
+    "@typescript-eslint/parser": "^8.0.0",
+    "eslint": "^9.0.0",
+    "stylelint": "^16.0.0",
+    "typescript": "~5.9.0"
+  }
+}

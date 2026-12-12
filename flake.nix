@@ -73,6 +73,8 @@
             shellcheck
             git
             sccache
+            # `just design-web-test`: the ESLint and Stylelint plugins of `packages/design-lints-web`.
+            nodejs
           ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.mold;
           # Checked by the justfile's `_devshell` guard: recipes run only with this toolchain.
           TOOLS_DEVSHELL = "1";

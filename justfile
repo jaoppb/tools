@@ -20,6 +20,11 @@ check:
     just test
     just check-features
     just workflows-check
+    just design-web-test
+
+# Test the web design lint plugins (ESLint and Stylelint) against the web fixture catalogue; `npm ci` needs the network
+design-web-test:
+    cd packages/design-lints-web && npm ci --no-audit --no-fund && npm test
 
 # Lint the GitHub workflows
 workflows-check:
