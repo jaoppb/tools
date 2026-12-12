@@ -8,7 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Added
 
-- `tools architecture check` and an `architecture` cargo feature (on by default): the structural Rust checks shared by aegis and cosmo (struct field count, public fields, primitive fields and collections in modelled layers, tuple groupings, bag struct names, file size, lint exceptions and suppression comments, manifest rules) configured by an `[architecture]` table in `tools.toml`, each rule switchable with `disable`. `tools-core` gains the `architecture` feature with `adapters::architecture::check` (#151, #PR)
+- `tools architecture check` and an `architecture` cargo feature (on by default): the structural Rust checks shared by aegis and cosmo (struct field count, public fields, primitive fields and collections in modelled layers, tuple groupings, bag struct names, file size, lint exceptions and suppression comments, manifest rules) configured by an `[architecture]` table in `tools.toml`, each rule switchable with `disable`. `tools-core` gains the `architecture` feature with `adapters::architecture::check` (#151, #212)
 
 ### Changed
 
