@@ -3,7 +3,9 @@
 
 use serde::Deserialize;
 
-use crate::domain::release::bump::{Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template};
+use crate::domain::release::bump::{
+    Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
+};
 use crate::domain::release::{
     Format, KeyPath, Lock, Preset, Release, ReleaseError, Target, VersionSource,
 };
@@ -44,6 +46,20 @@ pub struct BumpConfig {
     /// Shell commands run on the bump commit before the push.
     #[serde(default)]
     verify: Vec<String>,
+    /// `[[release.bump.pins]]`: workflow files whose action version pins follow the release.
+    #[serde(default)]
+    pins: Vec<PinConfig>,
+}
+
+/// `[[release.bump.pins]]`: the steps of one workflow that run `uses` get the new release tag
+/// as their `with.version`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinConfig {
+    /// The workflow file, relative to `tools.toml`.
+    file: String,
+    /// The `uses` values of the steps to pin (for example `./actions/release-tag`).
+    uses: Vec<String>,
 }
 
 /// `[release.changelog]`.
@@ -179,13 +195,19 @@ impl TryFrom<BumpConfig> for Bump {
         let template = |name, text: Option<String>, default: &str| {
             Template::new(name, text.unwrap_or_else(|| default.to_owned()))
         };
-        Self::new(
+        let pins = config
+            .pins
+            .into_iter()
+            .map(|pin| WorkflowPin::new(pin.file, pin.uses))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::new(
             config.base.unwrap_or_else(|| "main".to_owned()),
             template("bump.branch", config.branch, DEFAULT_BRANCH)?,
             template("bump.title", config.title, DEFAULT_TITLE)?,
             template("bump.body", config.body, DEFAULT_BODY)?,
             config.verify,
-        )
+        )?
+        .with_pins(pins))
     }
 }
 
@@ -275,6 +297,25 @@ mod tests {
             release("[version]\nsource = \"builtin:npm\"\npins = true\n"),
             Err(ReleaseError::PinsFormat)
         );
+    }
+
+    #[test]
+    fn workflow_pins_are_declared_per_file_with_their_actions() {
+        let declared = release(
+            "[version]\nsource = \"builtin:cargo\"\n[[bump.pins]]\nfile = \"a.yml\"\nuses = [\"./\", \"./x\"]\n",
+        )
+        .unwrap();
+        let pins = declared.bump().pins();
+        assert_eq!(pins.len(), 1);
+        assert_eq!(pins[0].file(), "a.yml");
+        assert_eq!(pins[0].uses(), ["./", "./x"]);
+        for bad in [
+            "[[bump.pins]]\nfile = \"a.yml\"\nuses = []\n",
+            "[[bump.pins]]\nfile = \" \"\nuses = [\"./\"]\n",
+        ] {
+            let text = format!("[version]\nsource = \"builtin:cargo\"\n{bad}");
+            assert!(release(&text).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Running `gh` and returning what it printed.
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::process::Command;
 
 use crate::adapters::github::error::GhError;
@@ -169,6 +170,73 @@ impl GhRunner {
         command.args([
             "pr", "create", "--base", base, "--head", head, "--title", title, "--body", body,
         ]);
+        run(&mut command).map(|printed| printed.trim().to_owned())
+    }
+
+    /// Whether the `gh stack` extension is installed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when `gh` is not installed, and [`GhError::Failed`] when the
+    /// extension is not.
+    pub fn stack_available(&self) -> Result<(), GhError> {
+        let mut command = Command::new(&self.program);
+        command.args(["stack", "--help"]);
+        run(&mut command).map(drop)
+    }
+
+    /// Links the existing `branches` (bottom to top) into a stack in the repository at
+    /// `directory`, pushes them and opens the pull requests the stack lacks; returns what
+    /// `gh stack submit` printed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] with what `gh` said when a step fails.
+    pub fn stack_submit(&self, directory: &Path, branches: &[&str]) -> Result<String, GhError> {
+        let mut init = Command::new(&self.program);
+        init.current_dir(directory)
+            .args(["stack", "init"])
+            .args(branches);
+        run(&mut init)?;
+        let mut submit = Command::new(&self.program);
+        submit
+            .current_dir(directory)
+            .args(["stack", "submit", "--auto", "--open"]);
+        run(&mut submit).map(|printed| printed.trim().to_owned())
+    }
+
+    /// Sets the title and body of the pull request of `branch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] with what `gh` said when it fails.
+    pub fn pr_edit(
+        &self,
+        directory: &Path,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(), GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(directory)
+            .args(["pr", "edit", branch, "--title", title, "--body", body]);
+        run(&mut command).map(drop)
+    }
+
+    /// The URL of the pull request of `branch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GhError::Missing`] when the program is not installed, and
+    /// [`GhError::Failed`] with what `gh` said when it fails.
+    pub fn pr_url(&self, directory: &Path, branch: &str) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(directory)
+            .args(["pr", "view", branch, "--json", "url", "-q", ".url"]);
         run(&mut command).map(|printed| printed.trim().to_owned())
     }
 

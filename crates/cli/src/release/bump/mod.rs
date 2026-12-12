@@ -12,6 +12,11 @@
 //! The `[release.version]` mirrors and version code are checked first (a bump over one that is
 //! not at the current version is refused) and written into the same commit.
 //!
+//! With `[[release.bump.pins]]` declared, a second branch stacked on the bump branch (`gh stack`)
+//! moves the release workflow version pins to the new release tag and opens its own pull request
+//! (output `pins-pr`); merge it once the new tag is released. The bump pull request never touches
+//! the workflows.
+//!
 //! `--dry-run` checks every precondition, including the rotation, and prints the plan without
 //! running the lock or verify commands. Outputs (see [`super::report`]): `version`, `previous`,
 //! `tag`, `branch`, and `pr` once the pull request is open. Exits 0 on success and 2 otherwise.
@@ -33,7 +38,7 @@ use tools_core::domain::release::bump::{ReleaseDate, Target, Values};
 use tools_core::domain::release::changelog::rotate;
 
 use super::report::Reporter;
-use super::{REMOTE, load, targets};
+use super::{REMOTE, load, pins, targets};
 use crate::Exit;
 use cli::Arguments;
 
@@ -73,12 +78,24 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
             ))
         })?;
     let url = plan.publish(reporter, &say)?;
+    let pins_url = plan.publish_pins(&url, reporter, &say)?;
+    let mut all = outputs.to_vec();
+    all.push(("pr", url.as_str()));
+    if let Some(pins_url) = pins_url.as_deref() {
+        all.push(("pins-pr", pins_url));
+    }
     reporter
-        .outputs(&[outputs.as_slice(), &[("pr", url.as_str())]].concat())
+        .outputs(&all)
         .map_err(|error| fail(&format!("cannot write the outputs: {error}")))?;
+    let stacked = pins_url.map_or_else(String::new, |pins_url| {
+        format!(
+            " The workflow pins move to {} on the stacked PR {pins_url}: merge it once the release is published.",
+            plan.values.tag
+        )
+    });
     Ok(Exit::new(
         reporter.notice(&format!(
-            "Opened the bump PR on {}: {url}. Merging it tags {} and publishes the release.",
+            "Opened the bump PR on {}: {url}. Merging it tags {} and publishes the release.{stacked}",
             plan.branch, plan.values.tag
         )),
         0,
@@ -165,6 +182,12 @@ impl<'a> Plan<'a> {
             }
             _ => "`gh` is not authenticated: run `gh auth login` first".to_owned(),
         })?;
+        if !self.release.bump().pins().is_empty() {
+            gh.stack_available().map_err(|_| {
+                "[[release.bump.pins]] are declared, which needs the `gh stack` extension: install it with `gh extension install github/gh-stack`"
+                    .to_owned()
+            })?;
+        }
         let current = self.git.current_branch().map_err(git)?;
         if current.as_deref() != Some(self.base.as_str()) {
             return Err(format!(
@@ -222,6 +245,16 @@ impl<'a> Plan<'a> {
     /// new version that has no version code.
     fn check_targets(&self) -> Result<(), String> {
         let source = self.release.source();
+        if !self.release.bump().pins().is_empty() {
+            pins::rewrite_all(self.release, &self.root, &self.values.version)?;
+            let report = pins::verify(self.release, &self.root, &self.values.previous)?;
+            if !report.drift.is_empty() {
+                return Err(format!(
+                    "not bumping over inconsistent workflow pins (fix them or run `tools release check`):\n{}",
+                    report.drift.join("\n")
+                ));
+            }
+        }
         if source.mirrors().is_empty() && source.version_code().is_none() {
             return Ok(());
         }
@@ -279,6 +312,15 @@ impl<'a> Plan<'a> {
                 "Code:    {} ({}) = {code}",
                 target.file(),
                 target.key()
+            ));
+        }
+        for pin in self.release.bump().pins() {
+            lines.push(format!(
+                "Pins:    {} ({}) -> {} on {}",
+                pin.file(),
+                pin.uses().join(", "),
+                self.release.tag_for(&self.values.version),
+                self.pins_branch()
             ));
         }
         lines.push(format!("Base:    {}", self.base));
@@ -525,6 +567,77 @@ impl<'a> Plan<'a> {
                     branch = self.branch,
                 )))
             })
+    }
+}
+
+impl Plan<'_> {
+    /// The branch holding the workflow pins, stacked on the bump branch.
+    fn pins_branch(&self) -> String {
+        format!("{}-pins", self.branch)
+    }
+
+    /// Commits the workflow pins on a branch stacked on the bump branch and opens their pull
+    /// request with `gh stack`, returning its URL; `None` when no pins are declared or they
+    /// already hold the new tag. The bump pull request is already open, so a failure here is
+    /// reported with the commands to finish by hand.
+    fn publish_pins(
+        &self,
+        bump_url: &str,
+        reporter: &Reporter,
+        say: &dyn Fn(String),
+    ) -> Result<Option<String>, Exit> {
+        if self.release.bump().pins().is_empty() {
+            return Ok(None);
+        }
+        let tag = self.release.tag_for(&self.values.version);
+        let branch = self.pins_branch();
+        let failed = |message: String| {
+            Exit::failed(reporter.error(&format!(
+                "the bump PR is open ({bump_url}), but the workflow pins PR failed: {message}\nMove the pins to {tag} by hand (tools.toml [[release.bump.pins]]) or stack them with `gh stack`."
+            )))
+        };
+        let edits =
+            pins::rewrite_all(self.release, &self.root, &self.values.version).map_err(failed)?;
+        if edits.is_empty() {
+            say(reporter.notice(&format!("The workflow pins already hold {tag}: no pins PR")));
+            return Ok(None);
+        }
+        let issue = self
+            .values
+            .issue
+            .map_or_else(String::new, |n| format!(" (#{n})"));
+        let title = format!("chore: pin release workflows to {tag}{issue}");
+        let body = format!(
+            "Moves the release workflow version pins to {tag}. Stacked on the bump PR {bump_url}: merge it once {tag} is released, because the workflows install that binary.{}",
+            self.values
+                .issue
+                .map_or_else(String::new, |n| format!("\n\nRefs #{n}"))
+        );
+        say(reporter.notice(&format!(
+            "Pinning the release workflows to {tag} on {branch}"
+        )));
+        self.git
+            .create_branch(&branch)
+            .map_err(|e| failed(e.to_string()))?;
+        for edit in &edits {
+            write(&self.root.join(&edit.file), &edit.text).map_err(failed)?;
+        }
+        let files: Vec<String> = edits.iter().map(|edit| edit.file.clone()).collect();
+        self.git
+            .commit(&files, &title, &body)
+            .map_err(|e| failed(e.to_string()))?;
+        let gh = GhRunner::default();
+        gh.stack_submit(&self.root, &[self.branch.as_str(), branch.as_str()])
+            .map_err(|e| failed(e.to_string()))?;
+        gh.pr_edit(&self.root, &branch, &title, &body)
+            .map_err(|e| failed(e.to_string()))?;
+        let url = gh
+            .pr_url(&self.root, &branch)
+            .map_err(|e| failed(e.to_string()))?;
+        self.git
+            .switch(&self.branch)
+            .map_err(|e| failed(e.to_string()))?;
+        Ok(Some(url))
     }
 }
 

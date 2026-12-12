@@ -560,3 +560,69 @@ fn an_unreadable_mirror_or_a_missing_key_exits_2() {
     assert_eq!(run.code, 2, "{run:?}");
     assert!(run.stderr.contains("meta.version"), "{run:?}");
 }
+
+const PINS: &str = "[release.version]\nsource = \"builtin:cargo\"\n\n[[release.bump.pins]]\nfile = \".github/w.yml\"\nuses = [\"./actions/release-tag\"]\n";
+
+fn pinned(case: &Case, first: &str, second: &str) {
+    let (file, text) = cargo("0.5.0");
+    case.write(PINS, (file, &text));
+    let workflow = format!(
+        "steps:\n  - uses: ./actions/release-tag\n    with:\n      version: {first}\n  - uses: ./actions/release-tag\n    with:\n      version: {second}\n"
+    );
+    case.write(PINS, (".github/w.yml", &workflow));
+}
+
+#[test]
+fn pins_at_or_behind_the_version_pass_and_a_lagging_one_is_noticed() {
+    let case = Case::new("pins-ok");
+    pinned(&case, "v0.5.0", "v0.5.0");
+    assert_eq!(case.run(&["check", "--tag", "v0.5.0"], true).code, 0);
+
+    let lagging = Case::new("pins-lag");
+    let (file, text) = cargo("0.5.0");
+    lagging.repository(PINS, (file, &text));
+    pinned(&lagging, "v0.4.0", "v0.4.0");
+    let run = lagging.run(&["check"], false);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("the workflow pins are at v0.4.0 while the version is 0.5.0"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn disagreeing_ahead_or_unparsable_pins_fail_with_exit_1() {
+    for (name, first, second, message) in [
+        ("mixed", "v0.5.0", "v0.4.0", "the workflow pins disagree"),
+        (
+            "ahead",
+            "v0.6.0",
+            "v0.6.0",
+            "pins v0.6.0 but the release version is 0.5.0",
+        ),
+        (
+            "latest",
+            "latest",
+            "latest",
+            "'latest', which is not a release tag",
+        ),
+    ] {
+        let case = Case::new(name);
+        pinned(&case, first, second);
+        let run = case.run(&["check", "--tag", "v0.5.0"], true);
+        assert_eq!(run.code, 1, "{name}: {run:?}");
+        assert!(run.stderr.contains(message), "{name}: {run:?}");
+    }
+}
+
+#[test]
+fn a_declared_workflow_without_a_site_exits_2() {
+    let case = Case::new("pins-none");
+    let (file, text) = cargo("0.5.0");
+    case.write(PINS, (file, &text));
+    case.write(PINS, (".github/w.yml", "name: x\n"));
+    let run = case.run(&["check", "--tag", "v0.5.0"], true);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("no step with `uses`"), "{run:?}");
+}

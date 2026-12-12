@@ -11,6 +11,7 @@ pub mod bump;
 pub mod check;
 pub mod cli;
 pub mod notes;
+pub mod pins;
 pub mod report;
 pub mod tag;
 pub mod targets;

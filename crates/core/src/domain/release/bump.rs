@@ -341,6 +341,52 @@ pub struct Bump {
     title: Template,
     body: Template,
     verify: Vec<String>,
+    pins: Vec<WorkflowPin>,
+}
+
+/// A workflow file whose `with.version` pins follow the release: the steps running one of the
+/// `uses` actions are rewritten to the new release tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowPin {
+    file: String,
+    uses: Vec<String>,
+}
+
+impl WorkflowPin {
+    /// A pin declaration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::Blank`] when `file` or an action is blank, and
+    /// [`ReleaseError::Missing`] when `uses` is empty.
+    pub fn new(file: impl Into<String>, uses: Vec<String>) -> Result<Self, ReleaseError> {
+        let file = file.into();
+        if file.trim().is_empty() || uses.iter().any(|action| action.trim().is_empty()) {
+            return Err(ReleaseError::Blank("bump.pins"));
+        }
+        if uses.is_empty() {
+            return Err(ReleaseError::Missing("bump.pins.uses"));
+        }
+        Ok(Self { file, uses })
+    }
+
+    /// The workflow file, relative to `tools.toml`.
+    #[must_use]
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// The `uses` values of the steps to pin.
+    #[must_use]
+    pub fn uses(&self) -> &[String] {
+        &self.uses
+    }
+}
+
+/// How `a` ranks against `b` by semantic version precedence, `None` when either is not one.
+#[must_use]
+pub fn precedence(a: &Version, b: &Version) -> Option<Ordering> {
+    Some(Semver::parse(a.as_str())?.precedence(&Semver::parse(b.as_str())?))
 }
 
 /// The default bump branch.
@@ -358,6 +404,7 @@ impl Default for Bump {
             title: Template(DEFAULT_TITLE.to_owned()),
             body: Template(DEFAULT_BODY.to_owned()),
             verify: Vec::new(),
+            pins: Vec::new(),
         }
     }
 }
@@ -388,7 +435,21 @@ impl Bump {
             title,
             body,
             verify,
+            pins: Vec::new(),
         })
+    }
+
+    /// These workflow pins, moved by the bump on a pull request stacked on the bump's.
+    #[must_use]
+    pub fn with_pins(mut self, pins: Vec<WorkflowPin>) -> Self {
+        self.pins = pins;
+        self
+    }
+
+    /// The workflow pins the bump moves.
+    #[must_use]
+    pub fn pins(&self) -> &[WorkflowPin] {
+        &self.pins
     }
 
     /// The branch the bump starts from and its pull request targets.

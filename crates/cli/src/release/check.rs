@@ -7,7 +7,9 @@
 //! (outputs `version`, `tag`, `prerelease`) and 1 otherwise, also when the version is not a
 //! release version (`X.Y.Z` or `X.Y.Z-rc.N`). It exits 2 when the configuration, the manifest or
 //! `origin` cannot be read. Both modes also read the `[release.version]` mirrors and version
-//! code: a value that differs from the version exits 1 with one error per difference, and the
+//! code: a value that differs from the version exits 1 with one error per difference, and so do
+//! the `[[release.bump.pins]]` workflow pins when they disagree, are not release tags or are ahead
+//! of the version (a pin that lags only prints a notice), and the
 //! output `version-code` is added when a code is declared. Messages and outputs follow [`super::report`].
 
 use tools_core::adapters::git::Git;
@@ -16,8 +18,8 @@ use tools_core::domain::release::{Release, TagMismatch, Version};
 
 use super::cli::CheckArguments;
 use super::report::Reporter;
-use super::targets;
 use super::{REMOTE, load};
+use super::{pins, targets};
 use crate::Exit;
 
 /// Runs `tools release check` with this reporter.
@@ -34,12 +36,10 @@ pub fn run_with(arguments: &CheckArguments, reporter: &Reporter) -> Result<Exit,
         .map_err(|error| fail(&format!("cannot read {}: {error}", path.display())))?;
     let found = read_version(release.source(), &text).map_err(|error| fail(&error))?;
     let synced = targets::verify(&release, &root, &found.version).map_err(|error| fail(&error))?;
-    if !synced.drift.is_empty() {
-        let lines: Vec<String> = synced
-            .drift
-            .iter()
-            .map(|line| reporter.error(line))
-            .collect();
+    let pinned = pins::verify(&release, &root, &found.version).map_err(|error| fail(&error))?;
+    let drift: Vec<&String> = synced.drift.iter().chain(&pinned.drift).collect();
+    if !drift.is_empty() {
+        let lines: Vec<String> = drift.iter().map(|line| reporter.error(line)).collect();
         return Err(Exit::new(lines.join("\n"), 1));
     }
     let code = synced.code.map(|code| code.to_string());
@@ -67,7 +67,8 @@ pub fn run_with(arguments: &CheckArguments, reporter: &Reporter) -> Result<Exit,
     reporter
         .outputs(&outputs)
         .map_err(|error| fail(&format!("cannot write the outputs: {error}")))?;
-    let lines = describe(&release, &found, &tag, existing.as_deref(), reporter);
+    let mut lines = describe(&release, &found, &tag, existing.as_deref(), reporter);
+    lines.extend(pinned.notices.iter().map(|line| reporter.notice(line)));
     Ok(Exit::new(lines.join("\n"), 0))
 }
 
