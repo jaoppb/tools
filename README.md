@@ -43,6 +43,7 @@ Key capabilities include:
 - **Declarative Repository Synchronization:** Reconcile repository settings (merge options, branch deletion), label taxonomies, and milestone definitions against a single source of truth (`tools.toml`).
 - **Issue Workflow Auditing:** Enforce structural integrity on open issues, including strict label taxonomies (`type:*` and `area:*`), mandatory milestone assignments, cyclic dependency detection, and automated migration from legacy labels.
 - **GitHub Projects V2 Synchronization:** Map and synchronize project board statuses, dependency blockers, and native sub-issue hierarchies.
+- **AI-Development Tooling:** A design linter that keeps a project's design tokens, `DESIGN.md`, `PRODUCT.md` and surfaces consistent and gives an agent design feedback on web (ESLint and Stylelint) and iced (Dylint) code, all configured in `tools.toml` `[design]`. See the [design linter guide](docs/design-linter.md).
 
 Upgrading between releases? See the [migration guides](docs/migrations/) (`docs/migrations/<version>.md`, one per release, newest: [v0.3.1 → v0.4.0](docs/migrations/v0.4.0.md)).
 
@@ -66,7 +67,7 @@ flowchart TD
 
     Core --> CoreComponents
 
-    Tools["crates/cli\n(tools CLI: issues, repo, project)"] --> Core
+    Tools["crates/cli\n(tools CLI: issues, repo, project, design)"] --> Core
 
     Tools --> GitHubAPI["GitHub API\n(REST & GraphQL)"]
 ```
@@ -83,7 +84,7 @@ Shared foundation library providing domain models, adapters, and configuration p
 #### [crates/cli](crates/cli) (`tools`)
 One binary, `tools <group> <verb>`. Read-only verbs are always `check`; verbs that write are `sync` or `migrate`. `--config`, `--owner` (alias `--org`) and `--repo` are global flags accepted on every verb.
 
-Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `architecture`), all on by default, so a build can carry only what it needs:
+Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`), all on by default, so a build can carry only what it needs:
 
 ```bash
 cargo build -p tools --no-default-features --features repo
@@ -134,6 +135,13 @@ tools actions check --workflows <DIR>     # other directories than .github/workf
 **`tools architecture`**: the structural Rust checks declared under `[architecture]`.
 ```bash
 tools architecture check                  # exit 1 and list file:line [rule] message for every violation
+```
+
+**`tools design`**: the design linter, an AI-development tool. It checks that the token file, `DESIGN.md`, `PRODUCT.md` and the surface files agree, and prints the lint-rule catalogue that the adapters enforce: ESLint and Stylelint plugins for the web (`packages/design-lints-web`) and a Dylint library for iced (`packages/design-lints-iced`). Configured under `[design]`; the full guide, with the token file, adapters and test fixtures, is [docs/design-linter.md](docs/design-linter.md).
+```bash
+tools design check [--format text|json|sarif]  # exit 1 on an error finding, with file:line and a fix hint
+tools design rules --format json               # the resolved rule catalogue the adapters read
+tools design migrate design.json               # convert a legacy Impeccable design.json into the token file
 ```
 
 **`tools release`**: the release version declared under `[release]` and the tag it is released under.
@@ -397,7 +405,7 @@ Workspace recipes are managed with `just`:
 | `just lint` | Runs Clippy on the workspace, denying warnings; part of `just check` and the pre-commit hook | `just lint` |
 | `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests the release scripts; part of `just check` | `just workflows-check` |
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
-| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `architecture`) alone, and none, with Clippy; part of `just check` | `just check-features` |
+| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
 | `just repo-check` | Verifies GitHub repository settings, labels, milestones and rulesets against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |
