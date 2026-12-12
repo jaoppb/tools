@@ -9,14 +9,16 @@ query($cursor: String) {
       }
       nodes {
         number
+        title
         state
         labels(first: 30) { totalCount nodes { name } }
         milestone { title }
-        parent { number }
+        parent { number repository { nameWithOwner } }
         blockedBy(first: 50) {
           totalCount
           nodes {
             number
+            state
             repository { nameWithOwner }
           }
         }
