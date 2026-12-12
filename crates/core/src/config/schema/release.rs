@@ -3,6 +3,9 @@
 
 use serde::Deserialize;
 
+use crate::domain::release::arch::{
+    Arch, Kind as ArchKind, Package as ArchPackage, Source as ArchSource, Sum as ArchSum,
+};
 use crate::domain::release::bump::{
     Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
 };
@@ -25,6 +28,54 @@ pub struct ReleaseConfig {
     /// `[release.changelog]`, no rotation when absent.
     #[serde(default)]
     changelog: Option<ChangelogConfig>,
+    /// `[release.arch]`, no Arch packages when absent.
+    #[serde(default)]
+    arch: Option<ArchConfig>,
+}
+
+/// `[release.arch]`: the PKGBUILDs that follow the release.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchConfig {
+    /// `[[release.arch.packages]]`.
+    #[serde(default)]
+    packages: Vec<ArchPackageConfig>,
+}
+
+/// `[[release.arch.packages]]`: one PKGBUILD.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchPackageConfig {
+    /// The PKGBUILD, relative to `tools.toml`.
+    file: String,
+    /// `release` (the default) or `git`.
+    #[serde(default)]
+    kind: Option<ArchKindConfig>,
+    /// Checksum array name to its source.
+    #[serde(default)]
+    sums: std::collections::BTreeMap<String, ArchSourceConfig>,
+}
+
+/// `kind = "release"` or `kind = "git"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchKindConfig {
+    /// Follows the release.
+    Release,
+    /// Follows the branch.
+    Git,
+}
+
+/// `{ url = "..." }` or `{ checksum_url = "..." }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchSourceConfig {
+    /// A download to hash.
+    #[serde(default)]
+    url: Option<String>,
+    /// A published `.sha256` file to read.
+    #[serde(default)]
+    checksum_url: Option<String>,
 }
 
 /// `[release.bump]`: every key is optional.
@@ -181,10 +232,49 @@ impl TryFrom<ReleaseConfig> for Release {
             Some(bump) => release.with_bump(Bump::try_from(bump)?),
             None => release,
         };
+        let release = match config.arch {
+            Some(arch) => release.with_arch(Arch::try_from(arch)?),
+            None => release,
+        };
         match config.changelog {
             Some(changelog) => release.with_changelog(changelog.file),
             None => Ok(release),
         }
+    }
+}
+
+impl TryFrom<ArchConfig> for Arch {
+    type Error = ReleaseError;
+
+    fn try_from(config: ArchConfig) -> Result<Self, Self::Error> {
+        let packages = config
+            .packages
+            .into_iter()
+            .map(|package| {
+                let kind = match package.kind {
+                    Some(ArchKindConfig::Git) => ArchKind::Git,
+                    Some(ArchKindConfig::Release) | None => ArchKind::Release,
+                };
+                let sums = package
+                    .sums
+                    .into_iter()
+                    .map(|(array, source)| {
+                        let source = match (source.url, source.checksum_url) {
+                            (Some(url), None) => ArchSource::Url(url),
+                            (None, Some(url)) => ArchSource::Checksum(url),
+                            _ => {
+                                return Err(ReleaseError::Arch(format!(
+                                    "`{array}` takes exactly one of `url` and `checksum_url`"
+                                )));
+                            }
+                        };
+                        ArchSum::new(array, source)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                ArchPackage::new(package.file, kind, sums)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(packages)
     }
 }
 
@@ -514,6 +604,48 @@ mod tests {
             toml::from_str::<ReleaseConfig>("[version]\nsource = \"builtin:cargo\"\n[changelog]\n")
                 .is_err(),
             "a changelog table names its file"
+        );
+    }
+}
+
+#[cfg(test)]
+mod arch_tests {
+    use super::*;
+
+    fn release(text: &str) -> Result<Release, ReleaseError> {
+        let config: ReleaseConfig =
+            toml::from_str(&format!("[version]\nsource = \"builtin:cargo\"\n{text}")).unwrap();
+        Release::try_from(config)
+    }
+
+    #[test]
+    fn arch_packages_load() {
+        let release = release(
+            "[[arch.packages]]\nfile = \"a/PKGBUILD\"\nsums = { sha256sums = { url = \"u\" }, sha256sums_x86_64 = { checksum_url = \"c\" } }\n[[arch.packages]]\nfile = \"g/PKGBUILD\"\nkind = \"git\"\n",
+        )
+        .unwrap();
+        let packages = release.arch().unwrap().packages();
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[0].sums().len(), 2);
+        assert_eq!(packages[1].kind(), ArchKind::Git);
+    }
+
+    #[test]
+    fn invalid_arch_tables_are_refused() {
+        for text in [
+            "[arch]\n",
+            "[[arch.packages]]\nfile = \"a\"\nsums = { sha256sums = {} }\n",
+            "[[arch.packages]]\nfile = \"a\"\nsums = { sha256sums = { url = \"u\", checksum_url = \"c\" } }\n",
+            "[[arch.packages]]\nfile = \"a\"\nkind = \"git\"\nsums = { sha256sums = { url = \"u\" } }\n",
+            "[[arch.packages]]\nfile = \"/etc/x\"\n",
+        ] {
+            assert!(release(text).is_err(), "{text}");
+        }
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[version]\nsource = \"builtin:cargo\"\n[arch]\nbogus = 1\n"
+            )
+            .is_err()
         );
     }
 }
