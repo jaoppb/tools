@@ -4,13 +4,14 @@
 
 use std::process::Command;
 
-const FEATURES: [&str; 6] = [
+const FEATURES: [&str; 7] = [
     "issues",
     "repo",
     "project",
     "changelog",
     "actions",
     "release",
+    "architecture",
 ];
 
 fn main() {
