@@ -1,0 +1,8 @@
+tools
+Copyright the tools contributors. Licensed under the Apache License, Version 2.0.
+
+The anti-pattern rule group of packages/design-lints-web (design/no-gradient-text,
+design/no-side-stripe-border, design/no-bounce-easing, design/no-pure-surface,
+design/min-body-font-size) is inspired by the categories of the Impeccable design detector
+(Apache-2.0). The rules are reimplemented; no Impeccable
+code or rule text is copied.

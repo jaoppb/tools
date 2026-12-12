@@ -101,6 +101,12 @@ pub struct Lint {
     pub atoms_dir: Option<String>,
     /// Paths where raw colors are allowed, because they define the theme.
     pub theme_layer: Vec<String>,
+    /// Paths where font literals are allowed, because they define the typography.
+    pub typography_layer: Vec<String>,
+    /// The smallest body text size the anti-pattern preset allows, in pixels.
+    pub body_font_min: u32,
+    /// Whether the opt-in anti-pattern preset (`[design.rules] preset = "anti-patterns"`) is on.
+    pub anti_patterns: bool,
     /// Severity overrides of the lint rules, by rule id.
     pub severities: BTreeMap<String, Severity>,
 }
@@ -111,6 +117,9 @@ impl Default for Lint {
             tap_target_min: 44,
             atoms_dir: None,
             theme_layer: Vec::new(),
+            typography_layer: Vec::new(),
+            body_font_min: 16,
+            anti_patterns: false,
             severities: BTreeMap::new(),
         }
     }
@@ -125,4 +134,7 @@ pub enum DesignError {
     /// `[design.groups]` redeclares a built-in group.
     #[error("`{0}` is a built-in group; declare only extra groups under [design.groups]")]
     BuiltinGroup(String),
+    /// `[design.rules]` names a preset that does not exist.
+    #[error("`{0}` is not a rule preset; the only one is `anti-patterns`")]
+    UnknownPreset(String),
 }
