@@ -6,6 +6,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+> **Migration guide:** [v0.4.0 → v0.5.0](docs/migrations/v0.5.0.md).
+
 ### Added
 
 - `tools issues ready --milestone <title>` lists the open issues of a milestone that may start now (no open sub-issue, no open blocker, no ancestor with an open blocker; a blocker in another repository counts while it is open, an unreadable one counts as open), and `tools issues ready <number>` says why one may not (exit 1). A design task, labelled `[workflow.ready].design_label` (default `type:design`, no `[workflow]` block needed), does not inherit its ancestors' blockers. The issues query also reads each issue's title, the repository of its parent and the state of its blockers (#209, #216)
