@@ -1,0 +1,85 @@
+{
+  "rules": [
+    {
+      "id": "design/no-raw-color",
+      "params": {
+        "allowed_colors": [
+          "#0a0a0a",
+          "#b65400",
+          "#f18522",
+          "#ffffff"
+        ],
+        "theme_layer": [
+          "ui/theme.rs"
+        ]
+      },
+      "severity": "error",
+      "summary": "a color literal that is not a design token value"
+    },
+    {
+      "id": "design/tap-target-min",
+      "params": {
+        "min": 44
+      },
+      "severity": "error",
+      "summary": "an interactive target smaller than the minimum"
+    },
+    {
+      "id": "design/no-inline-text-style",
+      "params": {
+        "typography_layer": [
+          "ui/typography.rs"
+        ]
+      },
+      "severity": "error",
+      "summary": "a font-size, font-family or font-weight literal outside the typography layer"
+    },
+    {
+      "id": "design/missing-semantics",
+      "params": {},
+      "severity": "error",
+      "summary": "a click handler on a non-interactive element with no role and no accessible name"
+    },
+    {
+      "id": "design/atoms-location",
+      "params": {
+        "atoms_dir": "ui/atoms"
+      },
+      "severity": "warning",
+      "summary": "a raw button, input, select or textarea outside the atoms directory"
+    },
+    {
+      "id": "design/no-gradient-text",
+      "params": {},
+      "severity": "warning",
+      "summary": "text filled with a gradient"
+    },
+    {
+      "id": "design/no-side-stripe-border",
+      "params": {},
+      "severity": "warning",
+      "summary": "a colored border on one side of a card as decoration"
+    },
+    {
+      "id": "design/no-bounce-easing",
+      "params": {},
+      "severity": "warning",
+      "summary": "bounce or elastic easing"
+    },
+    {
+      "id": "design/no-pure-surface",
+      "params": {},
+      "severity": "warning",
+      "summary": "a pure #000 or #fff surface instead of a token"
+    },
+    {
+      "id": "design/min-body-font-size",
+      "params": {
+        "min": 14
+      },
+      "severity": "warning",
+      "summary": "body text below the minimum size"
+    }
+  ],
+  "version": 1
+}

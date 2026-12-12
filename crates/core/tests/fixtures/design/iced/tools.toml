@@ -1,0 +1,28 @@
+[github.repository]
+owner = "acme"
+name = "app"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+docs = ["DESIGN.md"]
+product = "PRODUCT.md"
+
+[design.platforms.iced]
+rust_files = ["ui"]
+
+[design.lint]
+tap_target_min = 44
+atoms_dir = "ui/atoms"
+theme_layer = ["ui/theme.rs"]
+typography_layer = ["ui/typography.rs"]
+body_font_min = 14
+
+[design.rules]
+presets = ["anti-patterns"]
+
+[design.adapters]
+rules_copies = ["rules.json"]
+
+[design.severity]
+"design/rules-copy-stale" = "error"

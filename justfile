@@ -21,10 +21,15 @@ check:
     just check-features
     just workflows-check
     just design-web-test
+    just design-iced-test
 
 # Test the web design lint plugins (ESLint and Stylelint) against the web fixture catalogue; `npm ci` needs the network
 design-web-test:
     cd packages/design-lints-web && npm ci --no-audit --no-fund && npm test
+
+# Test the iced design lints (a dylint library on the devShell nightly) against the iced fixture; cargo fetches dylint's crates and builds its driver once, so it needs the network
+design-iced-test:
+    cd packages/design-lints-iced && cargo fmt --check && cargo test
 
 # Lint the GitHub workflows
 workflows-check:

@@ -1,0 +1,6 @@
+# The nightly this library is built with. Keep it equal to the date in flake.nix, which the devShell
+# and CI use (they override this file through RUSTUP_TOOLCHAIN); a consumer's `cargo dylint` builds
+# the library with it.
+[toolchain]
+channel = "nightly-2026-10-01"
+components = ["llvm-tools-preview", "rustc-dev"]

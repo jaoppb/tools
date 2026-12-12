@@ -1,0 +1,60 @@
+error: design/tap-target-min: a tap target 40 width is below the minimum of 44
+  --> $DIR/tap_target.rs:5:13
+   |
+LL |     let _ = button().width(40.0).height(44.0);
+   |             ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: make the width at least 44
+   = note: `#[deny(design_iced_error)]` on by default
+
+warning: design/atoms-location: a raw iced `widget::button` outside the atoms directory
+  --> $DIR/tap_target.rs:5:13
+   |
+LL |     let _ = button().width(40.0).height(44.0);
+   |             ^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+   = note: `#[warn(design_iced_warning)]` on by default
+
+error: design/tap-target-min: a tap target 30 height is below the minimum of 44
+  --> $DIR/tap_target.rs:6:13
+   |
+LL |     let _ = button().height(Length::Fixed(30.0));
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: make the height at least 44
+
+warning: design/atoms-location: a raw iced `widget::button` outside the atoms directory
+  --> $DIR/tap_target.rs:6:13
+   |
+LL |     let _ = button().height(Length::Fixed(30.0));
+   |             ^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+
+error: design/tap-target-min: a tap target 20 width is below the minimum of 44
+  --> $DIR/tap_target.rs:7:13
+   |
+LL |     let _ = mouse_area().width(20.0);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: make the width at least 44
+
+warning: design/atoms-location: a raw iced `widget::button` outside the atoms directory
+  --> $DIR/tap_target.rs:9:13
+   |
+LL |     let _ = button().width(44.0);
+   |             ^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+
+warning: design/atoms-location: a raw iced `widget::button` outside the atoms directory
+  --> $DIR/tap_target.rs:10:13
+   |
+LL |     let _ = button().width(Length::Fill);
+   |             ^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+
+error: aborting due to 3 previous errors; 4 warnings emitted
+

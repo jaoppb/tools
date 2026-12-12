@@ -1,0 +1,27 @@
+error: design/no-inline-text-style: the text size 20 is a literal
+  --> $DIR/inline_text_style.rs:10:13
+   |
+LL |     let _ = text("a").size(20);
+   |             ^^^^^^^^^^^^^^^^^^
+   |
+   = help: take the size from the typography layer
+   = note: `#[deny(design_iced_error)]` on by default
+
+error: design/no-inline-text-style: a `Font` literal
+  --> $DIR/inline_text_style.rs:11:28
+   |
+LL |     let _ = text("a").font(Font { family: 1, weight: 7 });
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: take the font from the typography layer
+
+error: design/no-inline-text-style: a font chosen by name
+  --> $DIR/inline_text_style.rs:12:28
+   |
+LL |     let _ = text("a").font(Font::with_name("Inter"));
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: take the font from the typography layer
+
+error: aborting due to 3 previous errors
+

@@ -253,7 +253,13 @@ impl Run<'_> {
 
     fn platforms(&mut self, token: &Token, code_hexes: &BTreeMap<String, BTreeSet<String>>) {
         let file = self.design.tokens.clone();
-        let platforms: Vec<String> = self.design.platforms.keys().cloned().collect();
+        let platforms: Vec<String> = self
+            .design
+            .platforms
+            .iter()
+            .filter(|(_, settings)| !settings.lint_only())
+            .map(|(name, _)| name.clone())
+            .collect();
         for platform in platforms {
             let mapping = token.platforms.get(&platform);
             let status = mapping.and_then(|mapping| mapping.status.as_deref());

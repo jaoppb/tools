@@ -1,0 +1,35 @@
+warning: design/atoms-location: a raw iced `widget::button` outside the atoms directory
+  --> $DIR/atoms_location.rs:6:13
+   |
+LL |     let _ = button();
+   |             ^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+   = note: `#[warn(design_iced_warning)]` on by default
+
+warning: design/atoms-location: a raw iced `widget::text_input` outside the atoms directory
+  --> $DIR/atoms_location.rs:7:13
+   |
+LL |     let _ = text_input();
+   |             ^^^^^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+
+warning: design/atoms-location: a raw iced `widget::checkbox` outside the atoms directory
+  --> $DIR/atoms_location.rs:8:13
+   |
+LL |     let _ = checkbox();
+   |             ^^^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+
+warning: design/atoms-location: a raw iced `widget::Button::new` outside the atoms directory
+  --> $DIR/atoms_location.rs:9:13
+   |
+LL |     let _ = Button::new();
+   |             ^^^^^^^^^^^^^
+   |
+   = help: wrap it in a component in the atoms directory and use that
+
+warning: 4 warnings emitted
+
