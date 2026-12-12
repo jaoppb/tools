@@ -8,7 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Added
 
-- `tools release bump` also rewrites the exact versions of workspace path dependencies: every `path` + `version` entry of `[workspace.dependencies]` and of the `dependencies`, `dev-dependencies` and `build-dependencies` tables (also under `target.<cfg>`) of the root manifest and each `[workspace].members` manifest (literal paths and `dir/*`) that holds the previous release version moves to the new one, keeping its operator (`=`, `^`, `~`), comments and layout; other pins are left alone with a notice, and the rewritten manifests are committed with the bump. This lets `cargo update --workspace` succeed for crates published with `version = "=X.Y.Z"` pins. On for `builtin:cargo`, `pins = false` under `[release.version]` turns it off (#207, #PR)
+- `tools release bump` also rewrites the exact versions of workspace path dependencies: every `path` + `version` entry of `[workspace.dependencies]` and of the `dependencies`, `dev-dependencies` and `build-dependencies` tables (also under `target.<cfg>`) of the root manifest and each `[workspace].members` manifest (literal paths and `dir/*`) that holds the previous release version moves to the new one, keeping its operator (`=`, `^`, `~`), comments and layout; other pins are left alone with a notice, and the rewritten manifests are committed with the bump. This lets `cargo update --workspace` succeed for crates published with `version = "=X.Y.Z"` pins. On for `builtin:cargo`, `pins = false` under `[release.version]` turns it off (#207, #211)
 
 ### Changed
 
