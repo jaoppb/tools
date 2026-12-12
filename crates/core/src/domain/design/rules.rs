@@ -45,6 +45,21 @@ pub const TAP_TARGET_MIN: &str = "design/tap-target-min";
 /// The id of the rule that flags an atomic component outside the atoms directory.
 pub const ATOMS_LOCATION: &str = "design/atoms-location";
 
+/// The id of the rule that flags a font literal outside the typography layer.
+pub const NO_INLINE_TEXT_STYLE: &str = "design/no-inline-text-style";
+/// The id of the rule that flags a click handler on a non-interactive element.
+pub const MISSING_SEMANTICS: &str = "design/missing-semantics";
+/// The id of the anti-pattern rule that flags gradient-filled text.
+pub const NO_GRADIENT_TEXT: &str = "design/no-gradient-text";
+/// The id of the anti-pattern rule that flags a thick one-sided accent border.
+pub const NO_SIDE_STRIPE_BORDER: &str = "design/no-side-stripe-border";
+/// The id of the anti-pattern rule that flags bounce and elastic easing.
+pub const NO_BOUNCE_EASING: &str = "design/no-bounce-easing";
+/// The id of the anti-pattern rule that flags pure black or white surfaces.
+pub const NO_PURE_SURFACE: &str = "design/no-pure-surface";
+/// The id of the anti-pattern rule that flags body text below the minimum size.
+pub const MIN_BODY_FONT_SIZE: &str = "design/min-body-font-size";
+
 /// Resolves the catalogue for `design`; the allowed colors come from the token values.
 #[must_use]
 pub fn catalogue(design: &Design, tokens: Option<&TokenSet>) -> Catalogue {
@@ -66,14 +81,56 @@ pub fn catalogue(design: &Design, tokens: Option<&TokenSet>) -> Catalogue {
             summary: "an interactive target smaller than the minimum",
             params: vec![("min", Param::Number(design.lint.tap_target_min))],
         },
+        Rule {
+            id: NO_INLINE_TEXT_STYLE,
+            severity: severity(NO_INLINE_TEXT_STYLE, Severity::Error),
+            summary: "a font-size, font-family or font-weight literal outside the typography layer",
+            params: vec![(
+                "typography_layer",
+                Param::List(design.lint.typography_layer.clone()),
+            )],
+        },
+        Rule {
+            id: MISSING_SEMANTICS,
+            severity: severity(MISSING_SEMANTICS, Severity::Error),
+            summary: "a click handler on a non-interactive element with no role and no accessible name",
+            params: vec![],
+        },
     ];
     if let Some(dir) = &design.lint.atoms_dir {
         rules.push(Rule {
             id: ATOMS_LOCATION,
             severity: severity(ATOMS_LOCATION, Severity::Warning),
-            summary: "an atomic component declared outside the atoms directory",
+            summary: "a raw button, input, select or textarea outside the atoms directory",
             params: vec![("atoms_dir", Param::Text(dir.clone()))],
         });
+    }
+    if design.lint.anti_patterns {
+        let warn = |id: &'static str, summary: &'static str, params| Rule {
+            id,
+            severity: severity(id, Severity::Warning),
+            summary,
+            params,
+        };
+        rules.extend([
+            warn(NO_GRADIENT_TEXT, "text filled with a gradient", vec![]),
+            warn(
+                NO_SIDE_STRIPE_BORDER,
+                "a colored border on one side of a card as decoration",
+                vec![],
+            ),
+            warn(NO_BOUNCE_EASING, "bounce or elastic easing", vec![]),
+            warn(
+                NO_PURE_SURFACE,
+                "a pure #000 or #fff surface instead of a token",
+                vec![],
+            ),
+            warn(
+                MIN_BODY_FONT_SIZE,
+                "body text below the minimum size",
+                vec![("min", Param::Number(design.lint.body_font_min))],
+            ),
+        ]);
     }
     Catalogue { version: 1, rules }
 }

@@ -105,10 +105,12 @@ tools config check               # list removed keys the file still carries (exi
 tools config migrate             # rewrite them into [workflow]; --dry-run prints the file instead of writing it
 ```
 
-**`tools issues`**: workflow integrity and rule auditor for GitHub issues.
+**`tools issues`**: workflow integrity and rule auditor for GitHub issues, and the startable-task query. A blocker on a story or an epic is inherited by every issue under it, a blocker in another repository counts while it is open, and one the token cannot read counts as open; a design task (`[workflow.ready].design_label`, default `type:design`) does not inherit its ancestors' blockers.
 ```bash
 tools issues check               # the [[workflow.audit]] rules; also previews pending label migrations (exit 1 if any)
 tools issues check --explain 57  # the facts and audit rules behind one issue (`57` or `repo#57`)
+tools issues ready --milestone v0.5.0  # the open issues that may start now: no open sub-issue, no open blocker, no ancestor with one
+tools issues ready 57            # why `57` (or `repo#57`) may not start: each open blocker and the ancestor carrying it (exit 1)
 tools issues migrate             # rewrite legacy labels (e.g. `bug`, `enhancement`) to the configured taxonomy on every issue and PR, open or closed
 ```
 

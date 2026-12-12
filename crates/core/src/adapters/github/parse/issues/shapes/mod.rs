@@ -44,6 +44,8 @@ pub(super) struct Node {
 #[derive(Debug, Deserialize)]
 pub(super) struct Head {
     pub(super) number: u64,
+    #[serde(default)]
+    pub(super) title: String,
     pub(super) state: String,
 }
 
@@ -74,6 +76,15 @@ pub(super) struct Milestoned {
 #[derive(Debug, Deserialize)]
 pub(super) struct Parented {
     pub(super) number: u64,
+    pub(super) repository: Option<RepositoryRef>,
+}
+
+impl Parented {
+    pub(super) fn repo(&self, current_repo: &Repo) -> Repo {
+        self.repository
+            .as_ref()
+            .map_or_else(|| current_repo.clone(), |r| r.resolve_or(current_repo))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,6 +98,7 @@ pub(super) struct BlockedBy {
 #[derive(Debug, Deserialize)]
 pub(super) struct Blocking {
     pub(super) number: u64,
+    pub(super) state: Option<String>,
     pub(super) repository: Option<RepositoryRef>,
 }
 

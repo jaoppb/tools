@@ -112,6 +112,8 @@ Every open issue must strictly follow the label schema (declared in `tools.toml`
 
 Run `just issues-check` locally to verify that all open issues conform to these rules.
 
+Run `tools issues ready --milestone <title>` to list the issues that may start now, and `tools issues ready <number>` to see why one may not. A task may start only when it has no open blocker and none of its ancestors (its story, its epic) has one; a blocker in another repository counts while it is open. A design task (the label in `[workflow.ready].design_label`, default `type:design`) is the exception: it does not inherit its ancestors' blockers.
+
 ### Issue Creation & Templates
 
 File issues using the templates in `.github/ISSUE_TEMPLATE/`. Always select the appropriate issue type, assign the target milestone, and apply the relevant `area:` label.

@@ -7,6 +7,7 @@ use crate::domain::issue::{IssueNumber, Lifecycle};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockedBy {
     numbers: Vec<IssueNumber>,
+    closed: Vec<IssueNumber>,
     unreadable: usize,
 }
 
@@ -16,8 +17,15 @@ impl BlockedBy {
     pub const fn new(blockers: Vec<IssueNumber>) -> Self {
         Self {
             numbers: blockers,
+            closed: Vec::new(),
             unreadable: 0,
         }
+    }
+
+    /// These blockers, of which `closed` are closed (completed or not planned).
+    #[must_use]
+    pub fn with_closed(self, closed: Vec<IssueNumber>) -> Self {
+        Self { closed, ..self }
     }
 
     /// These blockers plus `count` the token cannot read; each counts as open.
@@ -42,6 +50,7 @@ pub struct Placement {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeIssue {
     number: IssueNumber,
+    title: String,
     lifecycle: Lifecycle,
     labels: Labels,
     placement: Placement,
@@ -53,9 +62,19 @@ impl TreeIssue {
     pub fn new(number: IssueNumber, lifecycle: Lifecycle) -> Self {
         Self {
             number,
+            title: String::new(),
             lifecycle,
             labels: Labels::default(),
             placement: Placement::default(),
+        }
+    }
+
+    /// This issue with this title.
+    #[must_use]
+    pub fn with_title(self, title: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            ..self
         }
     }
 
@@ -101,6 +120,12 @@ impl TreeIssue {
         &self.number
     }
 
+    /// The title of the issue; empty when it was not read.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
     /// The labels of the issue.
     #[must_use]
     pub const fn labels(&self) -> &Labels {
@@ -128,6 +153,15 @@ impl TreeIssue {
     /// The issues that block this one.
     pub fn blockers(&self) -> impl Iterator<Item = &IssueNumber> + '_ {
         self.placement.blocked_by.numbers.iter()
+    }
+
+    /// The blockers that are still open.
+    pub fn open_blockers(&self) -> impl Iterator<Item = &IssueNumber> + '_ {
+        let blocked_by = &self.placement.blocked_by;
+        blocked_by
+            .numbers
+            .iter()
+            .filter(|number| !blocked_by.closed.contains(number))
     }
 
     /// How many blockers the token could not read.

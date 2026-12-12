@@ -41,6 +41,9 @@ pub struct DesignConfig {
     /// `[design.lint]`.
     #[serde(default)]
     lint: LintConfig,
+    /// `[design.rules]`.
+    #[serde(default)]
+    rules: RulesConfig,
     /// `[design.adapters]`.
     #[serde(default)]
     adapters: AdaptersConfig,
@@ -115,7 +118,24 @@ struct LintConfig {
     #[serde(default)]
     theme_layer: Vec<String>,
     #[serde(default)]
+    typography_layer: Vec<String>,
+    #[serde(default = "default_body_font_min")]
+    body_font_min: u32,
+    #[serde(default)]
     severity: BTreeMap<String, SeverityConfig>,
+}
+
+/// `[design.rules]`: the opt-in rule groups.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RulesConfig {
+    /// Preset names; the only one is `anti-patterns`.
+    #[serde(default)]
+    presets: Vec<String>,
+}
+
+const fn default_body_font_min() -> u32 {
+    16
 }
 
 impl Default for LintConfig {
@@ -124,6 +144,8 @@ impl Default for LintConfig {
             tap_target_min: default_tap_target_min(),
             atoms_dir: None,
             theme_layer: Vec::new(),
+            typography_layer: Vec::new(),
+            body_font_min: default_body_font_min(),
             severity: BTreeMap::new(),
         }
     }
@@ -193,6 +215,13 @@ impl TryFrom<DesignConfig> for Design {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let mut anti_patterns = false;
+        for preset in &config.rules.presets {
+            match preset.as_str() {
+                "anti-patterns" => anti_patterns = true,
+                other => return Err(DesignError::UnknownPreset(other.to_owned())),
+            }
+        }
         Ok(Self {
             tokens: config.tokens,
             themes: config.themes,
@@ -224,6 +253,9 @@ impl TryFrom<DesignConfig> for Design {
                 tap_target_min: config.lint.tap_target_min,
                 atoms_dir: config.lint.atoms_dir,
                 theme_layer: config.lint.theme_layer,
+                typography_layer: config.lint.typography_layer,
+                body_font_min: config.lint.body_font_min,
+                anti_patterns,
                 severities: severities(config.lint.severity),
             },
             rules_copies: config.adapters.rules_copies,

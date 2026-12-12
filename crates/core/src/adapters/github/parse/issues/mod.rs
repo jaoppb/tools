@@ -77,6 +77,7 @@ fn issue_of(node: &Node, repo: &Repo) -> Result<TreeIssue, GhError> {
     let number = IssueNumber::new(repo.clone(), node.head.number);
     let labels = labels_of(&number, &node.placed.labels)?;
     let issue = TreeIssue::new(number, lifecycle_of(&node.head.state)?)
+        .with_title(&node.head.title)
         .with_labels(labels)
         .with_blocked_by(blockers_of(node, repo)?);
     Ok(with_placement(issue, node, repo))
@@ -88,7 +89,7 @@ fn with_placement(issue: TreeIssue, node: &Node, repo: &Repo) -> TreeIssue {
         None => issue,
     };
     match &node.placed.parent {
-        Some(parent) => issue.with_parent(IssueNumber::new(repo.clone(), parent.number)),
+        Some(parent) => issue.with_parent(IssueNumber::new(parent.repo(repo), parent.number)),
         None => issue,
     }
 }
@@ -144,5 +145,14 @@ fn blockers_of(node: &Node, repo: &Repo) -> Result<BlockedBy, GhError> {
         .iter()
         .filter(|node| node.is_none())
         .count();
-    Ok(BlockedBy::new(numbers).with_unreadable(unreadable))
+    let closed = blocked_by
+        .nodes
+        .iter()
+        .flatten()
+        .filter(|blocking| blocking.state.as_deref() == Some("CLOSED"))
+        .map(|blocking| IssueNumber::new(blocking.repo(repo), blocking.number))
+        .collect();
+    Ok(BlockedBy::new(numbers)
+        .with_closed(closed)
+        .with_unreadable(unreadable))
 }

@@ -105,3 +105,20 @@ fn check_without_a_workflow_block_names_what_to_add() {
     assert!(error.to_string().contains("no [workflow] block"), "{error}");
     assert!(error.to_string().contains("builtin:cosmo"), "{error}");
 }
+
+#[test]
+fn ready_takes_a_milestone_or_an_issue_and_one_of_them_is_required() {
+    let milestone = parse(&["ready", "--milestone", "v0.5.0"]).expect("a milestone parses");
+    assert!(milestone.is_ready());
+    assert_eq!(milestone.milestone(), Some("v0.5.0"));
+    let issue = parse(&["ready", "repo#57"]).expect("an issue parses");
+    assert_eq!(issue.issue(), Some("repo#57"));
+    assert_eq!(
+        parse(&["ready"])
+            .expect_err("nothing to ask about")
+            .exit_code(),
+        2
+    );
+    assert!(parse(&["ready", "57", "--milestone", "v0.5.0"]).is_err());
+    assert!(!parse(&["check"]).expect("check parses").is_ready());
+}

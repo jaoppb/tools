@@ -159,3 +159,31 @@ fn refuses_a_read_that_returned_fewer_issues_than_the_repository_has() {
         "gh answered only part of the data: read 3 of 74 issues"
     );
 }
+
+fn reply_with(title: &str, parent: &str, blockers: &str) -> String {
+    format!(
+        r#"{{"data":{{"repository":{{"issues":{{"totalCount":1,"pageInfo":{{"hasNextPage":false,"endCursor":null}},"nodes":[{{"number":5,"title":"{title}","state":"OPEN","labels":{{"totalCount":0,"nodes":[]}},"milestone":null,"parent":{parent},"blockedBy":{{"totalCount":2,"nodes":{blockers}}}}}]}}}}}}}}"#
+    )
+}
+
+#[test]
+fn reads_the_title_the_parent_repository_and_the_state_of_each_blocker() {
+    let json = reply_with(
+        "Wire the bus",
+        r#"{"number":2,"repository":{"nameWithOwner":"jaoppb/other"}}"#,
+        r#"[{"number":7,"state":"CLOSED","repository":{"nameWithOwner":"gatuno-manga/api"}},{"number":8,"state":"OPEN","repository":{"nameWithOwner":"jaoppb/cosmo"}}]"#,
+    );
+    let parsed = page(&json).expect("the reply parses");
+    let issue = &parsed.issues()[0];
+    assert_eq!(issue.title(), "Wire the bus");
+    assert_eq!(
+        issue.parent(),
+        Some(&IssueNumber::new(Repo::new("jaoppb", "other"), 2))
+    );
+    let open: Vec<_> = issue.open_blockers().cloned().collect();
+    assert_eq!(
+        open,
+        vec![IssueNumber::new(Repo::new("jaoppb", "cosmo"), 8)]
+    );
+    assert_eq!(issue.blockers().count(), 2);
+}

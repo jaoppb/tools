@@ -328,12 +328,48 @@ fn the_rules_catalogue_carries_the_parameters_and_the_allowed_colors() {
         vec![
             "design/no-raw-color",
             "design/tap-target-min",
-            "design/atoms-location"
+            "design/no-inline-text-style",
+            "design/missing-semantics",
+            "design/atoms-location",
+            "design/no-gradient-text",
+            "design/no-side-stripe-border",
+            "design/no-bounce-easing",
+            "design/no-pure-surface",
+            "design/min-body-font-size",
         ]
     );
     assert_eq!(rules[1]["params"]["min"], 48);
     assert_eq!(rules[0]["params"]["allowed_colors"][0], "#0a0a0a");
-    assert_eq!(rules[2]["severity"], "warning");
+    assert_eq!(rules[2]["params"]["typography_layer"][0], "src/tokens.css");
+    assert_eq!(rules[4]["severity"], "warning");
+    assert_eq!(rules[9]["params"]["min"], 16);
+}
+
+#[test]
+fn the_anti_pattern_rules_are_off_until_the_preset_is_on() {
+    let copy = Copy::of(WEB, "web-no-preset").without_copies();
+    copy.replace(
+        "tools.toml",
+        "presets = [\"anti-patterns\"]",
+        "presets = []",
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&design::rules_json(&copy.0, &copy.design())).expect("json");
+    let ids: Vec<&str> = json["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 5);
+    assert!(!ids.contains(&"design/no-gradient-text"));
+}
+
+#[test]
+fn an_unknown_rule_preset_is_a_configuration_error() {
+    let toml = "[github.repository]\nowner = \"a\"\nname = \"b\"\n[design]\ntokens = \"t.json\"\nthemes = [\"Dark\"]\n[design.rules]\npresets = [\"nope\"]\n";
+    let err = load_from_str(toml).expect_err("rejected");
+    assert!(err.to_string().contains("nope"), "{err}");
 }
 
 #[test]
