@@ -81,6 +81,29 @@ pub struct WorkflowConfig {
     status: Vec<RawRule>,
     #[serde(default)]
     audit: Vec<RawAudit>,
+    ready: Option<ReadyConfig>,
+}
+
+/// The label a repository gives its design tasks when it is not `type:design`.
+pub const DEFAULT_DESIGN_LABEL: &str = "type:design";
+
+/// The `[workflow.ready]` block: how `tools issues ready` recognises a design task.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadyConfig {
+    design_label: Option<String>,
+}
+
+impl WorkflowConfig {
+    /// The label of design tasks, which `tools issues ready` lets start whatever their ancestors
+    /// wait on: `[workflow.ready].design_label`, else `type:design`.
+    #[must_use]
+    pub fn design_label(&self) -> &str {
+        self.ready
+            .as_ref()
+            .and_then(|ready| ready.design_label.as_deref())
+            .unwrap_or(DEFAULT_DESIGN_LABEL)
+    }
 }
 
 /// A `statuses` entry: a name, or a name with the board column it is read from and written to.

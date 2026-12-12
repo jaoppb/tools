@@ -82,6 +82,16 @@ impl Config {
             .transpose()
     }
 
+    /// The label `tools issues ready` treats as a design task: `[workflow.ready].design_label`,
+    /// else `type:design`. It needs no `[workflow]` block.
+    #[must_use]
+    pub fn design_label(&self) -> String {
+        self.workflow.as_ref().map_or_else(
+            || crate::workflow::DEFAULT_DESIGN_LABEL.to_owned(),
+            |block| block.design_label().to_owned(),
+        )
+    }
+
     /// The names of `[github.labels].items`.
     fn declared_labels(&self) -> BTreeSet<String> {
         self.github

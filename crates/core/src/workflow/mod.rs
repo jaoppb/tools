@@ -19,7 +19,9 @@ mod subject;
 mod template;
 
 pub use crate::workflow::audit::{Audit, AuditExplain, Finding, IssueAudit};
-pub use crate::workflow::config::{RuleId, Workflow, WorkflowConfig};
+pub use crate::workflow::config::{
+    DEFAULT_DESIGN_LABEL, ReadyConfig, RuleId, Workflow, WorkflowConfig,
+};
 pub use crate::workflow::engine::{Decision, Engine, Evaluation, LabelChange, Outcome, Violation};
 pub use crate::workflow::error::LoadError;
 pub use crate::workflow::explain::{Explain, RuleResult};

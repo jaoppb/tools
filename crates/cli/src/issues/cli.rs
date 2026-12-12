@@ -1,6 +1,6 @@
 //! The command line of `tools issues check|migrate`.
 
-use clap::{Arg, ArgMatches, Command};
+use clap::{Arg, ArgGroup, ArgMatches, Command};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -14,6 +14,12 @@ use crate::cli::{CONFIG, OWNER, PROJECT, project_flag, repos_of};
 pub const CHECK: &str = "check";
 /// The verb that rewrites issue labels to the configured taxonomy.
 pub const MIGRATE: &str = "migrate";
+/// The verb that lists the issues that may start now, or says why one may not.
+pub const READY: &str = "ready";
+/// `--milestone <TITLE>`: the release whose startable issues `ready` lists.
+pub const MILESTONE: &str = "milestone";
+/// The `<ISSUE>` `ready` explains.
+pub const ISSUE: &str = "issue";
 /// `--explain <ISSUE>`: print the audit trace of one issue instead of the report.
 pub const EXPLAIN: &str = "explain";
 
@@ -43,6 +49,18 @@ pub struct Arguments {
     project: Option<u32>,
     explain: Option<String>,
     migrate: bool,
+    ready: bool,
+    milestone: Option<String>,
+    issue: Option<String>,
+}
+
+/// Resolved target and design label for `tools issues ready`.
+#[derive(Debug)]
+pub struct ResolvedReady {
+    /// Target repository coordinates.
+    pub target: Target,
+    /// The label that marks a design task.
+    pub design_label: String,
 }
 
 /// Resolved target, workflow, and label migrations from configuration and CLI overrides.
@@ -74,6 +92,13 @@ impl Arguments {
                 .flatten()
                 .cloned(),
             migrate: verb == MIGRATE,
+            ready: verb == READY,
+            milestone: matches
+                .try_get_one::<String>(MILESTONE)
+                .ok()
+                .flatten()
+                .cloned(),
+            issue: matches.try_get_one::<String>(ISSUE).ok().flatten().cloned(),
         }
     }
 
@@ -81,6 +106,24 @@ impl Arguments {
     #[must_use]
     pub const fn is_migrate(&self) -> bool {
         self.migrate
+    }
+
+    /// Whether the verb is `ready`.
+    #[must_use]
+    pub const fn is_ready(&self) -> bool {
+        self.ready
+    }
+
+    /// The milestone `ready --milestone` lists.
+    #[must_use]
+    pub fn milestone(&self) -> Option<&str> {
+        self.milestone.as_deref()
+    }
+
+    /// The issue `ready <ISSUE>` explains, as typed: `57` or `repo#57`.
+    #[must_use]
+    pub fn issue(&self) -> Option<&str> {
+        self.issue.as_deref()
     }
 
     /// The issue `--explain` names, as typed: `57` or `repo#57`.
@@ -102,7 +145,35 @@ impl Arguments {
             Err(ConfigError::NotFound) => (None, None, BTreeMap::new()),
             Err(err) => return Err(ResolveError::Config(err)),
         };
+        let target = self.target_from(cfg_target)?;
+        let workflow = workflow.ok_or(ResolveError::MissingWorkflow)?;
+        Ok(ResolvedCheck {
+            target,
+            workflow,
+            migrations,
+        })
+    }
 
+    /// Resolves the target and the design label for `ready`, which needs no `[workflow]` block.
+    ///
+    /// # Errors
+    ///
+    /// Fails when configuration cannot be read or the target lacks owner/repo.
+    pub fn resolve_ready(&self) -> Result<ResolvedReady, ResolveError> {
+        let (cfg_target, design_label) = match load_or_find(self.config_path.as_deref()) {
+            Ok(cfg) => (Some(cfg.target()), cfg.design_label()),
+            Err(ConfigError::NotFound) => {
+                (None, tools_core::workflow::DEFAULT_DESIGN_LABEL.to_owned())
+            }
+            Err(err) => return Err(ResolveError::Config(err)),
+        };
+        Ok(ResolvedReady {
+            target: self.target_from(cfg_target)?,
+            design_label,
+        })
+    }
+
+    fn target_from(&self, cfg_target: Option<Target>) -> Result<Target, ResolveError> {
         let target = if !self.repos.is_empty() {
             let owner = self
                 .owner
@@ -125,17 +196,11 @@ impl Arguments {
             self.owner.as_ref().ok_or(ResolveError::MissingOwner)?;
             return Err(ResolveError::MissingRepository);
         };
-
-        let workflow = workflow.ok_or(ResolveError::MissingWorkflow)?;
-        Ok(ResolvedCheck {
-            target,
-            workflow,
-            migrations,
-        })
+        Ok(target)
     }
 }
 
-/// The `issues` noun with its `check` and `migrate` verbs.
+/// The `issues` noun with its `check`, `ready` and `migrate` verbs.
 pub fn command() -> Command {
     Command::new("issues")
         .about("Audits and migrates the structure and labels of repository issues")
@@ -154,6 +219,35 @@ pub fn command() -> Command {
                         .help(
                             "Print the facts and audit rules of one issue (`57` or `repo#57`) and exit",
                         ),
+                ),
+        )
+        .subcommand(
+            Command::new(READY)
+                .about("List the issues that may start now, or say why one may not")
+                .long_about(
+                    "`ready --milestone <TITLE>` lists the open issues of the milestone that have no \
+                     open sub-issue, no open blocker and no ancestor with an open blocker. \
+                     `ready <ISSUE>` (`57` or `repo#57`) says why an issue may not start; exit 1 \
+                     when it may not. A design task (`[workflow.ready].design_label`, default \
+                     `type:design`) ignores its ancestors' blockers. A blocker in another \
+                     repository counts while it is open, and so does one the token cannot read",
+                )
+                .arg(project_flag())
+                .arg(
+                    Arg::new(MILESTONE)
+                        .long(MILESTONE)
+                        .value_name("TITLE")
+                        .help("List the issues of this milestone that may start now"),
+                )
+                .arg(
+                    Arg::new(ISSUE)
+                        .value_name("ISSUE")
+                        .help("Explain why this issue (`57` or `repo#57`) may not start"),
+                )
+                .group(
+                    ArgGroup::new("what")
+                        .args([MILESTONE, ISSUE])
+                        .required(true),
                 ),
         )
         .subcommand(
