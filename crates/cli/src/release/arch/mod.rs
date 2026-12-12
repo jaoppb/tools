@@ -4,6 +4,8 @@
 //!   declared `sha256sums` arrays, whose digests are fetched (a `url` is hashed, a `checksum_url`
 //!   read). Everything is fetched and rewritten in memory first; the files are written only when
 //!   all of it worked, and not with `--dry-run`. `kind = "git"` packages are never touched.
+//! - `publish <X.Y.Z> [--dry-run]` pushes the packages that declare `aur` to the AUR: see
+//!   [`publish`].
 //! - `check [<X.Y.Z>]` reads the PKGBUILDs offline: the lines to maintain are present, the
 //!   version matches when given, and `bash -n` and `makepkg --printsrcinfo` accept them
 //!   (`makepkg` is skipped with a notice where it is not installed).
@@ -12,6 +14,7 @@
 //! that is wrong); exit 2 a run that cannot complete (configuration, unreadable files).
 
 pub mod cli;
+pub mod publish;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -45,6 +48,21 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
                 repository_of_checkout(&root).map_err(|e| Exit::failed(reporter.error(&e)))?;
             update(
                 &release, arch, &root, version, &repo, *dry_run, &Curl, reporter,
+            )
+        }
+        Verb::Publish { version, dry_run } => {
+            let key = std::env::var(arch.aur().key_env())
+                .ok()
+                .filter(|k| !k.trim().is_empty());
+            publish::publish(
+                &release,
+                arch,
+                &root,
+                version,
+                *dry_run,
+                key.as_deref(),
+                &publish::System,
+                reporter,
             )
         }
         Verb::Check { version } => check(arch, &root, version.as_deref(), reporter),

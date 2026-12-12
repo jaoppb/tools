@@ -9,6 +9,7 @@ use crate::cli::CONFIG;
 pub const ARCH: &str = "arch";
 const UPDATE: &str = "update";
 const CHECK: &str = "check";
+const PUBLISH: &str = "publish";
 const VERSION: &str = "version";
 const DRY_RUN: &str = "dry-run";
 
@@ -20,6 +21,13 @@ pub enum Verb {
         /// The release version, `X.Y.Z`.
         version: String,
         /// Report without writing.
+        dry_run: bool,
+    },
+    /// `publish <version> [--dry-run]`.
+    Publish {
+        /// The release version, `X.Y.Z`.
+        version: String,
+        /// Stage and show the diff without committing or pushing.
         dry_run: bool,
     },
     /// `check [<version>]`.
@@ -44,6 +52,10 @@ impl Arguments {
         let version = |m: &ArgMatches| m.get_one::<String>(VERSION).cloned();
         let verb = match matches.subcommand() {
             Some((UPDATE, m)) => Verb::Update {
+                version: version(m).unwrap_or_default(),
+                dry_run: m.get_flag(DRY_RUN),
+            },
+            Some((PUBLISH, m)) => Verb::Publish {
                 version: version(m).unwrap_or_default(),
                 dry_run: m.get_flag(DRY_RUN),
             },
@@ -90,6 +102,24 @@ pub fn command() -> Command {
                         .long(DRY_RUN)
                         .action(ArgAction::SetTrue)
                         .help("Fetch and verify everything, report what would change, write nothing"),
+                ),
+        )
+        .subcommand(
+            Command::new(PUBLISH)
+                .about(
+                    "Publish the packages that declare `aur` to the AUR: PKGBUILD, extra files and a generated .SRCINFO (the key comes from AUR_SSH_KEY or [release.arch.aur] ssh_key_env)",
+                )
+                .arg(
+                    Arg::new(VERSION)
+                        .required(true)
+                        .value_name("X.Y.Z")
+                        .help("The release version every published PKGBUILD must be at"),
+                )
+                .arg(
+                    Arg::new(DRY_RUN)
+                        .long(DRY_RUN)
+                        .action(ArgAction::SetTrue)
+                        .help("Clone anonymously over https, stage and show the diff; no key, no commit, no push"),
                 ),
         )
         .subcommand(
