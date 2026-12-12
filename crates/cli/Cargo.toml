@@ -14,13 +14,14 @@ name = "tools"
 path = "src/main.rs"
 
 [features]
-default = ["issues", "repo", "project", "changelog", "actions", "release", "design"]
+default = ["issues", "repo", "project", "changelog", "actions", "release", "design", "architecture"]
 issues = []
 repo = []
 project = []
 changelog = []
 actions = []
 release = []
+architecture = ["tools-core/architecture"]
 design = []
 
 [dependencies]

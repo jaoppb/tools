@@ -1,0 +1,6 @@
+[package]
+name = "x"
+[dependencies]
+serde.workspace = true
+[dev-dependencies]
+tempfile = { workspace = true }

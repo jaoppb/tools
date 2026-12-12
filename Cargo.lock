@@ -1138,9 +1138,11 @@ version = "0.4.0"
 dependencies = [
  "cel",
  "deunicode",
+ "proc-macro2",
  "regex",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "thiserror",
  "toml",
  "toml_edit 0.22.27",

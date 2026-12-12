@@ -1,0 +1,7 @@
+pub struct Fine { id: Id }
+#[cfg(test)]
+mod tests {
+    pub struct Helper { pub a: A, pub b: B, pub c: C, pub d: D, pub e: E }
+    pub struct HelperArgs { id: Id }
+    fn pair() -> (A, B) { todo!() }
+}

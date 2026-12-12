@@ -22,6 +22,7 @@ A monorepo for developer tools, declarative repository management utilities, and
   - [Workflow (`[workflow]`)](#workflow-workflow)
   - [Actions (`[actions]`)](#actions-actions)
   - [Release (`[release]`)](#release-release)
+  - [Architecture (`[architecture]`)](#architecture-architecture)
 - [Developer Quickstart & Tooling](#developer-quickstart--tooling)
   - [Prerequisites](#prerequisites)
   - [Local Environment Setup](#local-environment-setup)
@@ -82,7 +83,7 @@ Shared foundation library providing domain models, adapters, and configuration p
 #### [crates/cli](crates/cli) (`tools`)
 One binary, `tools <group> <verb>`. Read-only verbs are always `check`; verbs that write are `sync` or `migrate`. `--config`, `--owner` (alias `--org`) and `--repo` are global flags accepted on every verb.
 
-Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`), all on by default, so a build can carry only what it needs:
+Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `architecture`), all on by default, so a build can carry only what it needs:
 
 ```bash
 cargo build -p tools --no-default-features --features repo
@@ -126,6 +127,11 @@ tools project create --dry-run         # print what would be created and planned
 ```bash
 tools actions check                       # exit 1 when a reference breaks an enabled rule
 tools actions check --workflows <DIR>     # other directories than .github/workflows and .github/actions
+```
+
+**`tools architecture`**: the structural Rust checks declared under `[architecture]`.
+```bash
+tools architecture check                  # exit 1 and list file:line [rule] message for every violation
 ```
 
 **`tools release`**: the release version declared under `[release]` and the tag it is released under.
@@ -308,6 +314,44 @@ The rotation moves `## [Unreleased]` under `## [<version>] - <date>`, refusing a
 
 `tools release notes <tag>` prints the release notes of a tag: the `## [<version>]` section of the changelog (`--changelog <file>`, else `[release.changelog] file`; a release candidate has its own section) without its heading, to standard output or `--output <file>`. Its relative links (`[text](path)`, `[id]: path`; images use `raw/`) become `https://github.com/<owner>/<repo>/blob/<tag>/<path>`, because a release page resolves them against `/releases/tag/`; code spans and fenced code are left alone, and footnotes, `<bracketed>` targets, links split over lines and fences indented four spaces or more are not handled. The repository is the global `--owner` and `--repo` (a repository name, as everywhere else), each one not given taken from `$GITHUB_REPOSITORY`, else the `origin` remote; a `--repo <owner>/<name>` value exits 2. A missing or empty section exits 1 (a release is never published with blank notes) and so does a tag without the `tag_prefix`; a link to a path that does not exist in the checkout is a warning, and the notes are still written.
 
+### Architecture (`[architecture]`)
+`tools architecture check` runs the structural Rust checks shared by several repositories over every `.rs` file and `Cargo.toml` under `roots`. Without an `[architecture]` table it exits 2 and says what to declare; every key is optional and an unknown key fails to load. A clean run exits 0, a violation 1 (one `file:line [rule] message` per line) and a file it cannot read or parse 2.
+
+```toml
+[architecture]
+roots = ["crates", "tests"]               # the defaults: where to look, relative to tools.toml
+skip_dirs = ["target", "fixtures", "node_modules"]
+production = ["crates/*/src/**"]          # globs of the files the shape rules apply to (not tests)
+max_fields = 4                            # struct-fields
+max_file_lines = 250                      # file-size
+bag_suffixes = ["Args", "Params", "Dto", "Data", "Info", "Bag"]
+modelled_layers = ["domain", "application"]  # layers the primitive-field and collection-field rules apply to
+wire_layers = ["adapters"]                # layers whose serde-derived structs may keep pub fields
+disable = ["tuple-alias"]                 # rules switched off, by name
+
+[[architecture.layers]]                   # the first layer holding a path wins
+name = "domain"
+paths = ["crates/core/src/domain/**"]
+```
+
+Globs match `/`-separated paths relative to `tools.toml`: `*` and `?` stay inside a segment, `**` spans directories. The rules, all on unless disabled:
+
+| Rule | Reports |
+|------|---------|
+| `struct-fields` | a struct with more than `max_fields` fields |
+| `primitive-field` | a primitive (`String`, integers, `bool`, paths, and `Option`/`Vec`/`Box` of one) in a multi-field struct of a modelled layer |
+| `collection-field` | a collection mixed with other fields in a multi-field struct of a modelled layer |
+| `pub-field` | a `pub` or `pub(..)` field, except in a serde-derived struct of a wire layer |
+| `file-size` | a Rust file over `max_file_lines` lines, tests included |
+| `tuple-signature`, `tuple-alias`, `tuple-field` | a tuple in a function signature (also in generics and patterns), a type alias or a struct field; closures, `Fn(A, B)`, enum payloads, bodies and trait-impl methods are fine |
+| `bag-name` | a struct named with a `bag_suffixes` ending |
+| `lint-exception` | `#[allow]` or `#[expect]` (outer, inner and inside `cfg_attr`), also `arch_lint::allow`, in any file |
+| `suppression-comment` | an `// arch-lint:` suppression comment |
+| `manifest-dependency` | a member `Cargo.toml` dependency not declared with `workspace = true` |
+| `manifest-version` | a `[workspace.dependencies]` entry without an exact `=` version (a git one without `rev`) |
+
+Shape rules skip `#[cfg(test)]` modules and files outside `production`. Layering between crates and modules is not covered here: use [arch-lint](https://crates.io/crates/arch-lint) and its `arch-lint.toml` for that, which this repository runs through `just arch-check`.
+
 ---
 
 ## Developer Quickstart & Tooling
@@ -342,7 +386,7 @@ Workspace recipes are managed with `just`:
 | `just lint` | Runs Clippy on the workspace, denying warnings; part of `just check` and the pre-commit hook | `just lint` |
 | `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests the release scripts; part of `just check` | `just workflows-check` |
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
-| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`) alone, and none, with Clippy; part of `just check` | `just check-features` |
+| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `architecture`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
 | `just repo-check` | Verifies GitHub repository settings, labels, milestones and rulesets against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |

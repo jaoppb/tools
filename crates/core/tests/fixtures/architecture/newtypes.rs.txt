@@ -1,0 +1,2 @@
+pub struct Name(String);
+pub struct Named { id: Id, name: Name }

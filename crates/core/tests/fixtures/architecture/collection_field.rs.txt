@@ -1,0 +1,1 @@
+pub struct Group { id: Id, members: Vec<Member> }
