@@ -111,6 +111,8 @@ pub struct Package {
     file: String,
     kind: Kind,
     sums: Vec<Sum>,
+    aur: Option<String>,
+    files: Vec<String>,
 }
 
 impl Package {
@@ -139,7 +141,70 @@ impl Package {
                 )));
             }
         }
-        Ok(Self { file, kind, sums })
+        Ok(Self {
+            file,
+            kind,
+            sums,
+            aur: None,
+            files: Vec::new(),
+        })
+    }
+
+    /// This package published to the AUR repository `name`, with `files` (relative to the
+    /// PKGBUILD's directory) copied next to the PKGBUILD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::Arch`] when `name` is not a valid AUR package name, or a file
+    /// leaves the PKGBUILD's directory or is repeated; `files` without a name is refused too.
+    pub fn with_aur(
+        mut self,
+        name: Option<String>,
+        files: Vec<String>,
+    ) -> Result<Self, ReleaseError> {
+        let Some(name) = name else {
+            if files.is_empty() {
+                return Ok(self);
+            }
+            return Err(ReleaseError::Arch(format!(
+                "{} lists `files` without an `aur` name",
+                self.file
+            )));
+        };
+        let valid = !name.is_empty()
+            && !name.starts_with(['-', '.'])
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+' | '@'));
+        if !valid {
+            return Err(ReleaseError::Arch(format!(
+                "{}: `{name}` is not an AUR package name",
+                self.file
+            )));
+        }
+        for (index, file) in files.iter().enumerate() {
+            if !inside_repository(file) || files[..index].contains(file) {
+                return Err(ReleaseError::Arch(format!(
+                    "{}: `{file}` is not a distinct path inside the package directory",
+                    self.file
+                )));
+            }
+        }
+        self.aur = Some(name);
+        self.files = files;
+        Ok(self)
+    }
+
+    /// The AUR package this is published as, when it is.
+    #[must_use]
+    pub fn aur(&self) -> Option<&str> {
+        self.aur.as_deref()
+    }
+
+    /// The extra files published with the PKGBUILD, relative to its directory.
+    #[must_use]
+    pub fn files(&self) -> &[String] {
+        &self.files
     }
 
     /// The PKGBUILD, relative to `tools.toml`.
@@ -263,10 +328,117 @@ pub fn is_digest(word: &str) -> bool {
     word.len() == 64 && word.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
 }
 
+/// The default AUR commit message.
+pub const DEFAULT_MESSAGE: &str = "Update to {version}";
+
+/// The default environment variable holding the AUR SSH private key.
+pub const DEFAULT_KEY_ENV: &str = "AUR_SSH_KEY";
+
+/// `[release.arch.aur]`: how packages are published to the AUR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Aur {
+    key_env: String,
+    message: String,
+}
+
+impl Aur {
+    /// Reads the key from the environment variable `key_env` and commits with `message`, which
+    /// may use `{version}`, `{tag}` and `{pkg}`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::Arch`] when `key_env` is not a variable name or the message is
+    /// blank or uses another placeholder.
+    pub fn new(
+        key_env: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Result<Self, ReleaseError> {
+        let key_env = key_env.into();
+        let message = message.into();
+        if key_env.is_empty()
+            || key_env.starts_with(|c: char| c.is_ascii_digit())
+            || !key_env
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(ReleaseError::Arch(format!(
+                "`{key_env}` is not an environment variable name"
+            )));
+        }
+        if message.trim().is_empty() {
+            return Err(ReleaseError::Arch(
+                "the AUR commit message is blank".to_owned(),
+            ));
+        }
+        self_check(&message)?;
+        Ok(Self { key_env, message })
+    }
+
+    /// The environment variable that holds the private key.
+    #[must_use]
+    pub fn key_env(&self) -> &str {
+        &self.key_env
+    }
+
+    /// The commit message for `package` at `version`.
+    #[must_use]
+    pub fn message(&self, version: &str, tag: &str, package: &str) -> String {
+        let mut out = String::new();
+        let mut rest = self.message.as_str();
+        while let Some(start) = rest.find('{') {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('}') else {
+                out.push_str(&rest[start..]);
+                return out;
+            };
+            match &after[..end] {
+                "version" => out.push_str(version),
+                "tag" => out.push_str(tag),
+                "pkg" => out.push_str(package),
+                other => {
+                    out.push('{');
+                    out.push_str(other);
+                    out.push('}');
+                }
+            }
+            rest = &after[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+}
+
+impl Default for Aur {
+    fn default() -> Self {
+        Self {
+            key_env: DEFAULT_KEY_ENV.to_owned(),
+            message: DEFAULT_MESSAGE.to_owned(),
+        }
+    }
+}
+
+fn self_check(message: &str) -> Result<(), ReleaseError> {
+    let mut rest = message;
+    while let Some(start) = rest.find('{') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('}') else { break };
+        let name = &after[..end];
+        if !matches!(name, "version" | "tag" | "pkg") {
+            return Err(ReleaseError::Arch(format!(
+                "the AUR commit message uses the unknown placeholder {{{name}}}; use {{version}}, {{tag}} or {{pkg}}"
+            )));
+        }
+        rest = &after[end + 1..];
+    }
+    Ok(())
+}
+
 /// The `[release.arch]` settings: the packages that follow the release.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Arch {
     packages: Vec<Package>,
+    aur: Aur,
 }
 
 impl Arch {
@@ -289,7 +461,23 @@ impl Arch {
                 )));
             }
         }
-        Ok(Self { packages })
+        Ok(Self {
+            packages,
+            aur: Aur::default(),
+        })
+    }
+
+    /// These settings with the AUR publishing settings `aur`.
+    #[must_use]
+    pub fn with_aur(mut self, aur: Aur) -> Self {
+        self.aur = aur;
+        self
+    }
+
+    /// How packages are published to the AUR.
+    #[must_use]
+    pub const fn aur(&self) -> &Aur {
+        &self.aur
     }
 
     /// The packages, in declaration order.
@@ -400,6 +588,41 @@ mod tests {
         );
         assert!(Arch::new(vec![]).is_err());
         assert!(Arch::new(vec![package(), package()]).is_err());
+    }
+
+    #[test]
+    fn aur_names_files_and_messages_are_validated() {
+        let package = |name: Option<&str>, files: &[&str]| {
+            package().with_aur(
+                name.map(str::to_owned),
+                files.iter().map(|f| (*f).to_owned()).collect(),
+            )
+        };
+        let ok = package(Some("demo-bin"), &["demo.install", "patches/a.patch"]).unwrap();
+        assert_eq!(ok.aur(), Some("demo-bin"));
+        assert_eq!(ok.files(), ["demo.install", "patches/a.patch"]);
+        assert_eq!(package(None, &[]).unwrap().aur(), None);
+        assert!(package(None, &["x"]).is_err(), "files need a name");
+        for bad in ["", "-x", "a b", "a/b"] {
+            assert!(package(Some(bad), &[]).is_err(), "{bad}");
+        }
+        assert!(package(Some("d"), &["../x"]).is_err());
+        assert!(package(Some("d"), &["/x"]).is_err());
+        assert!(package(Some("d"), &["x", "x"]).is_err());
+    }
+
+    #[test]
+    fn the_aur_settings_default_and_fill_the_message() {
+        let aur = Aur::default();
+        assert_eq!(aur.key_env(), "AUR_SSH_KEY");
+        assert_eq!(aur.message("1.2.3", "v1.2.3", "demo"), "Update to 1.2.3");
+        let custom = Aur::new("MY_KEY", "{pkg} {tag}").unwrap();
+        assert_eq!(custom.message("1.2.3", "v1.2.3", "demo"), "demo v1.2.3");
+        assert!(Aur::new("", "m").is_err());
+        assert!(Aur::new("1A", "m").is_err());
+        assert!(Aur::new("A-B", "m").is_err());
+        assert!(Aur::new("K", " ").is_err());
+        assert!(Aur::new("K", "{nope}").is_err());
     }
 
     #[test]

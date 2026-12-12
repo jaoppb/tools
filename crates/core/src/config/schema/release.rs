@@ -4,7 +4,8 @@
 use serde::Deserialize;
 
 use crate::domain::release::arch::{
-    Arch, Kind as ArchKind, Package as ArchPackage, Source as ArchSource, Sum as ArchSum,
+    Arch, Aur as ArchAur, DEFAULT_KEY_ENV, DEFAULT_MESSAGE, Kind as ArchKind,
+    Package as ArchPackage, Source as ArchSource, Sum as ArchSum,
 };
 use crate::domain::release::bump::{
     Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
@@ -40,6 +41,21 @@ pub struct ArchConfig {
     /// `[[release.arch.packages]]`.
     #[serde(default)]
     packages: Vec<ArchPackageConfig>,
+    /// `[release.arch.aur]`, its defaults when absent.
+    #[serde(default)]
+    aur: Option<ArchAurConfig>,
+}
+
+/// `[release.arch.aur]`: how the packages are published to the AUR.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchAurConfig {
+    /// The environment variable holding the SSH private key (`AUR_SSH_KEY`).
+    #[serde(default)]
+    ssh_key_env: Option<String>,
+    /// The commit message template (`Update to {version}`).
+    #[serde(default)]
+    message: Option<String>,
 }
 
 /// `[[release.arch.packages]]`: one PKGBUILD.
@@ -54,6 +70,12 @@ pub struct ArchPackageConfig {
     /// Checksum array name to its source.
     #[serde(default)]
     sums: std::collections::BTreeMap<String, ArchSourceConfig>,
+    /// The AUR package this is published as; not published when absent.
+    #[serde(default)]
+    aur: Option<String>,
+    /// Extra files published with the PKGBUILD, relative to its directory.
+    #[serde(default)]
+    files: Vec<String>,
 }
 
 /// `kind = "release"` or `kind = "git"`.
@@ -271,10 +293,18 @@ impl TryFrom<ArchConfig> for Arch {
                         ArchSum::new(array, source)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                ArchPackage::new(package.file, kind, sums)
+                ArchPackage::new(package.file, kind, sums)?.with_aur(package.aur, package.files)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Self::new(packages)
+        let aur = match config.aur {
+            Some(aur) => ArchAur::new(
+                aur.ssh_key_env
+                    .unwrap_or_else(|| DEFAULT_KEY_ENV.to_owned()),
+                aur.message.unwrap_or_else(|| DEFAULT_MESSAGE.to_owned()),
+            )?,
+            None => ArchAur::default(),
+        };
+        Ok(Self::new(packages)?.with_aur(aur))
     }
 }
 
@@ -631,6 +661,26 @@ mod arch_tests {
     }
 
     #[test]
+    fn aur_keys_load_with_their_defaults() {
+        let release = release(
+            "[[arch.packages]]\nfile = \"a/PKGBUILD\"\naur = \"demo\"\nfiles = [\"demo.install\"]\n[arch.aur]\nssh_key_env = \"K\"\nmessage = \"{pkg} {version}\"\n[[arch.packages]]\nfile = \"b/PKGBUILD\"\n",
+        )
+        .unwrap();
+        let arch = release.arch().unwrap();
+        assert_eq!(arch.packages()[0].aur(), Some("demo"));
+        assert_eq!(arch.packages()[0].files(), ["demo.install"]);
+        assert_eq!(arch.packages()[1].aur(), None);
+        assert_eq!(arch.aur().key_env(), "K");
+        let plain = release_default();
+        assert_eq!(plain.key_env(), "AUR_SSH_KEY");
+    }
+
+    fn release_default() -> ArchAur {
+        let release = release("[[arch.packages]]\nfile = \"a/PKGBUILD\"\n").unwrap();
+        release.arch().unwrap().aur().clone()
+    }
+
+    #[test]
     fn invalid_arch_tables_are_refused() {
         for text in [
             "[arch]\n",
@@ -638,6 +688,10 @@ mod arch_tests {
             "[[arch.packages]]\nfile = \"a\"\nsums = { sha256sums = { url = \"u\", checksum_url = \"c\" } }\n",
             "[[arch.packages]]\nfile = \"a\"\nkind = \"git\"\nsums = { sha256sums = { url = \"u\" } }\n",
             "[[arch.packages]]\nfile = \"/etc/x\"\n",
+            "[[arch.packages]]\nfile = \"a\"\nfiles = [\"x\"]\n",
+            "[[arch.packages]]\nfile = \"a\"\naur = \"a b\"\n",
+            "[[arch.packages]]\nfile = \"a\"\n[arch.aur]\nmessage = \"{x}\"\n",
+            "[[arch.packages]]\nfile = \"a\"\n[arch.aur]\nssh_key_env = \"A-B\"\n",
         ] {
             assert!(release(text).is_err(), "{text}");
         }
