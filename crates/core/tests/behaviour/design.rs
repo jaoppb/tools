@@ -414,3 +414,44 @@ fn a_design_table_needs_tokens_and_themes_and_no_builtin_group() {
     );
     assert!(load("[design]\ntokens = \"t.json\"\nthemes = [\"a\"]\n").is_ok());
 }
+
+const ICED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/design/iced");
+
+#[test]
+fn the_iced_fixture_is_clean_and_its_tokens_need_no_platform_mapping() {
+    assert_eq!(Copy::of(ICED, "iced").findings(), vec![]);
+}
+
+#[test]
+fn a_platform_with_only_rust_files_is_checked_by_its_lint_adapter_not_by_a_mapping() {
+    // The same tokens under a platform that has css_files must map every token.
+    let copy = Copy::of(ICED, "iced-css").without_copies();
+    copy.replace(
+        "tools.toml",
+        "[design.platforms.iced]\nrust_files = [\"ui\"]",
+        "[design.platforms.iced]\nrust_files = [\"ui\"]\ncss_files = []\n\n[design.platforms.web]\ncss_files = [\"ui/theme.rs\"]",
+    );
+    assert_eq!(copy.ids(), vec!["design/platform-status"]);
+}
+
+#[test]
+fn a_missing_rust_file_of_a_platform_is_reported() {
+    let copy = Copy::of(ICED, "iced-missing").without_copies();
+    copy.replace(
+        "tools.toml",
+        "rust_files = [\"ui\"]",
+        "rust_files = [\"src\"]",
+    );
+    assert_eq!(copy.ids(), vec!["design/file-missing"]);
+}
+
+#[test]
+fn the_iced_catalogue_is_the_current_one() {
+    let copy = Copy::of(ICED, "iced-rules");
+    let json = design::rules_json(&copy.0, &copy.design());
+    assert_eq!(
+        json,
+        fs::read_to_string(copy.path("rules.json")).expect("read"),
+        "regenerate with `tools design rules --config crates/core/tests/fixtures/design/iced/tools.toml > crates/core/tests/fixtures/design/iced/rules.json`"
+    );
+}

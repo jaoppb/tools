@@ -105,6 +105,8 @@ enum GroupKindConfig {
 struct PlatformConfig {
     #[serde(default)]
     css_files: Vec<String>,
+    #[serde(default)]
+    rust_files: Vec<String>,
 }
 
 /// `[design.lint]`.
@@ -243,6 +245,7 @@ impl TryFrom<DesignConfig> for Design {
                         name,
                         Platform {
                             css_files: platform.css_files,
+                            rust_files: platform.rust_files,
                         },
                     )
                 })

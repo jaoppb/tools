@@ -1,0 +1,51 @@
+error: design/no-raw-color: the color #010203 is not a design token value
+  --> $DIR/raw_color.rs:10:13
+   |
+LL |     let _ = Color::from_rgb8(1, 2, 3);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+   = note: `#[deny(design_iced_error)]` on by default
+
+error: design/no-raw-color: the color #ff000080 is not a design token value
+  --> $DIR/raw_color.rs:11:13
+   |
+LL |     let _ = Color::from_rgba(1.0, 0.0, 0.0, 0.5);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+
+error: design/no-raw-color: the color #008000 is not a design token value
+  --> $DIR/raw_color.rs:12:13
+   |
+LL |     let _ = Color { r: 0.0, g: 0.5, b: 0.0, a: 1.0 };
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+
+error: design/no-raw-color: the color #336699 is not a design token value
+  --> $DIR/raw_color.rs:13:13
+   |
+LL |     let _ = iced::color!(0x336699);
+   |             ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+
+error: design/no-raw-color: a computed color is not a design token value
+  --> $DIR/raw_color.rs:15:13
+   |
+LL |     let _ = Color::from_rgb(channel(), 0.0, 0.0);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+
+error: design/no-raw-color: the color #000000 is not a design token value
+  --> $DIR/raw_color.rs:16:13
+   |
+LL |     let _ = Color::BLACK;
+   |             ^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+
+error: aborting due to 6 previous errors
+

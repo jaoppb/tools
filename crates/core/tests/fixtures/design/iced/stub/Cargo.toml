@@ -1,0 +1,8 @@
+[package]
+name = "iced"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The shape of the iced API the design lints look at, so the lint tests do not compile iced"
+
+[workspace]

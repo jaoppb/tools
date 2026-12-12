@@ -105,6 +105,11 @@ fn load(root: &Path, design: &Design) -> Sources {
             }
         }
         sources.css.insert(platform.clone(), files);
+        for rust in &settings.rust_files {
+            if !root.join(rust).exists() {
+                sources.missing.push(rust.clone());
+            }
+        }
     }
     sources.rules_expected = rules_json(root, design);
     sources.rules_copies = design

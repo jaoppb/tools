@@ -1,0 +1,28 @@
+error: design/no-inline-text-style: the text size 12 is a literal
+  --> $DIR/body_font.rs:4:13
+   |
+LL |     let _ = text("a").size(12);
+   |             ^^^^^^^^^^^^^^^^^^
+   |
+   = help: take the size from the typography layer
+   = note: `#[deny(design_iced_error)]` on by default
+
+warning: design/min-body-font-size: the text size 12 is below the minimum of 14
+  --> $DIR/body_font.rs:4:13
+   |
+LL |     let _ = text("a").size(12);
+   |             ^^^^^^^^^^^^^^^^^^
+   |
+   = help: use at least 14
+   = note: `#[warn(design_iced_warning)]` on by default
+
+error: design/no-inline-text-style: the text size 14 is a literal
+  --> $DIR/body_font.rs:5:13
+   |
+LL |     let _ = text("a").size(14);
+   |             ^^^^^^^^^^^^^^^^^^
+   |
+   = help: take the size from the typography layer
+
+error: aborting due to 2 previous errors; 1 warning emitted
+

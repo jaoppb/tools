@@ -90,6 +90,17 @@ pub struct ExtraGroup {
 pub struct Platform {
     /// CSS files whose color literals the quoted `code` values must appear in.
     pub css_files: Vec<String>,
+    /// Rust files or directories a lint adapter (such as the iced one) checks; they must exist.
+    pub rust_files: Vec<String>,
+}
+
+impl Platform {
+    /// A platform that declares only `rust_files` is checked by a lint adapter and nothing else:
+    /// its tokens need no mapping status.
+    #[must_use]
+    pub fn lint_only(&self) -> bool {
+        self.css_files.is_empty() && !self.rust_files.is_empty()
+    }
 }
 
 /// The parameters of the lint rules.

@@ -1,0 +1,44 @@
+warning: design/no-pure-surface: a pure black or white surface
+  --> $DIR/pure_surface.rs:4:56
+   |
+LL |     let _ = Style { background: Some(Background::Color(Color::WHITE)) };
+   |                                                        ^^^^^^^^^^^^
+   |
+   = help: tint the surface with a background token instead
+   = note: `#[warn(design_iced_warning)]` on by default
+
+warning: design/no-pure-surface: a pure black or white surface
+  --> $DIR/pure_surface.rs:5:38
+   |
+LL |     let _ = Style { background: Some(Color::from_rgb8(0, 0, 0).into()) };
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: tint the surface with a background token instead
+
+error: design/no-raw-color: the color #000000 is not a design token value
+  --> $DIR/pure_surface.rs:5:38
+   |
+LL |     let _ = Style { background: Some(Color::from_rgb8(0, 0, 0).into()) };
+   |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+   = note: `#[deny(design_iced_error)]` on by default
+
+warning: design/no-pure-surface: a pure black or white surface
+  --> $DIR/pure_surface.rs:6:30
+   |
+LL |     let _ = Background::from(Color::BLACK);
+   |                              ^^^^^^^^^^^^
+   |
+   = help: tint the surface with a background token instead
+
+error: design/no-raw-color: the color #000000 is not a design token value
+  --> $DIR/pure_surface.rs:6:30
+   |
+LL |     let _ = Background::from(Color::BLACK);
+   |                              ^^^^^^^^^^^^
+   |
+   = help: use a color from the theme layer instead of a literal
+
+error: aborting due to 2 previous errors; 3 warnings emitted
+
