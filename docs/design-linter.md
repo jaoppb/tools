@@ -2,7 +2,7 @@
 
 `tools design` checks that a project's design tokens, the documents that describe them and the
 per-screen "surface" files agree with each other, and prints the rule catalogue that the lint
-adapters (the web ESLint/Stylelint plugins, the viewer) build on. It is generic: nothing about one
+adapters (the web ESLint/Stylelint plugins, the iced lints) build on. It is generic: nothing about one
 product lives in the Rust code, everything comes from `[design]` in `tools.toml` and from the token
 file.
 
@@ -12,6 +12,7 @@ file.
 - [`tools design rules`](#tools-design-rules)
 - [`tools design migrate`](#tools-design-migrate)
 - [The web adapter](#the-web-adapter)
+- [The iced adapter](#the-iced-adapter)
 - [Fixtures](#fixtures)
 
 The command is the `design` cargo feature (on by default; `cargo build -p tools --no-default-features
@@ -95,6 +96,9 @@ required = ["size/rail"]               # tokens the group must have
 
 [design.platforms.web]
 css_files = ["src/styles/tokens.css"]  # the quoted `code` values must appear here
+
+[design.platforms.iced]                # a platform with only rust_files is lint-only (see "The iced adapter")
+rust_files = ["src"]                   # must exist; its tokens need no mapping status
 
 [design.lint]                          # parameters of the lint rules (see `rules`)
 tap_target_min = 44
@@ -257,6 +261,81 @@ network; `just check` runs it).
 `tools design check` validates CSS custom properties against the token file; the adapter covers how
 code uses them.
 
+## The iced adapter
+
+`packages/design-lints-iced/` is a [Dylint](https://github.com/trailofbits/dylint) library, `design_iced`,
+that checks Rust code using [iced](https://iced.rs) against the same catalogue and with the same rule
+ids as the web adapter, so a project gets the same findings whichever toolkit it uses. Like the web
+plugins it reads the checked-in `rules.json`, never the `tools` binary, and the severities and
+parameters come from the catalogue, so `tools.toml` stays the one place that configures them. It runs
+inside the compiler, so rust-analyzer and `cargo dylint` show the findings with `file:line` and a fix
+hint, and types are resolved: a local `fn button` is not iced's `button`.
+
+Dylint links lints against the compiler's own crates, so the library needs a nightly toolchain,
+pinned with its Dylint version. It is outside the `tools` cargo workspace; the project that is linted
+keeps its own toolchain.
+
+Setup in a consumer project:
+
+1. Declare the platform and keep the catalogue current:
+
+   ```toml
+   [design.platforms.iced]
+   rust_files = ["src"]
+
+   [design.adapters]
+   rules_copies = ["design/rules.json"]
+   ```
+
+   ```sh
+   tools design rules --format json > design/rules.json
+   ```
+
+   A platform that declares only `rust_files` is lint-only: `tools design check` verifies that the
+   paths exist and does not ask its tokens for a mapping `status`. Mapping tokens to Rust theme
+   constants is not checked yet.
+
+2. Install Dylint (`cargo install cargo-dylint dylint-link`) and point the project at the library in
+   `Cargo.toml`:
+
+   ```toml
+   [workspace.metadata.dylint]
+   libraries = [{ git = "https://github.com/jaoppb/tools", tag = "<tag>", pattern = "packages/design-lints-iced" }]
+   ```
+
+3. Name the catalogue in `dylint.toml` (this is the default):
+
+   ```toml
+   [design_iced]
+   rules = "design/rules.json"   # relative to the project root
+   # root = "."                  # the root the catalogue's paths are relative to; by default the
+   #                             # nearest directory above the crate that holds the catalogue
+   ```
+
+4. Run `cargo dylint --all` (or see the findings in the editor).
+
+A catalogue that is missing, or whose `version` the library does not know, stops the build with a
+message naming `tools design rules`; it is never a silent pass.
+
+| Rule | What it flags |
+|------|---------------|
+| `design/no-raw-color` | `Color::from_rgb`, `from_rgba`, `from_rgb8`, `from_rgba8`, `from_linear_rgba`, `Color { .. }` literals, `color!` and `Color::BLACK`/`WHITE`, unless the value is a token value or the file is under `theme_layer`; a computed color is flagged because it cannot be proven a token |
+| `design/no-inline-text-style` | `.size(literal)` on an iced widget, `Font { .. }` and `Font::with_name`, outside `typography_layer` |
+| `design/tap-target-min` | a `button` or `mouse_area` with a literal `width` or `height` (also `Length::Fixed(..)`) below `min` |
+| `design/atoms-location` | a raw `button`, `text_input`, `pick_list`, `checkbox`, `toggler`, `slider`, `vertical_slider`, `radio` or `text_editor` (or `Type::new`) outside `atoms_dir` |
+| `design/no-pure-surface` (preset) | a pure `#000`/`#fff` given as a `Background`, `.background(..)` or `background:` field, outside `theme_layer` |
+| `design/min-body-font-size` (preset) | a literal text size below `min` |
+
+`design/missing-semantics` (iced has no accessibility tree to check yet) and the anti-patterns
+`no-gradient-text`, `no-side-stripe-border` and `no-bounce-easing` (CSS concepts) have no iced
+counterpart and are not checked. Findings are emitted by two lints, `design_iced_error` and
+`design_iced_warning`, according to the severity the catalogue gives each rule; the rule id starts the
+message.
+
+`just design-iced-test` runs the library's tests (UI tests over `crates/core/tests/fixtures/design/iced/ui`
+against a stub of the iced API, so iced itself is not compiled); `just check` runs it. It builds
+Dylint's driver for the pinned nightly on the first run, which needs the network.
+
 ## Fixtures
 
 - `crates/core/tests/fixtures/design/gatuno/` is a snapshot of gatuno-manga/app's
@@ -266,3 +345,5 @@ code uses them.
   Python script.
 - `crates/core/tests/fixtures/design/web/` is a minimal web project with CSS custom properties, a
   quoted `code` value and a checked-in `rules.json`. The lint adapters build on both.
+- `crates/core/tests/fixtures/design/iced/` is a minimal iced project: its catalogue, a stub of the
+  iced API (`stub/`) and one file per rule under `ui/` with the findings it must produce (`.stderr`).

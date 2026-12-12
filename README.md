@@ -369,7 +369,7 @@ Shape rules skip `#[cfg(test)]` modules and files outside `production`. Layering
 
 ### Prerequisites
 
-- **[Nix](https://nixos.org/)** with flakes enabled (required): the [`flake.nix`](flake.nix) devShell provides the Rust toolchain, `just`, Lefthook and the GitHub CLI (`gh`) at the versions pinned by `flake.lock`, the same ones CI uses. Every `just` recipe fails outside it; only `just --list` works anywhere.
+- **[Nix](https://nixos.org/)** with flakes enabled (required): the [`flake.nix`](flake.nix) devShell provides the Rust toolchain (a pinned nightly, which the iced design lints need), `just`, Lefthook and the GitHub CLI (`gh`) at the versions pinned by `flake.lock`, the same ones CI uses. Every `just` recipe fails outside it; only `just --list` works anywhere.
 - *(Optional)* **[direnv](https://direnv.net/)**: enters the devShell automatically through [`.envrc`](.envrc) (`direnv allow`).
 
 ### Local Environment Setup
