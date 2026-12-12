@@ -1,0 +1,128 @@
+//! The design linter's rules: the `[design]` settings, the token model, the checks over the
+//! files they name, and the rule catalogue the lint adapters consume.
+//!
+//! This layer imports only `std`: it never reads a file and never sees JSON or TOML. The adapters
+//! in [`crate::adapters::design`] read the files and build the [`Sources`] a check runs over.
+
+mod check;
+mod finding;
+mod rules;
+mod token;
+
+use std::collections::BTreeMap;
+
+pub use check::{Sources, check, is_hex};
+pub use finding::{Finding, Severity};
+pub use rules::{ATOMS_LOCATION, NO_RAW_COLOR, TAP_TARGET_MIN};
+pub use rules::{Catalogue, Param, Rule, catalogue};
+pub use token::{Group, Mapping, Token, TokenSet, Value};
+
+/// The `[design]` settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Design {
+    /// The token file, relative to `tools.toml`.
+    pub tokens: String,
+    /// The themes every color token has a value for.
+    pub themes: Vec<String>,
+    /// Documents that must mention every token and every gap.
+    pub docs: Vec<String>,
+    /// The product context file that must exist.
+    pub product: Option<String>,
+    /// The surface files, when checked.
+    pub surfaces: Option<Surfaces>,
+    /// Token groups beyond the built-in `color`, `typography`, `radius`, `spacing` and `effects`.
+    pub groups: Vec<ExtraGroup>,
+    /// The platforms tokens map onto, by name.
+    pub platforms: BTreeMap<String, Platform>,
+    /// Whether a token's design name must equal its key.
+    pub name_matches_key: bool,
+    /// Whether the token file must list at least one gap.
+    pub require_gaps: bool,
+    /// The parameters of the lint rules the adapters run.
+    pub lint: Lint,
+    /// Checked-in copies of `tools design rules --format json` that must stay current.
+    pub rules_copies: Vec<String>,
+    /// Severity overrides of the `design check` findings, by finding id.
+    pub severities: BTreeMap<String, Severity>,
+}
+
+/// `[design.surfaces]`: one file per screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Surfaces {
+    /// The directory of the surface files, relative to `tools.toml`.
+    pub dir: String,
+    /// The surfaces that must exist, by file stem; any other file is unexpected.
+    pub required: Vec<String>,
+    /// The `## ` sections every surface has.
+    pub sections: Vec<String>,
+    /// The section whose `- `token`` lines must name known tokens.
+    pub tokens_section: String,
+    /// What that section says instead of listing tokens when the surface is not designed.
+    pub not_designed: String,
+}
+
+/// What a token group holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupKind {
+    /// A hex color per mode.
+    Color,
+    /// A positive number.
+    Number,
+}
+
+/// A configured token group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraGroup {
+    /// The key of the group in the token file.
+    pub name: String,
+    /// What its tokens hold.
+    pub kind: GroupKind,
+    /// The modes a color token has a value for; the themes when empty.
+    pub modes: Vec<String>,
+    /// The design collection its tokens belong to, when checked.
+    pub collection: Option<String>,
+    /// Token keys the group must have.
+    pub required: Vec<String>,
+}
+
+/// A platform tokens map onto.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Platform {
+    /// CSS files whose color literals the quoted `code` values must appear in.
+    pub css_files: Vec<String>,
+}
+
+/// The parameters of the lint rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lint {
+    /// The smallest tap target, in logical pixels.
+    pub tap_target_min: u32,
+    /// Where atomic components live.
+    pub atoms_dir: Option<String>,
+    /// Paths where raw colors are allowed, because they define the theme.
+    pub theme_layer: Vec<String>,
+    /// Severity overrides of the lint rules, by rule id.
+    pub severities: BTreeMap<String, Severity>,
+}
+
+impl Default for Lint {
+    fn default() -> Self {
+        Self {
+            tap_target_min: 44,
+            atoms_dir: None,
+            theme_layer: Vec::new(),
+            severities: BTreeMap::new(),
+        }
+    }
+}
+
+/// Why a `[design]` setting is invalid.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DesignError {
+    /// A required list or path is empty.
+    #[error("`{0}` must not be empty")]
+    Empty(&'static str),
+    /// `[design.groups]` redeclares a built-in group.
+    #[error("`{0}` is a built-in group; declare only extra groups under [design.groups]")]
+    BuiltinGroup(String),
+}

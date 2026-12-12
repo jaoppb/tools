@@ -105,3 +105,17 @@ files = ["crates/core/src/domain/release/**"]
 deny = ["serde::**", "serde_json::**", "toml::**", "toml_edit::**"]
 message = "the release domain must not know the shape of tools.toml or of manifest files; those live in config/schema and adapters/manifest"
 severity = "error"
+
+[[restrict-use]]
+name = "design-isolation"
+files = ["crates/cli/src/design/**", "crates/cli/tests/design.rs"]
+deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "crate::release::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**", "tools::release::**"]
+message = "the design group must not depend on the other groups"
+severity = "error"
+
+[[restrict-use]]
+name = "design-domain-is-serde-free"
+files = ["crates/core/src/domain/design/**"]
+deny = ["serde::**", "serde_json::**", "toml::**"]
+message = "the design domain must not know the shape of tools.toml or of the token file; those live in config/schema and adapters/design"
+severity = "error"

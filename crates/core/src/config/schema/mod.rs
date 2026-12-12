@@ -1,5 +1,5 @@
-//! The `tools.toml` schema of repository settings, labels, milestones, the Project, `[actions]`
-//! and `[release]`.
+//! The `tools.toml` schema of repository settings, labels, milestones, the Project, `[actions]`,
+//! `[release]` and `[design]`.
 //!
 //! These types own every serde attribute of that part of the file (strict tables, defaults,
 //! aliases, spelling of the enums). The domain types in [`crate::domain::repo`] know nothing about
@@ -7,6 +7,7 @@
 //! `Config::spec_for`, `Config::actions` and `Config::release` are the only callers.
 
 mod actions;
+mod design;
 mod labels;
 mod milestones;
 mod project;
@@ -15,6 +16,7 @@ mod rulesets;
 mod settings;
 
 pub use actions::ActionsConfig;
+pub use design::DesignConfig;
 pub use labels::{LabelsConfig, LabelsOverlayConfig};
 pub use milestones::{MilestonesConfig, MilestonesOverlayConfig};
 pub use project::ProjectConfig;

@@ -1,0 +1,380 @@
+//! `tools design check` over the vendored Gatuno snapshot (the parity oracle: the findings of
+//! `check_design_tokens.py`) and over a minimal web project.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tools_core::adapters::design::{self, migrate, report};
+use tools_core::config::load_from_str;
+use tools_core::domain::design::{Design, Finding, Severity};
+
+const GATUNO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/design/gatuno");
+
+/// A copy of a fixture directory that the test may mutate.
+struct Copy(PathBuf);
+
+impl Copy {
+    fn of(source: &str, name: &str) -> Self {
+        let target =
+            std::env::temp_dir().join(format!("tools-design-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&target);
+        copy_dir(Path::new(source), &target);
+        Self(target)
+    }
+
+    /// Stops comparing adapter copies, so a test that changes a token sees only its own finding.
+    fn without_copies(self) -> Self {
+        self.replace(
+            "tools.toml",
+            "rules_copies = [\"rules.json\"]",
+            "rules_copies = []",
+        );
+        self
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        self.0.join(relative)
+    }
+
+    fn replace(&self, relative: &str, from: &str, to: &str) {
+        let text = fs::read_to_string(self.path(relative)).expect("read");
+        assert!(text.contains(from), "{relative} lacks {from:?}");
+        fs::write(self.path(relative), text.replacen(from, to, 1)).expect("write");
+    }
+
+    fn design(&self) -> Design {
+        let text = fs::read_to_string(self.path("tools.toml")).expect("tools.toml");
+        load_from_str(&text)
+            .expect("loads")
+            .design()
+            .expect("valid")
+            .expect("has [design]")
+    }
+
+    fn findings(&self) -> Vec<Finding> {
+        design::check(&self.0, &self.design()).findings
+    }
+
+    fn ids(&self) -> Vec<&'static str> {
+        let mut ids: Vec<&str> = self.findings().iter().map(|finding| finding.id).collect();
+        ids.dedup();
+        ids
+    }
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("mkdir");
+    for entry in fs::read_dir(from).expect("read dir").flatten() {
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).expect("copy");
+        }
+    }
+}
+
+#[test]
+fn the_pristine_gatuno_snapshot_has_no_finding() {
+    let copy = Copy::of(GATUNO, "pristine");
+    assert_eq!(copy.findings(), vec![]);
+}
+
+#[test]
+fn migrating_the_legacy_file_gives_the_checked_in_tokens() {
+    let legacy = fs::read_to_string(format!("{GATUNO}/design.legacy.json")).expect("legacy");
+    let tokens = fs::read_to_string(format!("{GATUNO}/tokens.json")).expect("tokens");
+    assert_eq!(migrate::migrate(&legacy).expect("migrates").tokens, tokens);
+}
+
+#[test]
+fn a_color_that_is_not_hex_names_its_token_theme_and_line() {
+    let copy = Copy::of(GATUNO, "bad-hex");
+    copy.replace("tokens.json", "\"Dark\": \"#000212\"", "\"Dark\": \"red\"");
+    let findings = copy.findings();
+    let finding = findings.first().expect("a finding");
+    assert_eq!(finding.id, "design/token-color-value");
+    assert!(finding.message.contains("color/app-background"));
+    assert!(finding.message.contains("Dark"));
+    assert_eq!(finding.file, "tokens.json");
+    assert!(finding.line > 1);
+}
+
+#[test]
+fn a_design_name_that_differs_from_the_key_is_an_error() {
+    let copy = Copy::of(GATUNO, "name");
+    copy.replace(
+        "tokens.json",
+        "\"name\": \"color/app-background\"",
+        "\"name\": \"color/bg\"",
+    );
+    assert_eq!(copy.ids(), vec!["design/token-name-mismatch"]);
+}
+
+#[test]
+fn the_name_rule_can_be_turned_off() {
+    let copy = Copy::of(GATUNO, "name-off");
+    copy.replace(
+        "tokens.json",
+        "\"name\": \"color/app-background\"",
+        "\"name\": \"color/bg\"",
+    );
+    copy.replace(
+        "tools.toml",
+        "[design]\n",
+        "[design]\nname_matches_key = false\n",
+    );
+    assert_eq!(copy.findings(), vec![]);
+}
+
+#[test]
+fn a_text_style_without_a_field_is_an_error() {
+    let copy = Copy::of(GATUNO, "typography");
+    copy.replace("tokens.json", "\"fontSize\": 48,", "");
+    assert_eq!(copy.ids(), vec!["design/token-typography-field"]);
+}
+
+#[test]
+fn a_mapping_needs_a_known_status_and_a_target_unless_missing() {
+    let copy = Copy::of(GATUNO, "mapping");
+    copy.replace(
+        "tokens.json",
+        "\"status\": \"match\"",
+        "\"status\": \"bogus\"",
+    );
+    assert_eq!(copy.ids(), vec!["design/platform-status"]);
+    let copy = Copy::of(GATUNO, "target");
+    copy.replace(
+        "tokens.json",
+        "\"target\": \"--app-background-color\"",
+        "\"x\": 1",
+    );
+    assert_eq!(copy.ids(), vec!["design/platform-target-missing"]);
+}
+
+#[test]
+fn a_size_must_be_a_positive_number_in_its_collection_and_the_required_ones_exist() {
+    let copy = Copy::of(GATUNO, "sizes");
+    copy.replace(
+        "tokens.json",
+        "\"$value\": \"80px\"",
+        "\"$value\": \"-1px\"",
+    );
+    assert_eq!(copy.ids(), vec!["design/token-number-value"]);
+    let copy = Copy::of(GATUNO, "collection");
+    copy.replace(
+        "tokens.json",
+        "\"collection\": \"Gatuno / Tamanhos\"",
+        "\"collection\": \"Other\"",
+    );
+    assert_eq!(copy.ids(), vec!["design/token-collection-mismatch"]);
+    let copy = Copy::of(GATUNO, "required");
+    copy.replace("tools.toml", "\"size/rail\"", "\"size/rail\", \"size/new\"");
+    assert_eq!(copy.ids(), vec!["design/token-required-missing"]);
+}
+
+#[test]
+fn an_empty_gap_list_is_an_error_unless_waived() {
+    let copy = Copy::of(GATUNO, "gaps");
+    let text = fs::read_to_string(copy.path("tokens.json")).expect("read");
+    let start = text.find("\"gaps\": [").expect("gaps") + "\"gaps\": ".len();
+    let end = text.find("\n      ]").expect("end") + "\n      ]".len();
+    fs::write(
+        copy.path("tokens.json"),
+        format!("{}[]{}", &text[..start], &text[end..]),
+    )
+    .expect("write");
+    let ids = copy.ids();
+    assert_eq!(ids[0], "design/gaps-empty");
+    copy.replace(
+        "tools.toml",
+        "[design]\n",
+        "[design]\nrequire_gaps = false\n",
+    );
+    assert!(!copy.ids().contains(&"design/gaps-empty"));
+}
+
+#[test]
+fn the_docs_must_mention_every_token_gap_and_color_value() {
+    let copy = Copy::of(GATUNO, "docs-token");
+    let text = fs::read_to_string(copy.path("DESIGN.md")).expect("read");
+    fs::write(
+        copy.path("DESIGN.md"),
+        text.replace("`color/primary`", "color/primary"),
+    )
+    .expect("write");
+    assert!(copy.ids().contains(&"design/docs-token-missing"));
+    let copy = Copy::of(GATUNO, "docs-gap");
+    copy.replace("DESIGN.md", "**figma-contrast**", "figma-contrast");
+    assert_eq!(copy.ids(), vec!["design/docs-gap-missing"]);
+    let copy = Copy::of(GATUNO, "docs-color");
+    let text = fs::read_to_string(copy.path("DESIGN.md")).expect("read");
+    fs::write(copy.path("DESIGN.md"), text.replace("#282a36", "#282a37")).expect("write");
+    assert!(copy.ids().contains(&"design/docs-color-missing"));
+}
+
+#[test]
+fn the_product_file_must_exist_and_a_missing_file_stops_the_run() {
+    let copy = Copy::of(GATUNO, "product");
+    fs::remove_file(copy.path("PRODUCT.md")).expect("remove");
+    let findings = copy.findings();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].id, "design/file-missing");
+    assert!(findings[0].message.contains("PRODUCT.md"));
+}
+
+#[test]
+fn surfaces_need_their_file_sections_known_tokens_and_no_strangers() {
+    let copy = Copy::of(GATUNO, "surface-file");
+    fs::remove_file(copy.path("surfaces/home.md")).expect("remove");
+    assert_eq!(copy.ids(), vec!["design/surface-missing"]);
+    let copy = Copy::of(GATUNO, "surface-section");
+    copy.replace("surfaces/home.md", "## Gaps", "## Other");
+    assert_eq!(copy.ids(), vec!["design/surface-section-missing"]);
+    let copy = Copy::of(GATUNO, "surface-token");
+    let text = fs::read_to_string(copy.path("surfaces/home.md")).expect("read");
+    let heading = text.find("## Tokens used").expect("section");
+    let line = text[..heading].matches('\n').count() + 2;
+    copy.replace(
+        "surfaces/home.md",
+        "## Tokens used\n",
+        "## Tokens used\n- `color/nope`\n",
+    );
+    let findings = copy.findings();
+    assert_eq!(findings[0].id, "design/surface-unknown-token");
+    assert_eq!(findings[0].file, "surfaces/home.md");
+    assert_eq!(findings[0].line, line);
+    let copy = Copy::of(GATUNO, "surface-extra");
+    fs::write(copy.path("surfaces/extra.md"), "x").expect("write");
+    assert_eq!(copy.ids(), vec!["design/surface-unexpected"]);
+}
+
+#[test]
+fn a_surface_that_lists_no_token_must_say_it_is_not_designed() {
+    let copy = Copy::of(GATUNO, "surface-empty");
+    let text = fs::read_to_string(copy.path("surfaces/home.md")).expect("read");
+    let start = text.find("## Tokens used").expect("section");
+    let end = start + text[start..].find("\n## ").expect("next");
+    fs::write(
+        copy.path("surfaces/home.md"),
+        format!("{}## Tokens used\nnothing{}", &text[..start], &text[end..]),
+    )
+    .expect("write");
+    assert_eq!(copy.ids(), vec!["design/surface-no-tokens"]);
+}
+
+#[test]
+fn a_severity_override_turns_an_error_into_a_warning() {
+    let copy = Copy::of(GATUNO, "severity");
+    copy.replace("DESIGN.md", "**figma-contrast**", "figma-contrast");
+    copy.replace(
+        "tools.toml",
+        "[design.platforms.web]",
+        "[design.severity]\n\"design/docs-gap-missing\" = \"warning\"\n\n[design.platforms.web]",
+    );
+    let findings = copy.findings();
+    assert_eq!(findings[0].severity, Severity::Warning);
+    assert_eq!(report::errors(&findings), 0);
+}
+
+const WEB: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/design/web");
+
+#[test]
+fn the_minimal_web_fixture_is_clean() {
+    assert_eq!(Copy::of(WEB, "web").findings(), vec![]);
+}
+
+#[test]
+fn a_quoted_code_value_must_exist_in_the_css_and_differ_from_the_design() {
+    let copy = Copy::of(WEB, "web-code").without_copies();
+    copy.replace("src/tokens.css", "#c25400", "#c25401");
+    assert_eq!(copy.ids(), vec!["design/platform-code-unknown"]);
+    let copy = Copy::of(WEB, "web-equal").without_copies();
+    copy.replace(
+        "tokens.json",
+        "\"Light\": \"#c25400\"",
+        "\"Light\": \"#b65400\"",
+    );
+    copy.replace("src/tokens.css", "#c25400", "#b65400");
+    assert_eq!(copy.ids(), vec!["design/platform-code-equal"]);
+    let copy = Copy::of(WEB, "web-bad").without_copies();
+    copy.replace(
+        "tokens.json",
+        "\"Light\": \"#c25400\"",
+        "\"Light\": \"orange\"",
+    );
+    assert_eq!(copy.ids(), vec!["design/platform-code-hex"]);
+}
+
+#[test]
+fn the_rules_catalogue_carries_the_parameters_and_the_allowed_colors() {
+    let copy = Copy::of(WEB, "web-rules");
+    let json: serde_json::Value =
+        serde_json::from_str(&design::rules_json(&copy.0, &copy.design())).expect("json");
+    assert_eq!(json["version"], 1);
+    let rules = json["rules"].as_array().expect("rules");
+    let ids: Vec<&str> = rules
+        .iter()
+        .filter_map(|rule| rule["id"].as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "design/no-raw-color",
+            "design/tap-target-min",
+            "design/atoms-location"
+        ]
+    );
+    assert_eq!(rules[1]["params"]["min"], 48);
+    assert_eq!(rules[0]["params"]["allowed_colors"][0], "#0a0a0a");
+    assert_eq!(rules[2]["severity"], "warning");
+}
+
+#[test]
+fn a_stale_or_missing_adapter_copy_of_the_catalogue_is_an_error() {
+    let copy = Copy::of(WEB, "web-stale");
+    let current = design::rules_json(&copy.0, &copy.design());
+    fs::write(copy.path("rules.json"), &current).expect("write");
+    assert_eq!(copy.findings(), vec![]);
+    fs::write(copy.path("rules.json"), current.replace("48", "44")).expect("write");
+    let findings = copy.findings();
+    assert_eq!(findings[0].id, "design/rules-copy-stale");
+    assert!(
+        findings[0]
+            .hint
+            .contains("tools design rules --format json > rules.json")
+    );
+    fs::remove_file(copy.path("rules.json")).expect("remove");
+    assert!(copy.findings()[0].message.contains("does not exist"));
+}
+
+#[test]
+fn an_unreadable_token_file_is_reported_with_its_path() {
+    let copy = Copy::of(WEB, "web-broken");
+    fs::write(copy.path("tokens.json"), "{").expect("write");
+    let findings = copy.findings();
+    assert_eq!(findings[0].id, "design/tokens-unreadable");
+    assert_eq!(findings[0].file, "tokens.json");
+}
+
+#[test]
+fn a_design_table_needs_tokens_and_themes_and_no_builtin_group() {
+    let load = |design: &str| {
+        let text = format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n{design}");
+        load_from_str(&text)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    };
+    assert!(load("[design]\ntokens = \"t.json\"\nthemes = []\n").is_err());
+    assert!(
+        load("[design]\ntokens = \"t.json\"\nthemes = [\"a\"]\n[design.groups.color]\nkind = \"color\"\n")
+            .is_err()
+    );
+    assert!(load("[design]\ntokens = \"t.json\"\nthemes = [\"a\"]\n").is_ok());
+}
