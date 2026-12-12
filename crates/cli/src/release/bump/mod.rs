@@ -22,6 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tools_core::adapters::git::worktree::Worktree;
 use tools_core::adapters::github::runner::GhRunner;
+use tools_core::adapters::manifest::pins::{rewrite_pins, workspace_members};
 use tools_core::adapters::manifest::{read_version, write_version};
 use tools_core::adapters::shell;
 use tools_core::domain::release::Release;
@@ -264,6 +265,11 @@ impl<'a> Plan<'a> {
         let written = write_version(source, &self.manifest, self.values.version.as_str())
             .map_err(|error| error.to_string())?;
         write(&self.root.join(source.file()), &written)?;
+        let extra = self.rewrite_targets(&written, say, reporter)?;
+        for edit in &extra {
+            write(&self.root.join(&edit.file), &edit.text)?;
+        }
+        self.check_rewritten(&extra)?;
         if let Some(lock) = source.lock() {
             say(reporter.notice(&format!("Syncing the lockfile: {}", lock.command())));
             shell::run(lock.command(), &self.root).map_err(|error| error.to_string())?;
@@ -271,7 +277,7 @@ impl<'a> Plan<'a> {
         if let (Some(text), Some(file)) = (rotated, self.release.changelog()) {
             write(&self.root.join(file), text)?;
         }
-        let paths = self.release_paths()?;
+        let paths = self.release_paths(&extra)?;
         self.git
             .create_branch(&self.branch)
             .map_err(|error| error.to_string())?;
@@ -291,9 +297,114 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    /// The files besides the version manifest that the bump rewrites, with their new text. Each
+    /// rewrite target (today the workspace path dependency pins) adds its edits here.
+    /// `written` is the version manifest after the version was written.
+    fn rewrite_targets(
+        &self,
+        written: &str,
+        say: &dyn Fn(String),
+        reporter: &Reporter,
+    ) -> Result<Vec<Edit>, String> {
+        let source = self.release.source();
+        if !source.pins() {
+            return Ok(Vec::new());
+        }
+        let (old, new) = (self.values.previous.as_str(), self.values.version.as_str());
+        let mut edits = Vec::new();
+        let mut files = vec![(source.file().to_owned(), written.to_owned())];
+        let base = Path::new(source.file()).parent().unwrap_or(Path::new(""));
+        for member in self.member_manifests(source.file(), written, base)? {
+            let path = self.root.join(&member);
+            let text = std::fs::read_to_string(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            files.push((member, text));
+        }
+        for (file, text) in files {
+            let pins = rewrite_pins(&file, &text, old, new).map_err(|error| error.to_string())?;
+            for skipped in &pins.skipped {
+                say(reporter.notice(&format!(
+                    "{file}: leaving the path dependency {skipped} (not {old})"
+                )));
+            }
+            if pins.text != text {
+                say(reporter.notice(&format!(
+                    "{file}: pinning {} to {new}",
+                    pins.rewritten.join(", ")
+                )));
+                edits.push(Edit {
+                    file,
+                    text: pins.text,
+                });
+            }
+        }
+        Ok(edits)
+    }
+
+    /// The manifests of the workspace members of `manifest` (relative to the root, besides the
+    /// root manifest itself): literal paths and `dir/*` patterns, without the `exclude`d ones.
+    fn member_manifests(
+        &self,
+        file: &str,
+        manifest: &str,
+        base: &Path,
+    ) -> Result<Vec<String>, String> {
+        let members = workspace_members(file, manifest).map_err(|error| error.to_string())?;
+        let excluded: BTreeSet<PathBuf> = members.exclude.iter().map(|p| base.join(p)).collect();
+        let mut directories = BTreeSet::new();
+        for pattern in &members.members {
+            if let Some(parent) = pattern.strip_suffix("/*") {
+                let parent = base.join(parent);
+                let entries = std::fs::read_dir(self.root.join(&parent)).map_err(|error| {
+                    format!(
+                        "cannot read the workspace member directory {}: {error}",
+                        parent.display()
+                    )
+                })?;
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        directories.insert(parent.join(entry.file_name()));
+                    }
+                }
+            } else if pattern.contains(['*', '?', '[']) {
+                return Err(format!(
+                    "the workspace member pattern `{pattern}` is not supported by the pin rewrite: use literal paths or `dir/*`, or set `pins = false` under [release.version]"
+                ));
+            } else {
+                directories.insert(base.join(pattern.trim_end_matches('/')));
+            }
+        }
+        let root_manifest = Path::new(file);
+        Ok(directories
+            .into_iter()
+            .filter(|directory| !excluded.contains(directory))
+            .map(|directory| directory.join("Cargo.toml"))
+            .filter(|manifest| manifest != root_manifest && self.root.join(manifest).is_file())
+            .map(|manifest| manifest.to_string_lossy().replace('\\', "/"))
+            .collect())
+    }
+
+    /// Fails when a rewritten file still pins the previous version, before anything uses it.
+    fn check_rewritten(&self, edits: &[Edit]) -> Result<(), String> {
+        let (old, new) = (self.values.previous.as_str(), self.values.version.as_str());
+        for edit in edits {
+            let text = std::fs::read_to_string(self.root.join(&edit.file))
+                .map_err(|error| format!("cannot read {}: {error}", edit.file))?;
+            let left = rewrite_pins(&edit.file, &text, old, new).map_err(|e| e.to_string())?;
+            if !left.rewritten.is_empty() {
+                return Err(format!(
+                    "{} still pins {old}: {}",
+                    edit.file,
+                    left.rewritten.join(", ")
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The files to commit, relative to the root: the manifest, the lockfile when tracked and
     /// changed, and the changelog. Fails when anything else changed.
-    fn release_paths(&self) -> Result<Vec<String>, String> {
+    fn release_paths(&self, extra: &[Edit]) -> Result<Vec<String>, String> {
         let git = |error: tools_core::adapters::git::GitError| error.to_string();
         let prefix = self.git.prefix().map_err(git)?;
         let changed: BTreeSet<String> =
@@ -302,6 +413,10 @@ impl<'a> Plan<'a> {
         let lock_file = source.lock().and_then(|lock| lock.file());
         let mut paths = vec![source.file().to_owned()];
         let mut allowed: BTreeSet<String> = BTreeSet::from([format!("{prefix}{}", source.file())]);
+        for edit in extra.iter().filter(|edit| edit.file != source.file()) {
+            paths.push(edit.file.clone());
+            allowed.insert(format!("{prefix}{}", edit.file));
+        }
         if let Some(file) = lock_file {
             let full = format!("{prefix}{file}");
             if changed.contains(&full) && self.git.is_tracked(&full).map_err(git)? {
@@ -365,6 +480,14 @@ impl<'a> Plan<'a> {
                 )))
             })
     }
+}
+
+/// A file the bump rewrites besides the version manifest.
+struct Edit {
+    /// Relative to the repository root.
+    file: String,
+    /// The new text.
+    text: String,
 }
 
 fn write(path: &Path, text: &str) -> Result<(), String> {

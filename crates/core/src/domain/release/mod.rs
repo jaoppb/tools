@@ -384,6 +384,7 @@ pub struct VersionSource {
     format: Format,
     keys: Vec<KeyPath>,
     lock: Option<Lock>,
+    pins: bool,
 }
 
 impl VersionSource {
@@ -412,7 +413,28 @@ impl VersionSource {
             format,
             keys,
             lock,
+            pins: false,
         })
+    }
+
+    /// This source rewriting the exact versions of the workspace path dependencies (`pins`) on a
+    /// bump too.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::PinsFormat`] when `pins` is on and the manifest is not TOML.
+    pub fn with_pins(self, pins: bool) -> Result<Self, ReleaseError> {
+        if pins && self.format != Format::Toml {
+            return Err(ReleaseError::PinsFormat);
+        }
+        Ok(Self { pins, ..self })
+    }
+
+    /// Whether a bump also rewrites the version of every workspace path dependency that pins the
+    /// current release version (`path` plus `version`, in the Cargo manifests of the workspace).
+    #[must_use]
+    pub const fn pins(&self) -> bool {
+        self.pins
     }
 
     /// The manifest file, relative to the repository root.
@@ -572,6 +594,9 @@ pub enum ReleaseError {
     /// `lock = true`: only `false` or a table is allowed.
     #[error("`lock` is `false` (no lock sync) or a table with `command` and `file`")]
     LockTrue,
+    /// `pins = true` on a manifest that is not TOML.
+    #[error("`pins` rewrites Cargo manifests, so it needs `format = \"toml\"`")]
+    PinsFormat,
     /// A setting that must hold text is blank.
     #[error("`{0}` must not be blank")]
     Blank(&'static str),
