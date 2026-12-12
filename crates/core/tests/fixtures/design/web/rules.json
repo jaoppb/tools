@@ -1,0 +1,37 @@
+{
+  "rules": [
+    {
+      "id": "design/no-raw-color",
+      "params": {
+        "allowed_colors": [
+          "#0a0a0a",
+          "#b65400",
+          "#f18522",
+          "#ffffff"
+        ],
+        "theme_layer": [
+          "src/tokens.css"
+        ]
+      },
+      "severity": "error",
+      "summary": "a color literal that is not a design token value"
+    },
+    {
+      "id": "design/tap-target-min",
+      "params": {
+        "min": 48
+      },
+      "severity": "error",
+      "summary": "an interactive target smaller than the minimum"
+    },
+    {
+      "id": "design/atoms-location",
+      "params": {
+        "atoms_dir": "src/atoms"
+      },
+      "severity": "warning",
+      "summary": "an atomic component declared outside the atoms directory"
+    }
+  ],
+  "version": 1
+}

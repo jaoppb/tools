@@ -3,6 +3,7 @@
 
 #[cfg(feature = "architecture")]
 pub mod architecture;
+pub mod design;
 pub mod git;
 pub mod github;
 pub mod manifest;

@@ -105,6 +105,7 @@ Every open issue must strictly follow the label schema (declared in `tools.toml`
   - `area:issues-check` — `tools issues` in `crates/cli` (workflow and integrity auditor)
   - `area:tooling` — Flake, Nix, Just, CI, Cargo workspace
   - `area:docs` — Documentation and workflow specifications
+  - `area:design` — `tools design` in `crates/cli` (design tokens, design context check, design lint adapters)
 - **Pull requests only:**
   - `skip-changelog` — The pull request needs no `CHANGELOG.md` entry
 <!-- labels:end -->

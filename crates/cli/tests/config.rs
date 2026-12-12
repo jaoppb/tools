@@ -22,7 +22,8 @@ fn parse(words: &[&str]) -> Result<Arguments, UsageError> {
             feature = "changelog",
             feature = "actions",
             feature = "release",
-            feature = "architecture"
+            feature = "architecture",
+            feature = "design"
         ))]
         _ => unreachable!("a config command line parses to the config group"),
     }

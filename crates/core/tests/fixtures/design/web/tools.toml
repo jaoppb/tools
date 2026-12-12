@@ -1,0 +1,23 @@
+[github.repository]
+owner = "acme"
+name = "web"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+docs = ["DESIGN.md"]
+product = "PRODUCT.md"
+
+[design.platforms.web]
+css_files = ["src/tokens.css"]
+
+[design.lint]
+tap_target_min = 48
+atoms_dir = "src/atoms"
+theme_layer = ["src/tokens.css"]
+
+[design.adapters]
+rules_copies = ["rules.json"]
+
+[design.severity]
+"design/rules-copy-stale" = "error"

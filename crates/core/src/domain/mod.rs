@@ -6,6 +6,7 @@ pub mod actions;
 pub mod architecture;
 pub mod audit;
 pub mod card;
+pub mod design;
 pub mod facts;
 pub mod issue;
 pub mod links;

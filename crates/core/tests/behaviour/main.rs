@@ -7,6 +7,7 @@ pub mod support;
 mod actions;
 mod audit;
 mod audit_rules;
+mod design;
 mod facts;
 mod issues_parse;
 mod moves;

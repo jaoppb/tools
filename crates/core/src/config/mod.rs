@@ -2,6 +2,7 @@
 
 use crate::adapters::github::target::Target;
 use crate::domain::architecture::{Architecture, ArchitectureError};
+use crate::domain::design::{Design, DesignError};
 use crate::domain::project::{FieldKind, ProjectPlanError, ProjectSpec, STATUS_FIELD};
 use crate::domain::release::{Release, ReleaseError};
 pub use crate::domain::repo::{
@@ -14,8 +15,9 @@ use crate::workflow::{LoadError, Workflow, WorkflowConfig};
 pub mod migrate;
 mod schema;
 use schema::{
-    ActionsConfig, ArchitectureConfig, LabelsConfig, LabelsOverlayConfig, MilestonesConfig,
-    MilestonesOverlayConfig, ProjectConfig, ReleaseConfig, RepositorySettingsConfig,
+    ActionsConfig, ArchitectureConfig, DesignConfig, LabelsConfig, LabelsOverlayConfig,
+    MilestonesConfig, MilestonesOverlayConfig, ProjectConfig, ReleaseConfig,
+    RepositorySettingsConfig,
 };
 use schema::{RulesetsConfig, RulesetsOverlayConfig};
 
@@ -37,6 +39,9 @@ pub struct Config {
     /// The `[release]` block, when the file has one.
     #[serde(default)]
     release: Option<ReleaseConfig>,
+    /// The `[design]` block, when the file has one.
+    #[serde(default)]
+    design: Option<DesignConfig>,
     /// The `[architecture]` block, when the file has one.
     #[serde(default)]
     architecture: Option<ArchitectureConfig>,
@@ -114,6 +119,16 @@ impl Config {
             .clone()
             .map(Architecture::try_from)
             .transpose()
+    }
+
+    /// The `[design]` settings, `None` when the file has no such block.
+    ///
+    /// # Errors
+    ///
+    /// A [`DesignError`]; a file read by the `load_*` functions has been validated already, so
+    /// this only fails for a `Config` built another way.
+    pub fn design(&self) -> Result<Option<Design>, DesignError> {
+        self.design.clone().map(Design::try_from).transpose()
     }
 
     /// The legacy-to-canonical label mappings of `[github.labels].migrations`, empty when unset.
@@ -355,6 +370,15 @@ pub enum ConfigError {
         #[source]
         source: ReleaseError,
     },
+    /// The `[design]` block is invalid.
+    #[error("invalid [design] block in {path}: {source}")]
+    Design {
+        /// File path.
+        path: PathBuf,
+        /// What is wrong.
+        #[source]
+        source: DesignError,
+    },
     /// The `[architecture]` block is invalid.
     #[error("invalid [architecture] block in {path}: {source}")]
     Architecture {
@@ -457,6 +481,10 @@ fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
         check_project(&spec, workflow.as_ref()).map_err(project)?;
     }
     config.release().map_err(|source| ConfigError::Release {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    config.design().map_err(|source| ConfigError::Design {
         path: path.to_path_buf(),
         source,
     })?;
