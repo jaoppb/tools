@@ -18,12 +18,15 @@ arch-lint = "0.11"
 cel = { version = "0.15.0", default-features = false, features = ["regex"] }
 clap = { version = "4.6.7", default-features = false, features = ["std", "help", "usage", "error-context"] }
 deunicode = "1.6.0"
+flate2 = "1.1.11"
+object = { version = "0.40.0", default-features = false, features = ["read_core", "elf", "std"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 regex = "1.12.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
 syn = { version = "2.0.119", features = ["extra-traits", "full", "visit"] }
+tar = { version = "0.4.46", default-features = false }
 thiserror = "2.0.21"
 toml = "0.8.23"
 toml_edit = "0.22.27"

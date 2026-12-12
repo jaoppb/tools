@@ -14,6 +14,7 @@ pub mod changelog;
 pub mod image;
 mod lock;
 pub mod notes;
+pub mod package;
 
 pub use lock::Lock;
 
@@ -26,6 +27,7 @@ pub struct Release {
     changelog: Option<String>,
     arch: Option<arch::Arch>,
     image: image::Image,
+    package: Option<package::Package>,
 }
 
 impl Release {
@@ -51,6 +53,7 @@ impl Release {
             changelog: None,
             arch: None,
             image: image::Image::default(),
+            package: None,
         })
     }
 
@@ -89,6 +92,21 @@ impl Release {
     #[must_use]
     pub fn with_image(self, image: image::Image) -> Self {
         Self { image, ..self }
+    }
+
+    /// These settings with `[release.package]` set.
+    #[must_use]
+    pub fn with_package(self, package: package::Package) -> Self {
+        Self {
+            package: Some(package),
+            ..self
+        }
+    }
+
+    /// `[release.package]`, `None` when the table is absent.
+    #[must_use]
+    pub const fn package(&self) -> Option<&package::Package> {
+        self.package.as_ref()
     }
 
     /// `[release.image]`, its defaults when the table is absent.
@@ -792,6 +810,9 @@ pub enum ReleaseError {
     /// `[release.arch]` is unusable.
     #[error("[release.arch]: {0}")]
     Arch(String),
+    /// `[release.package]` is unusable.
+    #[error("[release.package]: {0}")]
+    Package(String),
     /// A template names an unknown placeholder.
     #[error(
         "`{setting}` uses the unknown placeholder {{{placeholder}}}; use {{version}}, {{previous}}, {{tag}} or {{issue}}"

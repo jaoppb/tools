@@ -11,6 +11,7 @@ use crate::domain::release::bump::{
     Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
 };
 use crate::domain::release::image::Image;
+use crate::domain::release::package::{Extra as PackageExtra, Package};
 use crate::domain::release::{
     Format, KeyPath, Lock, Preset, Release, ReleaseError, Target, VersionSource,
 };
@@ -36,6 +37,40 @@ pub struct ReleaseConfig {
     /// `[release.image]`, its defaults when absent.
     #[serde(default)]
     image: Option<ImageConfig>,
+    /// `[release.package]`, no archive when absent.
+    #[serde(default)]
+    package: Option<PackageConfig>,
+}
+
+/// `[release.package]`: the release archive of one target.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackageConfig {
+    /// The archive stem: `<name>-<tag>-<target>.tar.gz`.
+    name: String,
+    /// The binaries, relative to `tools.toml`; `{target}` stands for the target triple.
+    binaries: Vec<String>,
+    /// Extra paths: a path kept as it is, or `{ from, to }`.
+    #[serde(default)]
+    extra: Vec<ExtraConfig>,
+    /// Whether each binary must be statically linked (default true).
+    #[serde(default, rename = "static")]
+    static_check: Option<bool>,
+}
+
+/// `"LICENSE"` or `{ from = "result/share", to = "share" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ExtraConfig {
+    /// The same path in the archive.
+    Same(String),
+    /// A path stored under another one.
+    Moved {
+        /// The path in the repository.
+        from: String,
+        /// The path in the archive.
+        to: String,
+    },
 }
 
 /// `[release.image]`: how the container image tags are derived.
@@ -277,10 +312,31 @@ impl TryFrom<ReleaseConfig> for Release {
             }
             None => release,
         };
+        let release = match config.package {
+            Some(package) => release.with_package(Package::try_from(package)?),
+            None => release,
+        };
         match config.changelog {
             Some(changelog) => release.with_changelog(changelog.file),
             None => Ok(release),
         }
+    }
+}
+
+impl TryFrom<PackageConfig> for Package {
+    type Error = ReleaseError;
+
+    fn try_from(config: PackageConfig) -> Result<Self, Self::Error> {
+        let extra = config
+            .extra
+            .into_iter()
+            .map(|extra| match extra {
+                ExtraConfig::Same(path) => PackageExtra::new(path.clone(), path),
+                ExtraConfig::Moved { from, to } => PackageExtra::new(from, to),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::new(config.name, config.binaries, extra)?
+            .with_static_check(config.static_check.unwrap_or(true)))
     }
 }
 
@@ -750,6 +806,61 @@ mod image_tests {
         assert!(
             toml::from_str::<ReleaseConfig>(
                 "[version]\nsource = \"builtin:cargo\"\n[image]\nlatest = false\n"
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    fn release(text: &str) -> Result<Release, ReleaseError> {
+        let config: ReleaseConfig =
+            toml::from_str(&format!("[version]\nsource = \"builtin:cargo\"\n{text}")).unwrap();
+        Release::try_from(config)
+    }
+
+    #[test]
+    fn the_package_table_is_optional() {
+        assert!(release("").unwrap().package().is_none());
+    }
+
+    #[test]
+    fn a_package_reads_binaries_extras_and_the_static_flag() {
+        let release = release(
+            "[package]\nname = \"app\"\nbinaries = [\"r/{target}/app\"]\nstatic = false\nextra = [\"LICENSE\", { from = \"r/share\", to = \"share\" }]\n",
+        )
+        .unwrap();
+        let package = release.package().unwrap();
+        assert_eq!(package.name(), "app");
+        assert_eq!(package.binaries(), ["r/{target}/app"]);
+        assert!(!package.static_check());
+        assert_eq!(package.extra()[0].to(), "LICENSE");
+        assert_eq!(package.extra()[1].from(), "r/share");
+        assert_eq!(package.extra()[1].to(), "share");
+    }
+
+    #[test]
+    fn the_static_check_defaults_on() {
+        let release = release("[package]\nname = \"a\"\nbinaries = [\"a\"]\n").unwrap();
+        assert!(release.package().unwrap().static_check());
+    }
+
+    #[test]
+    fn invalid_package_tables_are_refused() {
+        for text in [
+            "[package]\nname = \"a\"\nbinaries = []\n",
+            "[package]\nname = \"a b\"\nbinaries = [\"a\"]\n",
+            "[package]\nname = \"a\"\nbinaries = [\"/a\"]\n",
+            "[package]\nname = \"a\"\nbinaries = [\"a\"]\nextra = [\"../x\"]\n",
+        ] {
+            assert!(release(text).is_err(), "{text}");
+        }
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[version]\nsource = \"builtin:cargo\"\n[package]\nname = \"a\"\nbinaries = [\"a\"]\nbogus = 1\n"
             )
             .is_err()
         );
