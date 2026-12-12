@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+pub mod arch;
 pub mod bump;
 pub mod changelog;
 mod lock;
@@ -22,6 +23,7 @@ pub struct Release {
     source: VersionSource,
     bump: bump::Bump,
     changelog: Option<String>,
+    arch: Option<arch::Arch>,
 }
 
 impl Release {
@@ -45,6 +47,7 @@ impl Release {
             source,
             bump: bump::Bump::default(),
             changelog: None,
+            arch: None,
         })
     }
 
@@ -68,6 +71,21 @@ impl Release {
             changelog: Some(file),
             ..self
         })
+    }
+
+    /// These settings with `[release.arch]` set.
+    #[must_use]
+    pub fn with_arch(self, arch: arch::Arch) -> Self {
+        Self {
+            arch: Some(arch),
+            ..self
+        }
+    }
+
+    /// `[release.arch]`, `None` when the table is absent.
+    #[must_use]
+    pub const fn arch(&self) -> Option<&arch::Arch> {
+        self.arch.as_ref()
     }
 
     /// `[release.bump]`, its defaults when the table is absent.
@@ -756,6 +774,9 @@ pub enum ReleaseError {
     /// A setting that must hold text is blank.
     #[error("`{0}` must not be blank")]
     Blank(&'static str),
+    /// `[release.arch]` is unusable.
+    #[error("[release.arch]: {0}")]
+    Arch(String),
     /// A template names an unknown placeholder.
     #[error(
         "`{setting}` uses the unknown placeholder {{{placeholder}}}; use {{version}}, {{previous}}, {{tag}} or {{issue}}"
