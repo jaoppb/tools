@@ -7,6 +7,8 @@
 
 use std::ops::Range;
 
+pub mod pins;
+
 use crate::domain::release::{Format, KeyPath, Version, VersionSource};
 
 /// The version read from a manifest, and the key it was found under.
