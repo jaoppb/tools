@@ -4,12 +4,24 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    # The devShell runs on the nightly this input locks (flake.lock): `cargo dylint` needs the
+    # compiler's internals. `packages.tools` and the CI action keep the stable nixpkgs rustc.
+    fenix = {
+      url = "github:nix-community/fenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, fenix }:
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
+        # One pinned nightly (the `fenix` lock) for the whole devShell: dylint links lints against the
+        # compiler's own crates, so it needs `rustc-dev` and `llvm-tools`.
+        nightly = fenix.packages.${system}.latest.withComponents [
+          "cargo" "clippy" "rust-src" "rustc" "rustfmt" "rustc-dev" "llvm-tools-preview"
+        ];
+        dylint = import ./nix/dylint.nix { inherit pkgs; };
         cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
         tools = pkgs.rustPlatform.buildRustPackage {
           pname = "tools";
@@ -59,10 +71,9 @@
 
         devShells.default = pkgs.mkShell ({
           packages = with pkgs; [
-            cargo
-            rustc
-            clippy
-            rustfmt
+            nightly
+            dylint.cargo-dylint
+            dylint.dylint-link
             gh
             jq
             just
