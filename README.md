@@ -45,7 +45,7 @@ Key capabilities include:
 - **GitHub Projects V2 Synchronization:** Map and synchronize project board statuses, dependency blockers, and native sub-issue hierarchies.
 - **AI-Development Tooling:** A design linter that keeps a project's design tokens, `DESIGN.md`, `PRODUCT.md` and surfaces consistent and gives an agent design feedback on web (ESLint and Stylelint) and iced (Dylint) code, all configured in `tools.toml` `[design]`. See the [design linter guide](docs/design-linter.md).
 
-Upgrading between releases? See the [migration guides](docs/migrations/) (`docs/migrations/<version>.md`, one per release, newest: [v0.3.1 → v0.4.0](docs/migrations/v0.4.0.md)).
+Upgrading between releases? See the [migration guides](docs/migrations/) (`docs/migrations/<version>.md`, one per release, newest: [v0.4.0 → v0.5.0](docs/migrations/v0.5.0.md)).
 
 ---
 
