@@ -197,7 +197,7 @@ impl Run<'_> {
             let modes = modes.to_vec();
             for mode in &modes {
                 let value = match &token.value {
-                    Value::Themed(values) => values.get(mode),
+                    Value::Map(values) => values.get(mode),
                     _ => None,
                 };
                 if !value.is_some_and(|value| is_hex(value)) {
@@ -236,7 +236,8 @@ impl Run<'_> {
         }
         if group == TYPOGRAPHY && extra.is_none() {
             for field in TYPOGRAPHY_FIELDS {
-                let present = matches!(&token.value, Value::Composite(fields) if fields.iter().any(|name| name == field));
+                let present =
+                    matches!(&token.value, Value::Map(fields) if fields.contains_key(field));
                 if !present {
                     self.push(
                         "design/token-typography-field",
@@ -293,7 +294,7 @@ impl Run<'_> {
         let file = self.design.tokens.clone();
         for (theme, value) in &mapping.code {
             let designed = match &token.value {
-                Value::Themed(values) => values.get(theme),
+                Value::Map(values) => values.get(theme),
                 _ => None,
             };
             match value {
@@ -368,7 +369,7 @@ impl Run<'_> {
                 if is_ramp(&token.key) {
                     continue;
                 }
-                let Value::Themed(values) = &token.value else {
+                let Value::Map(values) = &token.value else {
                     continue;
                 };
                 for theme in &self.design.themes.clone() {

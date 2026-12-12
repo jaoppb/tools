@@ -20,6 +20,7 @@ This repository is a monorepo for developer tools, repository management utiliti
   - `area:issues-check`
   - `area:tooling`
   - `area:docs`
+  - `area:design`
   - `skip-changelog`
 <!-- labels:end -->
 - **Creation and Triage.** File issues using the corresponding template from `.github/ISSUE_TEMPLATE/`. Upon creation or triage:

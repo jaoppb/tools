@@ -5,12 +5,11 @@ use std::collections::BTreeMap;
 /// A token's value, reduced to what the checks look at.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
-    /// One text per theme or mode; a value that is not text is kept as its JSON text.
-    Themed(BTreeMap<String, String>),
+    /// An object of fields (one text per theme or mode for a color, one per property for a text
+    /// style); a field that is not text is kept as its JSON text.
+    Map(BTreeMap<String, String>),
     /// A number, `None` when the value is not one; the text is what the file says.
     Number(Option<f64>, String),
-    /// A composite value, by field name.
-    Composite(Vec<String>),
     /// Any other value; the checks do not look at it.
     Other,
 }

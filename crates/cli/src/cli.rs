@@ -85,6 +85,9 @@ pub enum Invocation {
     /// `tools changelog check`.
     #[cfg(feature = "changelog")]
     Changelog(crate::changelog::cli::Arguments),
+    /// `tools design check|rules|migrate`.
+    #[cfg(feature = "design")]
+    Design(crate::design::cli::Arguments),
     /// `tools issues check|migrate`.
     #[cfg(feature = "issues")]
     Issues(crate::issues::cli::Arguments),
@@ -136,6 +139,8 @@ pub fn command() -> Command {
     let root = root.subcommand(crate::actions::cli::command());
     #[cfg(feature = "changelog")]
     let root = root.subcommand(crate::changelog::cli::command());
+    #[cfg(feature = "design")]
+    let root = root.subcommand(crate::design::cli::command());
     #[cfg(feature = "issues")]
     let root = root.subcommand(crate::issues::cli::command());
     #[cfg(feature = "repo")]
@@ -179,6 +184,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
             |(verb, verb_matches)| {
                 Ok(Invocation::Changelog(
                     crate::changelog::cli::Arguments::from_matches(verb, verb_matches),
+                ))
+            },
+        ),
+        #[cfg(feature = "design")]
+        Some(("design", group)) => group.subcommand().map_or_else(
+            || Err(missing_verb()),
+            |(verb, verb_matches)| {
+                Ok(Invocation::Design(
+                    crate::design::cli::Arguments::from_matches(verb, verb_matches),
                 ))
             },
         ),

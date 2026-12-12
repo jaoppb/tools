@@ -84,7 +84,7 @@ fn allowed_colors(tokens: Option<&TokenSet>) -> Vec<String> {
         .flat_map(|set| set.groups.iter())
         .flat_map(|group| group.tokens.iter())
         .filter_map(|token| match &token.value {
-            Value::Themed(values) => Some(values.values()),
+            Value::Map(values) => Some(values.values()),
             _ => None,
         })
         .flatten()

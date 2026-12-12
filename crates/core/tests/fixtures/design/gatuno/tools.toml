@@ -1,0 +1,26 @@
+[github.repository]
+owner = "gatuno-manga"
+name = "app"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light", "True-dark", "Dracula", "Slate"]
+docs = ["DESIGN.md"]
+product = "PRODUCT.md"
+
+[design.surfaces]
+dir = "surfaces"
+required = ["home", "latest-reads", "books-list", "book-detail", "reader", "library", "profile", "settings", "auth", "mfa", "book-requests", "welcome", "certificates"]
+sections = ["Route", "Figma frames", "Tokens used", "Gaps"]
+
+[design.groups.readerThemes]
+kind = "color"
+modes = ["Padrão", "Sépia", "Creme", "Alto contraste"]
+
+[design.groups.sizes]
+kind = "number"
+collection = "Gatuno / Tamanhos"
+required = ["size/breakpoint-medium", "size/breakpoint-expanded", "size/rail", "size/pane-list", "size/pane-detail-max"]
+
+[design.platforms.web]
+css_files = []
