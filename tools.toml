@@ -133,5 +133,19 @@ source = "builtin:cargo"
 [release.bump]
 verify = ["just check", "just issues-check"]
 
+# The released `tools` binary the workflows install is pinned with a literal `version:`; the bump
+# moves the pins to the new tag on a pull request stacked on the bump's (#200).
+[[release.bump.pins]]
+file = ".github/workflows/tag-release.yml"
+uses = ["./actions/release-tag"]
+
+[[release.bump.pins]]
+file = ".github/workflows/ci.yml"
+uses = ["./actions/release-tag"]
+
+[[release.bump.pins]]
+file = ".github/workflows/release.yml"
+uses = ["./"]
+
 [release.changelog]
 file = "CHANGELOG.md"

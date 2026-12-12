@@ -8,6 +8,7 @@
 use std::ops::Range;
 
 pub mod pins;
+pub mod workflow;
 
 use crate::domain::release::{Format, KeyPath, Target, Version, VersionSource};
 

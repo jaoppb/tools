@@ -66,6 +66,8 @@ case "$1 $2" in
   "pr create")
     if [ -n "$GH_PR_FAIL" ]; then echo "pr create refused" >&2; exit 1; fi
     echo "https://github.com/o/n/pull/7" ;;
+  "stack --help") exit "${GH_STACK_EXIT:-0}" ;;
+  "pr view") echo "https://github.com/o/n/pull/8" ;;
 esac
 "#;
 
@@ -777,4 +779,122 @@ fn a_new_version_without_a_code_is_refused_before_anything_changes() {
         "{run:?}"
     );
     assert_eq!(case.status(), "");
+}
+
+const WORKFLOW: &str = "jobs:\n  tag:\n    steps:\n      - uses: actions/checkout@v7\n      - name: Tag\n        uses: ./actions/release-tag\n        with:\n          mode: push\n          version: v0.3.0 # pinned\n      - uses: ./actions/release-tag\n        with:\n          version: v0.3.0\n";
+
+fn pins_case(name: &str, workflow: &str) -> Case {
+    let release = format!(
+        "{RELEASE}\n[[release.bump.pins]]\nfile = \".github/workflows/tag.yml\"\nuses = [\"./actions/release-tag\"]\n"
+    );
+    let case = Case::new(name, &release, "0.3.0", CHANGELOG);
+    std::fs::create_dir_all(case.work().join(".github/workflows")).expect("dir");
+    case.put(".github/workflows/tag.yml", workflow);
+    git(&case.work(), &["add", "."]);
+    git(&case.work(), &["commit", "--quiet", "-m", "workflow"]);
+    git(&case.work(), &["push", "--quiet", "origin", "main"]);
+    case
+}
+
+#[test]
+fn the_workflow_pins_move_on_a_second_pull_request_stacked_on_the_bump() {
+    let case = pins_case("pins", WORKFLOW);
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=0.4.0\nprevious=0.3.0\ntag=v0.4.0\nbranch=chore/90\npr=https://github.com/o/n/pull/7\npins-pr=https://github.com/o/n/pull/8\n"
+    );
+    assert_eq!(case.branch(), "chore/90", "back on the bump branch");
+    let bump_files = capture(
+        &case.work(),
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "chore/90",
+        ],
+    );
+    assert!(!bump_files.contains("workflows"), "{bump_files}");
+    let pins_files = capture(
+        &case.work(),
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "chore/90-pins",
+        ],
+    );
+    assert_eq!(pins_files, ".github/workflows/tag.yml");
+    assert_eq!(
+        capture(
+            &case.work(),
+            &["show", "chore/90-pins:.github/workflows/tag.yml"]
+        ),
+        WORKFLOW.replace("v0.3.0", "v0.4.0").trim_end()
+    );
+    assert_eq!(
+        capture(&case.work(), &["rev-parse", "chore/90-pins~1"]),
+        capture(&case.work(), &["rev-parse", "chore/90"])
+    );
+    let log = case.gh_log();
+    assert!(
+        log.contains("stack\ninit\nchore/90\nchore/90-pins\n--end--"),
+        "{log}"
+    );
+    assert!(
+        log.contains("stack\nsubmit\n--auto\n--open\n--end--"),
+        "{log}"
+    );
+    assert!(
+        log.contains("pr\nedit\nchore/90-pins\n--title\nchore: pin release workflows to v0.4.0 (#90)\n--body\n"),
+        "{log}"
+    );
+}
+
+#[test]
+fn declared_pins_need_gh_stack_and_a_workflow_with_a_site() {
+    let case = pins_case("nostack", WORKFLOW);
+    let start = case.head();
+    let run = case.run_with(&["minor", "--issue", "90"], &[("GH_STACK_EXIT", "1")]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("gh extension install github/gh-stack"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.head(), start);
+    assert!(!case.has_branch("chore/90"));
+
+    let bare = pins_case("nosite", "jobs: {}\n");
+    let run = bare.run(&["minor", "--issue", "90"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("no step with `uses` ./actions/release-tag"),
+        "{}",
+        run.stderr
+    );
+    assert!(!bare.has_branch("chore/90"));
+}
+
+#[test]
+fn a_bump_over_disagreeing_pins_is_refused_and_the_dry_run_lists_the_sites() {
+    let mixed = pins_case("mixed", &WORKFLOW.replacen("v0.3.0", "v0.2.0", 1));
+    let run = mixed.run(&["minor", "--issue", "90"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("the workflow pins disagree"),
+        "{}",
+        run.stderr
+    );
+    assert!(!mixed.has_branch("chore/90"));
+
+    let case = pins_case("pins-dry", WORKFLOW);
+    let run = case.run(&["minor", "--issue", "90", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(case.branch(), "main");
+    assert_eq!(case.read(".github/workflows/tag.yml"), WORKFLOW);
 }

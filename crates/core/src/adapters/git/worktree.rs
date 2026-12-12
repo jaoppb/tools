@@ -130,6 +130,15 @@ impl Worktree {
         self.run(&["switch", "--quiet", "-c", branch]).map(drop)
     }
 
+    /// Switches to the existing `branch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn switch(&self, branch: &str) -> Result<(), GitError> {
+        self.run(&["switch", "--quiet", branch]).map(drop)
+    }
+
     /// Stages `paths` (relative to `directory`) and commits them with `title` and `body`.
     ///
     /// # Errors
