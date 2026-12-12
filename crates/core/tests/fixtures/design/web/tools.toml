@@ -15,6 +15,11 @@ css_files = ["src/tokens.css"]
 tap_target_min = 48
 atoms_dir = "src/atoms"
 theme_layer = ["src/tokens.css"]
+typography_layer = ["src/tokens.css"]
+body_font_min = 16
+
+[design.rules]
+presets = ["anti-patterns"]
 
 [design.adapters]
 rules_copies = ["rules.json"]

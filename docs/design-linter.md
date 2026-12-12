@@ -11,6 +11,7 @@ file.
 - [`tools design check`](#tools-design-check)
 - [`tools design rules`](#tools-design-rules)
 - [`tools design migrate`](#tools-design-migrate)
+- [The web adapter](#the-web-adapter)
 - [Fixtures](#fixtures)
 
 The command is the `design` cargo feature (on by default; `cargo build -p tools --no-default-features
@@ -98,9 +99,14 @@ css_files = ["src/styles/tokens.css"]  # the quoted `code` values must appear he
 [design.lint]                          # parameters of the lint rules (see `rules`)
 tap_target_min = 44
 atoms_dir = "src/atoms"
-theme_layer = ["src/styles/tokens.css"]
+theme_layer = ["src/styles/tokens.css"]       # files that may hold raw colors
+typography_layer = ["src/styles/type.css"]    # files that may hold font literals
+body_font_min = 16                            # anti-pattern preset: smallest body text, in px
 [design.lint.severity]
 "design/atoms-location" = "error"
+
+[design.rules]                         # opt-in rule groups
+presets = ["anti-patterns"]            # the only preset; see "The web adapter"
 
 [design.adapters]
 rules_copies = ["packages/design-lints-web/rules.json"]   # kept current by `check`
@@ -168,6 +174,12 @@ of truth:
 }
 ```
 
+The rules, in catalogue order: `design/no-raw-color`, `design/tap-target-min`,
+`design/no-inline-text-style` (`typography_layer`), `design/missing-semantics`, then
+`design/atoms-location`, and, with the `anti-patterns` preset, the `warning`-level
+`design/no-gradient-text`, `design/no-side-stripe-border`, `design/no-bounce-easing`,
+`design/no-pure-surface` and `design/min-body-font-size` (`min`, from `body_font_min`).
+
 `allowed_colors` is every hex value of every color token; `design/atoms-location` is listed only
 when `atoms_dir` is set. An adapter checks in a copy (`tools design rules --format json > path`) and
 lists it in `[design.adapters].rules_copies`; `tools design check` then fails when the copy is
@@ -187,6 +199,63 @@ sections with no DTCG equivalent) and prints the `[design]` settings the convert
 The `windowSizeClasses` cross-check of the original script (breakpoints and the rail against the
 size tokens) is specific to that product and has no generic equivalent; `sizes` is an ordinary
 `kind = "number"` group.
+
+## The web adapter
+
+`packages/design-lints-web/` holds an ESLint plugin (JS, TS, JSX and TSX; Vue and Svelte are a
+follow-up) and a Stylelint plugin (CSS and SCSS). Both read the checked-in copy of the catalogue,
+never the `tools` binary, so an editor or a CI job needs Node and nothing else. The rule names are
+the catalogue ids, and the severities and parameters come from the catalogue, so `tools.toml`
+stays the one place that configures them.
+
+Setup in a consumer project:
+
+1. Install the package from the repository (a git or local dependency; npm publishing is a
+   follow-up): `npm install --save-dev github:jaoppb/tools#<tag> ` or a path to the checkout, with
+   `eslint@9`, `stylelint@16` (and, for TypeScript, `@typescript-eslint/parser`).
+2. Write the catalogue and let `tools design check` keep it current:
+
+   ```toml
+   [design.adapters]
+   rules_copies = ["design/rules.json"]
+   ```
+
+   ```sh
+   tools design rules --format json > design/rules.json
+   ```
+
+3. ESLint (flat config):
+
+   ```js
+   import { designLints } from "@tools/design-lints-web/eslint";
+   export default [...designLints("design/rules.json")];
+   ```
+
+4. Stylelint:
+
+   ```js
+   import { designStylelint } from "@tools/design-lints-web/stylelint";
+   export default designStylelint("design/rules.json");
+   ```
+
+| Rule | ESLint | Stylelint |
+|------|--------|-----------|
+| `design/no-raw-color` | hex, `rgb()`, `hsl()` and named colors in `style` objects, CSS-in-JS templates and Tailwind arbitrary values (`bg-[#fff]`) | any declaration |
+| `design/no-inline-text-style` | `fontSize`, `fontFamily`, `fontWeight` literals and `text-[14px]` | `font-*` declarations |
+| `design/tap-target-min` | `button`, `a`, form controls and `role="button"` with a literal `width`/`height` (or `h-[20px]`) below `min` | `button`, `a`, `input`... selectors |
+| `design/atoms-location` | a raw `<button>`, `<input>`, `<select>` or `<textarea>` outside `atoms_dir` | |
+| `design/missing-semantics` | enables `eslint-plugin-jsx-a11y`'s `click-events-have-key-events`, `no-static-element-interactions`, `interactive-supports-focus` and `control-has-associated-label` | |
+| anti-patterns (preset) | style objects and CSS-in-JS | any stylesheet |
+
+A color literal equal to a token value passes, as does any `var(--…)` or `theme(…)` reference, and
+files under `theme_layer` (colors) or `typography_layer` (fonts) are skipped.
+
+The anti-pattern preset is reimplemented from the categories of the Impeccable detector
+(Apache-2.0); see `NOTICE`. `just design-web-test` runs the plugin tests (`npm ci`, so it needs the
+network; `just check` runs it).
+
+`tools design check` validates CSS custom properties against the token file; the adapter covers how
+code uses them.
 
 ## Fixtures
 
