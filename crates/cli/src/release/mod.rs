@@ -5,6 +5,7 @@
 //! - [`bump`]: open the pull request that bumps the version and rotates the changelog.
 //! - [`arch`]: update and check the Arch PKGBUILDs of a release.
 //! - [`image`]: the container image tags of a release tag.
+//! - [`package`]: the release archive of one target, with its checksum.
 //! - [`notes`]: the release notes of a tag, from its changelog section.
 //!
 //! Messages and outputs of every verb follow [`report`].
@@ -15,6 +16,7 @@ pub mod check;
 pub mod cli;
 pub mod image;
 pub mod notes;
+pub mod package;
 pub mod pins;
 pub mod report;
 pub mod tag;
@@ -58,6 +60,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         Arguments::Notes(arguments) => notes::run_with(arguments, reporter),
         Arguments::Arch(arguments) => arch::run_with(arguments, reporter),
         Arguments::Image(arguments) => image::run_with(arguments, reporter),
+        Arguments::Package(arguments) => package::run_with(arguments, reporter),
     }
 }
 

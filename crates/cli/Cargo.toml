@@ -26,6 +26,9 @@ design = []
 
 [dependencies]
 clap.workspace = true
+flate2.workspace = true
+object.workspace = true
+tar.workspace = true
 thiserror.workspace = true
 tools-core.workspace = true
 

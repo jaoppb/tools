@@ -32,13 +32,17 @@ pub enum Arguments {
     Arch(super::arch::cli::Arguments),
     /// `tools release image tags`.
     Image(super::image::cli::Arguments),
+    /// `tools release package`.
+    Package(super::package::cli::Arguments),
 }
 
 impl Arguments {
     /// Reads the arguments of `verb`.
     #[must_use]
     pub fn from_matches(verb: &str, matches: &ArgMatches) -> Self {
-        if verb == super::image::cli::IMAGE {
+        if verb == super::package::cli::PACKAGE {
+            Self::Package(super::package::cli::Arguments::from_matches(matches))
+        } else if verb == super::image::cli::IMAGE {
             Self::Image(super::image::cli::Arguments::from_matches(matches))
         } else if verb == super::arch::cli::ARCH {
             Self::Arch(super::arch::cli::Arguments::from_matches(matches))
@@ -72,6 +76,7 @@ impl Arguments {
             Self::Notes(arguments) => arguments.config(),
             Self::Arch(arguments) => arguments.config(),
             Self::Image(arguments) => arguments.config(),
+            Self::Package(arguments) => arguments.config(),
         }
     }
 }
@@ -242,4 +247,5 @@ pub fn command() -> Command {
         .subcommand(super::notes::cli::command())
         .subcommand(super::arch::cli::command())
         .subcommand(super::image::cli::command())
+        .subcommand(super::package::cli::command())
 }
