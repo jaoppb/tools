@@ -566,3 +566,106 @@ fn release_candidates_are_started_and_finished() {
         "# Changelog\n\n## [Unreleased]\n\n## [0.4.0] - 2026-12-05\n\n### Added\n\n- a thing (#2, #3)\n\n### Fixed\n\n- b (#4)\n\n## [0.3.0] - 2026-11-06\n\n- old (#1)\n\n[Unreleased]: https://example.com/r/compare/v0.4.0...HEAD\n[0.4.0]: https://example.com/r/compare/v0.3.0...v0.4.0\n[0.3.0]: https://example.com/r/compare/v0.2.0...v0.3.0\n"
     );
 }
+
+const CARGO_RELEASE: &str = "[release.version]\nsource = \"builtin:cargo\"\nlock = { command = \"grep -q '=0.4.0' crates/a/Cargo.toml && cp Cargo.toml app.lock\", file = \"app.lock\" }\n\n[release.changelog]\nfile = \"CHANGELOG.md\"\n";
+
+const CARGO_ROOT: &str = "[workspace]\nmembers = [\"crates/*\"]\nexclude = [\"crates/skip\"]\n\n[workspace.package]\nversion = \"0.3.0\"\n\n[workspace.dependencies]\na = { path = \"crates/a\", version = \"=0.3.0\" }\nb = { path = \"crates/b\", version = \"=0.3.0\" }\nforeign = { path = \"crates/foreign\", version = \"=1.2.0\" }\n";
+
+/// A Cargo workspace whose members pin their path dependencies exactly.
+fn cargo_case(name: &str, release: &str) -> Case {
+    let case = Case::new(name, release, "0.3.0", CHANGELOG);
+    case.put("Cargo.toml", CARGO_ROOT);
+    for (member, text) in [
+        (
+            "a",
+            "[package]\nname = \"a\"\nversion.workspace = true\n\n[dependencies]\nb = { path = \"../b\", version = \"=0.3.0\" } # keep\n",
+        ),
+        ("b", "[package]\nname = \"b\"\nversion.workspace = true\n"),
+        (
+            "skip",
+            "[dependencies]\nb = { path = \"../b\", version = \"=0.3.0\" }\n",
+        ),
+    ] {
+        std::fs::create_dir_all(case.work().join("crates").join(member)).expect("dir");
+        case.put(&format!("crates/{member}/Cargo.toml"), text);
+    }
+    git(&case.work(), &["add", "."]);
+    git(&case.work(), &["commit", "--quiet", "-m", "workspace"]);
+    git(&case.work(), &["push", "--quiet", "origin", "main"]);
+    case
+}
+
+#[test]
+fn a_cargo_bump_moves_the_exact_pins_of_the_workspace_path_dependencies() {
+    let case = cargo_case("pins", CARGO_RELEASE);
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let root = case.read("Cargo.toml");
+    assert!(root.contains("version = \"0.4.0\""), "{root}");
+    assert!(
+        root.contains("a = { path = \"crates/a\", version = \"=0.4.0\" }"),
+        "{root}"
+    );
+    assert!(
+        root.contains("b = { path = \"crates/b\", version = \"=0.4.0\" }"),
+        "{root}"
+    );
+    assert!(
+        root.contains("version = \"=1.2.0\""),
+        "a pin on another version stays"
+    );
+    assert!(
+        case.read("crates/a/Cargo.toml")
+            .contains("b = { path = \"../b\", version = \"=0.4.0\" } # keep")
+    );
+    assert!(
+        case.read("crates/skip/Cargo.toml").contains("=0.3.0"),
+        "an excluded member is not a workspace member"
+    );
+    assert!(
+        run.stderr.contains("crates/a/Cargo.toml: pinning"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("foreign \"=1.2.0\""), "{}", run.stderr);
+    assert_eq!(case.status(), "");
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(
+        files,
+        "CHANGELOG.md\nCargo.toml\napp.lock\ncrates/a/Cargo.toml"
+    );
+}
+
+#[test]
+fn pins_false_leaves_the_pins_alone() {
+    let release = CARGO_RELEASE
+        .replace("grep -q '=0.4.0' crates/a/Cargo.toml && ", "")
+        .replace("lock = {", "pins = false\nlock = {");
+    let case = cargo_case("nopins", &release);
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(case.read("Cargo.toml").contains("version = \"=0.3.0\""));
+    assert!(case.read("crates/a/Cargo.toml").contains("=0.3.0"));
+}
+
+#[test]
+fn an_unsupported_member_pattern_fails_and_rolls_back() {
+    let case = cargo_case("pattern", CARGO_RELEASE);
+    case.put("Cargo.toml", &CARGO_ROOT.replace("crates/*", "crates/a*"));
+    git(&case.work(), &["commit", "--quiet", "-am", "pattern"]);
+    git(&case.work(), &["push", "--quiet", "origin", "main"]);
+    let run = case.run(&["minor", "--issue", "90"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("`crates/a*` is not supported"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(
+        (case.branch(), case.status()),
+        ("main".into(), String::new())
+    );
+}

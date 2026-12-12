@@ -76,6 +76,10 @@ pub struct VersionConfig {
     /// The lockfile sync: a table overriding the preset's fields, or `false` to turn it off.
     #[serde(default)]
     lock: Option<LockConfig>,
+    /// Whether a bump also rewrites the versions of workspace path dependencies; on for
+    /// `builtin:cargo`, off otherwise.
+    #[serde(default)]
+    pins: Option<bool>,
 }
 
 /// `lock = { command = "...", file = "..." }` or `lock = false`.
@@ -202,7 +206,8 @@ impl TryFrom<VersionConfig> for VersionSource {
             (None, Some(preset)) => preset.keys(),
             (None, None) => return Err(ReleaseError::Missing("key")),
         };
-        Self::new(file, format, keys, lock(config.lock, preset)?)
+        let pins = config.pins.unwrap_or(preset == Some(Preset::Cargo));
+        Self::new(file, format, keys, lock(config.lock, preset)?)?.with_pins(pins)
     }
 }
 
@@ -213,6 +218,23 @@ mod tests {
     fn release(text: &str) -> Result<Release, ReleaseError> {
         let config: ReleaseConfig = toml::from_str(text).expect("parses");
         Release::try_from(config)
+    }
+
+    #[test]
+    fn pins_are_on_for_cargo_only_unless_set() {
+        let pins = |text: &str| release(text).unwrap().source().pins();
+        assert!(pins("[version]\nsource = \"builtin:cargo\"\n"));
+        assert!(!pins(
+            "[version]\nsource = \"builtin:cargo\"\npins = false\n"
+        ));
+        assert!(!pins("[version]\nsource = \"builtin:npm\"\n"));
+        assert!(pins(
+            "[version]\nfile = \"x.toml\"\nformat = \"toml\"\nkey = \"a\"\npins = true\n"
+        ));
+        assert_eq!(
+            release("[version]\nsource = \"builtin:npm\"\npins = true\n"),
+            Err(ReleaseError::PinsFormat)
+        );
     }
 
     #[test]

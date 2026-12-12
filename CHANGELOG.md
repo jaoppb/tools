@@ -10,6 +10,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 - `tools architecture check` and an `architecture` cargo feature (on by default): the structural Rust checks shared by aegis and cosmo (struct field count, public fields, primitive fields and collections in modelled layers, tuple groupings, bag struct names, file size, lint exceptions and suppression comments, manifest rules) configured by an `[architecture]` table in `tools.toml`, each rule switchable with `disable`. `tools-core` gains the `architecture` feature with `adapters::architecture::check` (#151, #212)
 
+- `tools release bump` also rewrites the exact versions of workspace path dependencies: every `path` + `version` entry of `[workspace.dependencies]` and of the `dependencies`, `dev-dependencies` and `build-dependencies` tables (also under `target.<cfg>`) of the root manifest and each `[workspace].members` manifest (literal paths and `dir/*`) that holds the previous release version moves to the new one, keeping its operator (`=`, `^`, `~`), comments and layout; other pins are left alone with a notice, and the rewritten manifests are committed with the bump. This lets `cargo update --workspace` succeed for crates published with `version = "=X.Y.Z"` pins. On for `builtin:cargo`, `pins = false` under `[release.version]` turns it off (#207, #211)
+
 ### Changed
 
 - The release workflows (`tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step) now install the released `v0.4.0` binary instead of `v0.4.0-rc.1`. The pin stays a literal `version` (a local action path has no ref, so `latest` is the only alternative and it floats), bumped each release (#197, #202)
