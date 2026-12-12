@@ -9,7 +9,7 @@ use std::ops::Range;
 
 pub mod pins;
 
-use crate::domain::release::{Format, KeyPath, Version, VersionSource};
+use crate::domain::release::{Format, KeyPath, Target, Version, VersionSource};
 
 /// The version read from a manifest, and the key it was found under.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +49,14 @@ pub enum ManifestError {
         /// The key.
         key: KeyPath,
     },
+    /// The first present key does not hold an integer.
+    #[error("{key} in {file} is not an integer")]
+    NotInteger {
+        /// The manifest file.
+        file: String,
+        /// The key.
+        key: KeyPath,
+    },
 }
 
 /// Reads the version: the value of the first candidate key of `source` present in `text`.
@@ -77,6 +85,77 @@ pub fn write_version(
     match source.format() {
         Format::Toml => write_toml(source, text, version),
         Format::Json => write_json(source, text, version),
+    }
+}
+
+/// Reads the integer (a version code) at `target`.
+///
+/// # Errors
+///
+/// Returns [`ManifestError`] when the text does not parse, the key is absent, or it does not
+/// hold a non-negative integer.
+pub fn read_code(target: &Target, text: &str) -> Result<u64, ManifestError> {
+    let source = &target.source();
+    let key = target.key();
+    let integer = match source.format() {
+        Format::Toml => {
+            let document = parse_toml(source, text)?;
+            let item = toml_item(&document, key).ok_or_else(|| no_key(source))?;
+            item.as_integer().and_then(|n| u64::try_from(n).ok())
+        }
+        Format::Json => {
+            let (_, span) = json_span(source, text)?;
+            let raw = text.get(span.range).unwrap_or_default();
+            (!span.string)
+                .then(|| serde_json::from_str::<u64>(raw).ok())
+                .flatten()
+        }
+    };
+    integer.ok_or_else(|| not_integer(source, key))
+}
+
+/// Writes the integer `code` at `target`, as a number, leaving the rest of
+/// `text` as it was.
+///
+/// # Errors
+///
+/// Returns the same [`ManifestError`]s as [`read_code`].
+pub fn write_code(target: &Target, text: &str, code: u64) -> Result<String, ManifestError> {
+    read_code(target, text)?;
+    let source = &target.source();
+    let key = target.key();
+    match source.format() {
+        Format::Toml => {
+            let mut document = parse_toml(source, text)?;
+            let value = key
+                .segments()
+                .iter()
+                .try_fold(document.as_item_mut(), |item, segment| {
+                    item.get_mut(segment.as_str())
+                })
+                .and_then(toml_edit::Item::as_value_mut)
+                .ok_or_else(|| no_key(source))?;
+            let decor = value.decor().clone();
+            let number = i64::try_from(code).map_err(|_| not_integer(source, key))?;
+            *value = toml_edit::Value::from(number);
+            *value.decor_mut() = decor;
+            Ok(document.to_string())
+        }
+        Format::Json => {
+            let (_, span) = json_span(source, text)?;
+            let mut written = String::with_capacity(text.len() + 10);
+            written.push_str(text.get(..span.range.start).unwrap_or_default());
+            written.push_str(&code.to_string());
+            written.push_str(text.get(span.range.end..).unwrap_or_default());
+            Ok(written)
+        }
+    }
+}
+
+fn not_integer(source: &VersionSource, key: &KeyPath) -> ManifestError {
+    ManifestError::NotInteger {
+        file: source.file().to_owned(),
+        key: key.clone(),
     }
 }
 
@@ -388,6 +467,10 @@ mod tests {
         VersionSource::new("manifest", format, keys, None).unwrap()
     }
 
+    fn target(format: Format, key: &str) -> Target {
+        Target::new("manifest", format, KeyPath::parse(key).unwrap()).unwrap()
+    }
+
     const WORKSPACE: &str = r#"[workspace]
 resolver = "3"
 members = ["crates/core"]
@@ -399,6 +482,51 @@ edition = "2024"
 [package]
 version = "9.9.9"
 "#;
+
+    #[test]
+    fn a_version_code_is_read_and_written_as_an_integer_keeping_the_layout() {
+        let toml = target(Format::Toml, "versions.code");
+        let text = "[versions]\napp = \"1.0.0\"\ncode = 10099 # play\n";
+        assert_eq!(read_code(&toml, text).unwrap(), 10_099);
+        assert_eq!(
+            write_code(&toml, text, 20_199).unwrap(),
+            "[versions]\napp = \"1.0.0\"\ncode = 20199 # play\n"
+        );
+        let json = target(Format::Json, "android.code");
+        let text = "{\n  \"android\": { \"code\": 10099 }\n}\n";
+        assert_eq!(read_code(&json, text).unwrap(), 10_099);
+        assert_eq!(
+            write_code(&json, text, 20_199).unwrap(),
+            "{\n  \"android\": { \"code\": 20199 }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_version_code_that_is_not_an_integer_or_is_missing_is_an_error() {
+        let toml = target(Format::Toml, "code");
+        assert!(matches!(
+            read_code(&toml, "code = \"7\"\n"),
+            Err(ManifestError::NotInteger { .. })
+        ));
+        assert!(matches!(
+            read_code(&toml, "code = -1\n"),
+            Err(ManifestError::NotInteger { .. })
+        ));
+        assert!(matches!(
+            read_code(&toml, "other = 1\n"),
+            Err(ManifestError::NoKey { .. })
+        ));
+        let json = target(Format::Json, "code");
+        assert!(matches!(
+            read_code(&json, "{\"code\": \"7\"}"),
+            Err(ManifestError::NotInteger { .. })
+        ));
+        assert!(matches!(
+            read_code(&json, "{\"code\": 1.5}"),
+            Err(ManifestError::NotInteger { .. })
+        ));
+        assert!(write_code(&json, "{\"code\": \"7\"}", 8).is_err());
+    }
 
     #[test]
     fn cargo_reads_the_workspace_version_first() {

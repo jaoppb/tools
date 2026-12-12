@@ -9,6 +9,9 @@
 //! request. A failure before the push puts the tree back on the base branch as it was. It never
 //! pushes to the base branch and never tags: the merged bump is tagged by the tag workflow.
 //!
+//! The `[release.version]` mirrors and version code are checked first (a bump over one that is
+//! not at the current version is refused) and written into the same commit.
+//!
 //! `--dry-run` checks every precondition, including the rotation, and prints the plan without
 //! running the lock or verify commands. Outputs (see [`super::report`]): `version`, `previous`,
 //! `tag`, `branch`, and `pr` once the pull request is open. Exits 0 on success and 2 otherwise.
@@ -30,7 +33,7 @@ use tools_core::domain::release::bump::{ReleaseDate, Target, Values};
 use tools_core::domain::release::changelog::rotate;
 
 use super::report::Reporter;
-use super::{REMOTE, load};
+use super::{REMOTE, load, targets};
 use crate::Exit;
 use cli::Arguments;
 
@@ -40,6 +43,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
     let plan = Plan::new(arguments, &release, &root).map_err(|message| fail(&message))?;
     plan.check_preconditions()
         .map_err(|message| fail(&message))?;
+    plan.check_targets().map_err(|message| fail(&message))?;
     let rotated = plan.rotated_changelog().map_err(|message| fail(&message))?;
     let outputs = [
         ("version", plan.values.version.as_str()),
@@ -214,6 +218,26 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    /// Refuses to bump over a mirror or version code that is not at the current version, and a
+    /// new version that has no version code.
+    fn check_targets(&self) -> Result<(), String> {
+        let source = self.release.source();
+        if source.mirrors().is_empty() && source.version_code().is_none() {
+            return Ok(());
+        }
+        let report = targets::verify(self.release, &self.root, &self.values.previous)?;
+        if !report.drift.is_empty() {
+            return Err(format!(
+                "not bumping over out-of-sync targets (fix them or run `tools release check`):\n{}",
+                report.drift.join("\n")
+            ));
+        }
+        if source.version_code().is_some() {
+            targets::code(&self.values.version)?;
+        }
+        Ok(())
+    }
+
     /// The rotated changelog text, `None` when the bump rotates no changelog.
     fn rotated_changelog(&self) -> Result<Option<String>, String> {
         let Some(file) = self.release.changelog() else {
@@ -245,6 +269,18 @@ impl<'a> Plan<'a> {
             "Version: {} -> {} (tag {} is created after the PR merges)",
             self.values.previous, self.values.version, self.values.tag
         ));
+        let source = self.release.source();
+        for mirror in source.mirrors() {
+            lines.push(format!("Mirror:  {} ({})", mirror.file(), mirror.key()));
+        }
+        if let Some(target) = source.version_code() {
+            let code = targets::code(&self.values.version).unwrap_or_default();
+            lines.push(format!(
+                "Code:    {} ({}) = {code}",
+                target.file(),
+                target.key()
+            ));
+        }
         lines.push(format!("Base:    {}", self.base));
         lines.push(format!("Branch:  {}", self.branch));
         lines.push(format!("Commit:  {}", self.title));
@@ -270,6 +306,10 @@ impl<'a> Plan<'a> {
             write(&self.root.join(&edit.file), &edit.text)?;
         }
         self.check_rewritten(&extra)?;
+        let mirrored = targets::write_all(self.release, &self.root, &self.values.version)?;
+        for file in &mirrored {
+            say(reporter.notice(&format!("{file}: now at {}", self.values.version)));
+        }
         if let Some(lock) = source.lock() {
             say(reporter.notice(&format!("Syncing the lockfile: {}", lock.command())));
             shell::run(lock.command(), &self.root).map_err(|error| error.to_string())?;
@@ -277,7 +317,7 @@ impl<'a> Plan<'a> {
         if let (Some(text), Some(file)) = (rotated, self.release.changelog()) {
             write(&self.root.join(file), text)?;
         }
-        let paths = self.release_paths(&extra)?;
+        let paths = self.release_paths(&extra, &mirrored)?;
         self.git
             .create_branch(&self.branch)
             .map_err(|error| error.to_string())?;
@@ -404,7 +444,7 @@ impl<'a> Plan<'a> {
 
     /// The files to commit, relative to the root: the manifest, the lockfile when tracked and
     /// changed, and the changelog. Fails when anything else changed.
-    fn release_paths(&self, extra: &[Edit]) -> Result<Vec<String>, String> {
+    fn release_paths(&self, extra: &[Edit], mirrored: &[String]) -> Result<Vec<String>, String> {
         let git = |error: tools_core::adapters::git::GitError| error.to_string();
         let prefix = self.git.prefix().map_err(git)?;
         let changed: BTreeSet<String> =
@@ -416,6 +456,12 @@ impl<'a> Plan<'a> {
         for edit in extra.iter().filter(|edit| edit.file != source.file()) {
             paths.push(edit.file.clone());
             allowed.insert(format!("{prefix}{}", edit.file));
+        }
+        for file in mirrored {
+            if !paths.contains(file) {
+                paths.push(file.clone());
+            }
+            allowed.insert(format!("{prefix}{file}"));
         }
         if let Some(file) = lock_file {
             let full = format!("{prefix}{file}");
