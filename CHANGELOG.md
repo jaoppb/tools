@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Added
+
+- `tools architecture check` and an `architecture` cargo feature (on by default): the structural Rust checks shared by aegis and cosmo (struct field count, public fields, primitive fields and collections in modelled layers, tuple groupings, bag struct names, file size, lint exceptions and suppression comments, manifest rules) configured by an `[architecture]` table in `tools.toml`, each rule switchable with `disable`. `tools-core` gains the `architecture` feature with `adapters::architecture::check` (#151, #PR)
+
 ### Changed
 
 - The release workflows (`tag-release.yml`, the CI `release-tag-dry-run` job and `release.yml`'s validate step) now install the released `v0.4.0` binary instead of `v0.4.0-rc.1`. The pin stays a literal `version` (a local action path has no ref, so `latest` is the only alternative and it floats), bumped each release (#197, #202)
