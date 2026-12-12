@@ -11,6 +11,7 @@ use std::fmt;
 pub mod arch;
 pub mod bump;
 pub mod changelog;
+pub mod image;
 mod lock;
 pub mod notes;
 
@@ -24,6 +25,7 @@ pub struct Release {
     bump: bump::Bump,
     changelog: Option<String>,
     arch: Option<arch::Arch>,
+    image: image::Image,
 }
 
 impl Release {
@@ -48,6 +50,7 @@ impl Release {
             bump: bump::Bump::default(),
             changelog: None,
             arch: None,
+            image: image::Image::default(),
         })
     }
 
@@ -80,6 +83,18 @@ impl Release {
             arch: Some(arch),
             ..self
         }
+    }
+
+    /// These settings with `[release.image]` replaced.
+    #[must_use]
+    pub fn with_image(self, image: image::Image) -> Self {
+        Self { image, ..self }
+    }
+
+    /// `[release.image]`, its defaults when the table is absent.
+    #[must_use]
+    pub const fn image(&self) -> &image::Image {
+        &self.image
     }
 
     /// `[release.arch]`, `None` when the table is absent.

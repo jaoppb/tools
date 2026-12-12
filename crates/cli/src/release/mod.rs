@@ -4,6 +4,7 @@
 //! - [`tag`]: create and push the release tag after a push, or as a manual recovery.
 //! - [`bump`]: open the pull request that bumps the version and rotates the changelog.
 //! - [`arch`]: update and check the Arch PKGBUILDs of a release.
+//! - [`image`]: the container image tags of a release tag.
 //! - [`notes`]: the release notes of a tag, from its changelog section.
 //!
 //! Messages and outputs of every verb follow [`report`].
@@ -12,6 +13,7 @@ pub mod arch;
 pub mod bump;
 pub mod check;
 pub mod cli;
+pub mod image;
 pub mod notes;
 pub mod pins;
 pub mod report;
@@ -55,6 +57,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         Arguments::Bump(arguments) => bump::run_with(arguments, reporter),
         Arguments::Notes(arguments) => notes::run_with(arguments, reporter),
         Arguments::Arch(arguments) => arch::run_with(arguments, reporter),
+        Arguments::Image(arguments) => image::run_with(arguments, reporter),
     }
 }
 
