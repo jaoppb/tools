@@ -16,9 +16,14 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        # One pinned nightly (the `fenix` lock) for the whole devShell: dylint links lints against the
-        # compiler's own crates, so it needs `rustc-dev` and `llvm-tools`.
-        nightly = fenix.packages.${system}.latest.withComponents [
+        # One pinned nightly for the whole devShell, the one `dylint_linting` is released against (see
+        # packages/design-lints-iced): dylint links lints against the compiler's own crates, so it
+        # needs `rustc-dev` and `llvm-tools`. Bump the date with the dylint version.
+        nightly = (fenix.packages.${system}.toolchainOf {
+          channel = "nightly";
+          date = "2026-10-01";
+          sha256 = "sha256-3WdpxwqrNvUtIfg04W5JkdKv4VbHBdikX3Jb7YGBRGw=";
+        }).withComponents [
           "cargo" "clippy" "rust-src" "rustc" "rustfmt" "rustc-dev" "llvm-tools-preview"
         ];
         dylint = import ./nix/dylint.nix { inherit pkgs; };
@@ -71,6 +76,10 @@
 
         devShells.default = pkgs.mkShell ({
           packages = with pkgs; [
+            # dylint finds the compiler through rustup: shellHook links the nightly in as
+            # `nix-nightly-<target>` (dylint parses a target out of the name), and the rustup proxies (cargo, rustc) come first so that every cargo
+            # sets RUSTUP_TOOLCHAIN for its children, as dylint's driver build requires.
+            rustup
             nightly
             dylint.cargo-dylint
             dylint.dylint-link
@@ -89,6 +98,12 @@
           ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.mold;
           # Checked by the justfile's `_devshell` guard: recipes run only with this toolchain.
           TOOLS_DEVSHELL = "1";
+          RUSTUP_TOOLCHAIN = "nix-nightly-${pkgs.stdenv.hostPlatform.rust.rustcTarget}";
+          shellHook = ''
+            export RUSTUP_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/tools-devshell/rustup"
+            mkdir -p "$RUSTUP_HOME"
+            RUSTUP_TOOLCHAIN= rustup toolchain link "nix-nightly-${pkgs.stdenv.hostPlatform.rust.rustcTarget}" ${nightly} >/dev/null 2>&1 || true
+          '';
           # Compiled crates are shared across worktrees and `just check-features` builds. Only the
           # devShell has it: `packages.tools` and the checks build in the sandbox without it. Opt
           # out with `RUSTC_WRAPPER=` (see CONTRIBUTING.md "Build cache (sccache)").
