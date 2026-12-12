@@ -1,6 +1,6 @@
 # Tools agent rules
 
-This repository is a monorepo for developer tools, repository management utilities, and GitHub workflow automation (the `tools` CLI: `tools issues`, `tools repo`, `tools project`, `tools changelog`, `tools actions`). This file is the canonical rulebook for humans and agents.
+This repository is a monorepo for developer tools, repository management utilities, GitHub workflow automation, and AI-development tooling (the `tools` CLI: `tools issues`, `tools repo`, `tools project`, `tools changelog`, `tools actions`, `tools design`). This file is the canonical rulebook for humans and agents.
 
 ## 1. Issue workflow
 
@@ -47,6 +47,8 @@ This repository is a monorepo for developer tools, repository management utiliti
 | Workflow lint (`actionlint`) and the release tagging script's tests | `just workflows-check` (part of `just check` and CI) | Enforced |
 | A PR touching `crates/`, `action.yml`, `scripts/` or `.github/workflows/` also touches `CHANGELOG.md` (or has `skip-changelog`) | `Changelog` workflow (`just changelog-check`) | Enforced |
 | Pre-commit formatting & lint validation | Lefthook `pre-commit` (`just setup`) | Enforced |
+
+- **Design linter.** `tools design` (the `design` cargo feature, configured in `tools.toml` `[design]`) checks design tokens and their documents and feeds the web (ESLint, Stylelint) and iced (Dylint) lint adapters under `packages/`. Its guide is `docs/design-linter.md`; keep it in step with any change to `tools design` or an adapter. `just design-web-test` and `just design-iced-test` test the adapters against the fixtures in `crates/core/tests/fixtures/design/` (both run in `just check`).
 
 ## 2. Developer setup & Git hooks
 
