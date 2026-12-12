@@ -13,6 +13,7 @@ pub mod cli;
 pub mod notes;
 pub mod report;
 pub mod tag;
+pub mod targets;
 
 use std::path::{Path, PathBuf};
 

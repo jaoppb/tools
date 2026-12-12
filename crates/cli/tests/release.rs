@@ -459,3 +459,104 @@ fn the_manifest_is_read_next_to_the_given_config() {
         .expect("runs tools");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
+
+const ANDROID: &str = "[release.version]\nsource = \"builtin:cargo\"\nversion_code = { file = \"app/libs.versions.toml\", format = \"toml\", key = \"versions.code\" }\n\n[[release.version.mirrors]]\nfile = \"app/libs.versions.toml\"\nformat = \"toml\"\nkey = \"versions.app\"\n\n[[release.version.mirrors]]\nfile = \"app/package.json\"\nformat = \"json\"\nkey = \"meta.version\"\n";
+
+fn android(case: &Case, version: &str, catalog: (&str, u64), json: &str) {
+    let (file, text) = cargo(version);
+    case.write(ANDROID, (file, &text));
+    case.write(
+        ANDROID,
+        (
+            "app/libs.versions.toml",
+            &format!(
+                "[versions]\napp = \"{}\"\ncode = {}\n",
+                catalog.0, catalog.1
+            )
+            .replace("code =", "code ="),
+        ),
+    );
+    case.write(
+        ANDROID,
+        (
+            "app/package.json",
+            &format!("{{ \"meta\": {{ \"version\": \"{json}\" }} }}\n"),
+        ),
+    );
+}
+
+#[test]
+fn mirrors_and_the_version_code_in_sync_add_the_code_output() {
+    let case = Case::new("sync");
+    android(&case, "0.5.0-rc.2", ("0.5.0-rc.2", 50_002), "0.5.0-rc.2");
+    let run = case.run(&["check", "--tag", "v0.5.0-rc.2"], true);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        run.output,
+        "version=0.5.0-rc.2\ntag=v0.5.0-rc.2\nprerelease=true\nversion-code=50002\n"
+    );
+}
+
+#[test]
+fn the_online_check_outputs_the_code_too() {
+    let case = Case::new("online");
+    let (file, text) = cargo("0.5.0");
+    case.repository(ANDROID, (file, &text));
+    android(&case, "0.5.0", ("0.5.0", 50_099), "0.5.0");
+    let run = case.run(&["check"], false);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stdout
+            .ends_with("prerelease=false\nversion-code=50099\n"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn every_drifted_mirror_and_a_stale_code_fail_the_check_with_exit_1() {
+    let case = Case::new("drift");
+    android(&case, "0.5.0", ("0.4.0", 40_099), "0.4.9");
+    for words in [&["check", "--tag", "v0.5.0"][..], &["check"][..]] {
+        let run = case.run(words, true);
+        assert_eq!(run.code, 1, "{run:?}");
+        assert_eq!(run.output, "");
+        assert!(
+            run.stderr.contains("::error::app/libs.versions.toml (versions.app) is '0.4.0' but Cargo.toml is '0.5.0'"),
+            "{run:?}"
+        );
+        assert!(
+            run.stderr
+                .contains("app/package.json (meta.version) is '0.4.9'"),
+            "{run:?}"
+        );
+        assert!(
+            run.stderr.contains(
+                "app/libs.versions.toml (versions.code) is 40099 but version 0.5.0 has code 50099"
+            ),
+            "{run:?}"
+        );
+    }
+}
+
+#[test]
+fn a_version_that_is_not_a_release_has_no_code_and_fails() {
+    let case = Case::new("nocode");
+    android(&case, "0.5.0-dev", ("0.5.0-dev", 1), "0.5.0-dev");
+    let run = case.run(&["check", "--tag", "v0.5.0"], true);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(run.stderr.contains("no version code is derived"), "{run:?}");
+}
+
+#[test]
+fn an_unreadable_mirror_or_a_missing_key_exits_2() {
+    let case = Case::new("unreadable");
+    android(&case, "0.5.0", ("0.5.0", 50_099), "0.5.0");
+    std::fs::remove_file(case.work().join("app/package.json")).expect("remove");
+    let run = case.run(&["check", "--tag", "v0.5.0"], true);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("package.json"), "{run:?}");
+    case.write(ANDROID, ("app/package.json", "{ \"meta\": {} }\n"));
+    let run = case.run(&["check", "--tag", "v0.5.0"], true);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("meta.version"), "{run:?}");
+}

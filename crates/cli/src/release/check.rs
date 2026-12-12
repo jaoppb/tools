@@ -6,7 +6,9 @@
 //! `--tag <tag>` it does not query `origin`: it exits 0 when the tag is the version's release tag
 //! (outputs `version`, `tag`, `prerelease`) and 1 otherwise, also when the version is not a
 //! release version (`X.Y.Z` or `X.Y.Z-rc.N`). It exits 2 when the configuration, the manifest or
-//! `origin` cannot be read. Messages and outputs follow [`super::report`].
+//! `origin` cannot be read. Both modes also read the `[release.version]` mirrors and version
+//! code: a value that differs from the version exits 1 with one error per difference, and the
+//! output `version-code` is added when a code is declared. Messages and outputs follow [`super::report`].
 
 use tools_core::adapters::git::Git;
 use tools_core::adapters::manifest::{Found, read_version};
@@ -14,6 +16,7 @@ use tools_core::domain::release::{Release, TagMismatch, Version};
 
 use super::cli::CheckArguments;
 use super::report::Reporter;
+use super::targets;
 use super::{REMOTE, load};
 use crate::Exit;
 
@@ -30,8 +33,18 @@ pub fn run_with(arguments: &CheckArguments, reporter: &Reporter) -> Result<Exit,
     let text = std::fs::read_to_string(&path)
         .map_err(|error| fail(&format!("cannot read {}: {error}", path.display())))?;
     let found = read_version(release.source(), &text).map_err(|error| fail(&error))?;
+    let synced = targets::verify(&release, &root, &found.version).map_err(|error| fail(&error))?;
+    if !synced.drift.is_empty() {
+        let lines: Vec<String> = synced
+            .drift
+            .iter()
+            .map(|line| reporter.error(line))
+            .collect();
+        return Err(Exit::new(lines.join("\n"), 1));
+    }
+    let code = synced.code.map(|code| code.to_string());
     if let Some(given) = arguments.tag() {
-        return check_tag(&release, &found, given, reporter);
+        return check_tag(&release, &found, given, code.as_deref(), reporter);
     }
     let tag = release.tag_for(&found.version);
     let existing = Git::new(&root)
@@ -47,6 +60,9 @@ pub fn run_with(arguments: &CheckArguments, reporter: &Reporter) -> Result<Exit,
     ];
     if let Some(prerelease) = prerelease(&found.version) {
         outputs.push(("prerelease", prerelease));
+    }
+    if let Some(code) = code.as_deref() {
+        outputs.push(("version-code", code));
     }
     reporter
         .outputs(&outputs)
@@ -85,18 +101,23 @@ fn check_tag(
     release: &Release,
     found: &Found,
     given: &str,
+    code: Option<&str>,
     reporter: &Reporter,
 ) -> Result<Exit, Exit> {
     let file = release.source().file();
     let version = &found.version;
     match release.check_tag(version, given) {
         Ok(()) => {
+            let mut outputs = vec![
+                ("version", version.as_str()),
+                ("tag", given),
+                ("prerelease", prerelease(version).unwrap_or("false")),
+            ];
+            if let Some(code) = code {
+                outputs.push(("version-code", code));
+            }
             reporter
-                .outputs(&[
-                    ("version", version.as_str()),
-                    ("tag", given),
-                    ("prerelease", prerelease(version).unwrap_or("false")),
-                ])
+                .outputs(&outputs)
                 .map_err(|error| {
                     Exit::failed(reporter.error(&format!("cannot write the outputs: {error}")))
                 })?;

@@ -669,3 +669,112 @@ fn an_unsupported_member_pattern_fails_and_rolls_back() {
         ("main".into(), String::new())
     );
 }
+
+const ANDROID: &str = "[release.version]\nfile = \"package.json\"\nformat = \"json\"\nkey = \"version\"\nversion_code = { file = \"app/libs.versions.toml\", format = \"toml\", key = \"versions.code\" }\n\n[[release.version.mirrors]]\nfile = \"app/libs.versions.toml\"\nformat = \"toml\"\nkey = \"versions.app\"\n\n[[release.version.mirrors]]\nfile = \"app/meta.json\"\nformat = \"json\"\nkey = \"meta.version\"\n";
+
+const CATALOG: &str = "[versions]\napp = \"0.3.0\" # the app\ncode = 30099\n";
+
+fn android_case(name: &str, catalog: &str) -> Case {
+    let case = Case::new(name, ANDROID, "0.3.0", CHANGELOG);
+    std::fs::create_dir_all(case.work().join("app")).expect("dir");
+    case.put("app/libs.versions.toml", catalog);
+    case.put(
+        "app/meta.json",
+        "{ \"meta\": { \"version\": \"0.3.0\" } }\n",
+    );
+    git(&case.work(), &["add", "."]);
+    git(&case.work(), &["commit", "--quiet", "-m", "android"]);
+    git(&case.work(), &["push", "--quiet", "origin", "main"]);
+    case
+}
+
+#[test]
+fn a_bump_writes_every_mirror_and_the_version_code_in_the_same_commit() {
+    let case = android_case("android", CATALOG);
+    let run = case.run(&["minor", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        case.read("app/libs.versions.toml"),
+        "[versions]\napp = \"0.4.0\" # the app\ncode = 40099\n"
+    );
+    assert_eq!(
+        case.read("app/meta.json"),
+        "{ \"meta\": { \"version\": \"0.4.0\" } }\n"
+    );
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "app/libs.versions.toml\napp/meta.json\npackage.json");
+    assert_eq!(case.status(), "");
+}
+
+#[test]
+fn a_release_candidate_bump_moves_the_code_below_the_final_release() {
+    let case = android_case("android-rc", CATALOG);
+    let run = case.run(&["minor", "--rc", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(case.read("app/libs.versions.toml").contains("code = 40001"));
+}
+
+#[test]
+fn a_bump_over_a_drifted_mirror_or_code_is_refused_and_changes_nothing() {
+    let drifted = CATALOG.replace("0.3.0", "0.2.0").replace("30099", "20099");
+    for dry in [false, true] {
+        let case = android_case("android-drift", &drifted);
+        let start = case.head();
+        let mut words = vec!["minor", "--issue", "5"];
+        if dry {
+            words.push("--dry-run");
+        }
+        let run = case.run(&words);
+        assert_eq!(run.code, 2, "{run:?}");
+        assert!(
+            run.stderr.contains("not bumping over out-of-sync targets"),
+            "{run:?}"
+        );
+        assert!(
+            run.stderr
+                .contains("app/libs.versions.toml (versions.app) is '0.2.0'"),
+            "{run:?}"
+        );
+        assert!(
+            run.stderr
+                .contains("(versions.code) is 20099 but version 0.3.0 has code 30099"),
+            "{run:?}"
+        );
+        assert_eq!((case.head(), case.status()), (start, String::new()));
+        assert!(!case.has_branch("chore/5"));
+    }
+}
+
+#[test]
+fn the_dry_run_lists_the_targets_and_writes_nothing() {
+    let case = android_case("android-dry", CATALOG);
+    let run = case.run(&["minor", "--issue", "5", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr.contains("Mirror:  app/meta.json (meta.version)"),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr
+            .contains("Code:    app/libs.versions.toml (versions.code) = 40099"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.read("app/libs.versions.toml"), CATALOG);
+}
+
+#[test]
+fn a_new_version_without_a_code_is_refused_before_anything_changes() {
+    let case = android_case("android-range", CATALOG);
+    let run = case.run(&["0.100.0", "--issue", "5"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("no version code for 0.100.0"),
+        "{run:?}"
+    );
+    assert_eq!(case.status(), "");
+}
