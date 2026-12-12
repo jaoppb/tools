@@ -1,0 +1,1 @@
+pub struct Loud { id: Id } // arch-lint: allow(no-unwrap-expect)

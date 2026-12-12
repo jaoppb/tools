@@ -7,6 +7,7 @@
 //! `Config::spec_for`, `Config::actions` and `Config::release` are the only callers.
 
 mod actions;
+mod architecture;
 mod labels;
 mod milestones;
 mod project;
@@ -15,6 +16,7 @@ mod rulesets;
 mod settings;
 
 pub use actions::ActionsConfig;
+pub use architecture::ArchitectureConfig;
 pub use labels::{LabelsConfig, LabelsOverlayConfig};
 pub use milestones::{MilestonesConfig, MilestonesOverlayConfig};
 pub use project::ProjectConfig;

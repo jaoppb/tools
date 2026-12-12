@@ -1,0 +1,2 @@
+// the arch-lint rules live elsewhere
+pub struct Loud { id: Id }

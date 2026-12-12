@@ -1,0 +1,6 @@
+pub fn unit() -> () {}
+pub fn closure(run: impl Fn(A, B) -> C) {}
+pub fn dynamic(store: &(dyn Store + Send)) {}
+pub struct Marker(A);
+pub enum Event { Moved(A, B) }
+pub fn body() { let _pair = (1, 2); }

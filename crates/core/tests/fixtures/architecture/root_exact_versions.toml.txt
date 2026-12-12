@@ -1,0 +1,5 @@
+[workspace.dependencies]
+serde = "=1.0.1"
+clap = { version = "=4.0.0", features = ["std"] }
+tools = { path = "crates/tools" }
+gitdep = { git = "https://example.com/x", rev = "abc" }
