@@ -267,6 +267,7 @@ impl Package {
                 found.push(format!("{}: no `{name}=` line", self.file));
             }
         }
+        found.extend(self.uncovered(text));
         if let (Kind::Release, Some(version)) = (self.kind, version)
             && let Some(current) = assignments(text, "pkgver").first().map(|(_, v)| v.clone())
             && current.trim_matches(['\'', '"']) != version
@@ -275,6 +276,46 @@ impl Package {
                 "{}: pkgver is {current} but the release version is {version}",
                 self.file
             ));
+        }
+        found
+    }
+}
+
+impl Package {
+    /// The checksum arrays (`sha256sums`, `sha256sums_<arch>`) of a release package's PKGBUILD
+    /// `text` that hold a digest but that no `sums` entry covers: `update` would leave them at the
+    /// previous release's value. An array of `SKIP` entries only has nothing to go stale.
+    #[must_use]
+    pub fn uncovered(&self, text: &str) -> Vec<String> {
+        if self.kind != Kind::Release {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            let at = start;
+            start += line.len();
+            let Some((name, _)) = line.split_once('=') else {
+                continue;
+            };
+            let covered = self.sums.iter().any(|sum| sum.array == name);
+            if covered || Sum::new(name, Source::Url("x".into())).is_err() {
+                continue;
+            }
+            let rest = &text[at + name.len() + 1..];
+            let body = rest
+                .strip_prefix('(')
+                .map_or("", |r| r.split(')').next().unwrap_or(r));
+            let pinned = body
+                .split_whitespace()
+                .map(|entry| entry.trim_matches(['\'', '"']))
+                .any(|entry| !entry.is_empty() && entry != "SKIP");
+            if pinned {
+                found.push(format!(
+                    "{}: `{name}` holds digests but no `sums` entry covers it, so `update` would keep the previous release's: declare `{name}` under `sums`, or set it to 'SKIP'",
+                    self.file
+                ));
+            }
         }
         found
     }

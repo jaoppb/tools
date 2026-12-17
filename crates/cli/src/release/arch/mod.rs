@@ -101,6 +101,7 @@ pub fn update(
         let text = std::fs::read_to_string(&path).map_err(|error| {
             Exit::failed(reporter.error(&format!("cannot read {}: {error}", path.display())))
         })?;
+        errors.extend(package.uncovered(&text));
         let mut digests: Vec<(String, String)> = Vec::new();
         for sum in package.sums() {
             let url = sum.url(version, &tag, repo);

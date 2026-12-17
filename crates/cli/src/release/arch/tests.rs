@@ -215,3 +215,59 @@ fn lint_reads_the_declared_file_not_the_directorys_pkgbuild() {
     let error = lint(&dir.join("PKGBUILD-bin"), true).unwrap_err();
     assert!(error.contains("makepkg --printsrcinfo failed"), "{error}");
 }
+
+const NO_SUMS: &str = r#"
+[github.repository]
+owner = "o"
+name = "n"
+
+[release.version]
+source = "builtin:cargo"
+
+[[release.arch.packages]]
+file = "arch/app/PKGBUILD"
+"#;
+
+fn without_sums(name: &str, text: &str) -> Fixture {
+    let f = fixture(name);
+    std::fs::write(f.dir.join("arch/app/PKGBUILD"), text).unwrap();
+    let release = load_from_str(NO_SUMS).unwrap().release().unwrap().unwrap();
+    Fixture { release, ..f }
+}
+
+const STALE: &str = "pkgname=app\npkgver=1.0.0\npkgrel=4\nsource=(\"a-$pkgver.tar.gz\")\nsha256sums=('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')\n";
+
+#[test]
+fn update_refuses_a_digest_array_no_sums_entry_covers() {
+    let f = without_sums("nosums", STALE);
+    let (d, ..) = fake(true);
+    let error = run(&f, "1.2.3", false, &d).unwrap_err();
+    assert_eq!(error.code, 1);
+    assert!(
+        error.text.contains("`sha256sums` holds digests"),
+        "{}",
+        error.text
+    );
+    assert_eq!(read(&f, "arch/app/PKGBUILD"), STALE);
+}
+
+#[test]
+fn update_accepts_an_uncovered_skip_only_array() {
+    let f = without_sums("skip", &pkgbuild(""));
+    let (d, ..) = fake(true);
+    assert_eq!(run(&f, "1.2.3", false, &d).unwrap().code, 0);
+    assert!(read(&f, "arch/app/PKGBUILD").contains("pkgver=1.2.3"));
+}
+
+#[test]
+fn check_flags_a_digest_array_no_sums_entry_covers() {
+    let f = without_sums("checknosums", STALE);
+    let reporter = Reporter::new(false, None);
+    let error = check(f.release.arch().unwrap(), &f.dir, None, &reporter).unwrap_err();
+    assert_eq!(error.code, 1);
+    assert!(
+        error.text.contains("no `sums` entry covers it"),
+        "{}",
+        error.text
+    );
+}
