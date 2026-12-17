@@ -9,6 +9,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 ### Fixed
 
 - `tools release arch publish` and `tools release arch check` run `makepkg --printsrcinfo -p <file>` on the declared PKGBUILD instead of the directory's `PKGBUILD`, so two packages declared in one directory (for example `PKGBUILD` and `PKGBUILD-bin`) each get their own `.SRCINFO` and each is linted (#240, #248)
+- `tools release arch update` and `tools release arch check` refuse a release package whose PKGBUILD has a `sha256sums` or `sha256sums_<arch>` array holding digests that no `sums` entry covers (an array of `SKIP` entries is exempt), instead of reporting success while `update` kept the previous release's stale digests; `update` writes nothing and exits 1, `check` exits 1. The README names when `sums` is required (#241, #249)
 
 ## [0.5.0] - 2026-12-12
 
