@@ -8,6 +8,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [0.5.1] - 2026-12-17
 
+> **Migration guide:** [v0.5.0 → v0.5.1](docs/migrations/v0.5.1.md).
+
 ### Fixed
 
 - `tools release arch publish` and `tools release arch check` run `makepkg --printsrcinfo -p <file>` on the declared PKGBUILD instead of the directory's `PKGBUILD`, so two packages declared in one directory (for example `PKGBUILD` and `PKGBUILD-bin`) each get their own `.SRCINFO` and each is linted (#240, #248)
