@@ -205,7 +205,12 @@ pub fn publish(
             }
         }
         if found.is_empty() {
-            match runner.run("makepkg", &["--printsrcinfo"], Some(dir), &[]) {
+            let file = path.file_name().map_or_else(
+                || "PKGBUILD".into(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            // `-p`: a directory can hold several declared PKGBUILDs; read this one, not `./PKGBUILD`.
+            match runner.run("makepkg", &["--printsrcinfo", "-p", &file], Some(dir), &[]) {
                 Ok(srcinfo) => srcinfos.push(srcinfo),
                 Err(error) => {
                     problems.push(format!(
