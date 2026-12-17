@@ -63,7 +63,7 @@ items = [
     { title = "v0.3.1", description = "Patch: Nix package builds; release-note links at the tag", state = "closed" },
     { title = "v0.4.0", description = "Post-release iteration: audit rules on the workflow engine", state = "closed" },
     { title = "v0.5.0", description = "Language-agnostic design token checking: template plus per-language checkers", state = "closed" },
-    { title = "v0.5.1", description = "Patch: tools release arch fixes for PKGBUILD checksums and shared-directory .SRCINFO", state = "open" },
+    { title = "v0.5.1", description = "Patch: tools release arch fixes for PKGBUILD checksums and shared-directory .SRCINFO", state = "closed" },
     { title = "v0.6.0", description = "Deterministic review engine: plan diffing, diff classification, and round ledger for plan-review and diff-review", state = "open" },
     { title = "v0.7.0", description = "Release and repository automation: bump issue, worktree bumps, milestone closing, tag rulesets, backlog milestone", state = "open" },
     { title = "v0.8.0", description = "Design tokens: platform-neutral mapping, Jetpack Compose adapter, cross-group checks", state = "open" },
