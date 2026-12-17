@@ -201,3 +201,17 @@ fn check_rejects_bash_syntax_errors() {
     let error = check(f.release.arch().unwrap(), &f.dir, None, &reporter).unwrap_err();
     assert!(error.text.contains("bash -n failed"));
 }
+
+#[test]
+fn lint_reads_the_declared_file_not_the_directorys_pkgbuild() {
+    if !on_path("makepkg") {
+        return;
+    }
+    let f = fixture("lint");
+    let dir = f.dir.join("arch/app");
+    // `PKGBUILD` is valid; `PKGBUILD-bin` has no pkgname, which makepkg rejects.
+    std::fs::write(dir.join("PKGBUILD-bin"), "pkgver=1.0.0\npkgrel=1\n").unwrap();
+    assert!(lint(&dir.join("PKGBUILD"), true).is_ok());
+    let error = lint(&dir.join("PKGBUILD-bin"), true).unwrap_err();
+    assert!(error.contains("makepkg --printsrcinfo failed"), "{error}");
+}

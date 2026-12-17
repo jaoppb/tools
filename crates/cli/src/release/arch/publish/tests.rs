@@ -33,6 +33,23 @@ aur = "app-git"
 file = "arch/local/PKGBUILD"
 "#;
 
+const SHARED: &str = r#"
+[github.repository]
+owner = "o"
+name = "n"
+
+[release.version]
+source = "builtin:cargo"
+
+[[release.arch.packages]]
+file = "arch/shared/PKGBUILD"
+aur = "shared"
+
+[[release.arch.packages]]
+file = "arch/shared/PKGBUILD-bin"
+aur = "shared-bin"
+"#;
+
 #[derive(Default)]
 struct Fake {
     calls: RefCell<Vec<String>>,
@@ -41,6 +58,8 @@ struct Fake {
     push_fails_for: Option<&'static str>,
     no_makepkg: bool,
     clone_fails: bool,
+    /// The `.SRCINFO` found in each clone when it was staged, by package.
+    staged: RefCell<Vec<(String, String)>>,
 }
 
 impl Runner for Fake {
@@ -60,7 +79,29 @@ impl Runner for Fake {
             .map(|n| n.to_string_lossy().into_owned());
         match (program, args.first().copied()) {
             ("makepkg", _) if self.no_makepkg => Err("makepkg: command not found".into()),
-            ("makepkg", _) => Ok("pkgbase = demo\n".into()),
+            ("makepkg", _) => {
+                // Like makepkg: the file named by `-p`, else `./PKGBUILD`, in the working directory.
+                let file = args
+                    .iter()
+                    .position(|a| *a == "-p")
+                    .and_then(|i| args.get(i + 1))
+                    .copied()
+                    .unwrap_or("PKGBUILD");
+                let text = std::fs::read_to_string(dir.unwrap().join(file)).unwrap();
+                let base = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("pkgbase="))
+                    .unwrap_or("demo");
+                Ok(format!("pkgbase = {base}\n"))
+            }
+            ("git", Some("add")) => {
+                let dir = dir.unwrap();
+                if let Ok(srcinfo) = std::fs::read_to_string(dir.join(".SRCINFO")) {
+                    let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+                    self.staged.borrow_mut().push((name, srcinfo));
+                }
+                Ok(String::new())
+            }
             ("git", Some("clone")) if self.clone_fails => Err(format!("clone failed with {KEY}")),
             ("git", Some("clone")) => {
                 std::fs::create_dir_all(args.last().unwrap()).unwrap();
@@ -87,7 +128,7 @@ struct Fixture {
 fn fixture(name: &str) -> Fixture {
     let dir = std::env::temp_dir().join(format!("tools-publish-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for pkg in ["app", "app-bin", "app-git", "local"] {
+    for pkg in ["app", "app-bin", "app-git", "local", "shared"] {
         std::fs::create_dir_all(dir.join("arch").join(pkg)).unwrap();
         std::fs::write(
             dir.join("arch").join(pkg).join("PKGBUILD"),
@@ -95,6 +136,16 @@ fn fixture(name: &str) -> Fixture {
         )
         .unwrap();
     }
+    std::fs::write(
+        dir.join("arch/shared/PKGBUILD"),
+        "pkgbase=shared\npkgname=shared\npkgver=1.2.3\npkgrel=1\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("arch/shared/PKGBUILD-bin"),
+        "pkgbase=shared-bin\npkgname=shared-bin\npkgver=1.2.3\npkgrel=1\n",
+    )
+    .unwrap();
     std::fs::write(dir.join("arch/app/app.install"), "post_install() {}\n").unwrap();
     let release = load_from_str(TOOLS).unwrap().release().unwrap().unwrap();
     Fixture { dir, release }
@@ -161,6 +212,27 @@ fn files_and_srcinfo_are_staged_into_the_clone() {
     let calls = fake.calls.borrow().join("\n");
     assert!(calls.contains("git add --all"));
     assert!(calls.contains("makepkg --printsrcinfo"));
+}
+
+#[test]
+fn two_packages_in_one_directory_each_get_their_own_srcinfo() {
+    let mut f = fixture("shared");
+    f.release = load_from_str(SHARED).unwrap().release().unwrap().unwrap();
+    let fake = Fake::default();
+    run(&f, "1.2.3", true, None, &fake).unwrap();
+    let staged = fake.staged.borrow();
+    let srcinfo = |name: &str| {
+        staged
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("{name} was not staged"))
+            .1
+            .clone()
+    };
+    assert_eq!(srcinfo("shared"), "pkgbase = shared\n");
+    assert_eq!(srcinfo("shared-bin"), "pkgbase = shared-bin\n");
+    let calls = fake.calls.borrow().join("\n");
+    assert!(calls.contains("makepkg --printsrcinfo -p PKGBUILD-bin"));
 }
 
 #[test]

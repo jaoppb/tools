@@ -191,7 +191,7 @@ fn on_path(program: &str) -> bool {
     Command::new(program).arg("--version").output().is_ok()
 }
 
-/// `bash -n` on the PKGBUILD, then `makepkg --printsrcinfo` in its directory when installed.
+/// `bash -n` on the PKGBUILD, then `makepkg --printsrcinfo -p <file>` in its directory when installed.
 fn lint(path: &Path, makepkg: bool) -> Result<(), String> {
     let syntax = Command::new("bash")
         .arg("-n")
@@ -206,8 +206,11 @@ fn lint(path: &Path, makepkg: bool) -> Result<(), String> {
     }
     if makepkg {
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let file = path.file_name().unwrap_or_else(|| "PKGBUILD".as_ref());
         let parsed = Command::new("makepkg")
             .arg("--printsrcinfo")
+            .arg("-p")
+            .arg(file)
             .current_dir(dir)
             .output()
             .map_err(|error| format!("cannot run makepkg: {error}"))?;
