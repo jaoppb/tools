@@ -8,7 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Added
 
-- `tools review plan snapshot|diff` and the offline `review` cargo feature: a `review-plan/v1` snapshot of an issue body (scope, non-goals, acceptance criteria, grill decisions, dependencies, touched files) read from fixed Markdown headings, and a semantic diff that ignores prose-only edits and reports field changes, dependency edge additions and removals, and cycles (#162, #254)
+- `tools review plan snapshot|diff` and the offline `review` cargo feature: a `review-plan/v1` snapshot of an issue body (scope, non-goals, acceptance criteria, grill decisions, dependencies, touched files) read from fixed Markdown headings, and a semantic diff that ignores prose-only edits and reports field changes, dependency edge additions and removals, and cycles (#162, #255)
 
 ## [0.5.1] - 2026-12-17
 
