@@ -122,7 +122,7 @@ severity = "error"
 
 [[restrict-use]]
 name = "review-isolation"
-files = ["crates/cli/src/review/**", "crates/cli/tests/review.rs"]
+files = ["crates/cli/src/review/**", "crates/cli/tests/review.rs", "crates/cli/tests/review_diff.rs"]
 deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "crate::release::**", "crate::design::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**", "tools::release::**", "tools::design::**"]
 message = "the review group must not depend on the other groups"
 severity = "error"
