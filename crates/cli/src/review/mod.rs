@@ -4,12 +4,15 @@
 //! - `plan snapshot` extracts `review-plan/v1` from Markdown issue bodies.
 //! - `plan diff` reports what changed between two snapshots.
 //! - `diff classify` picks baselines and lenses for a git range with declarative rules.
+//! - `findings parse` validates reviewer output; `ledger` keeps findings and the round verdict.
 //!
 //! Exit codes: 0 ok, 1 violations (a plan change or cycle), 2 bad input (`diff classify` is
 //! information: 0 or 2).
 
 pub mod cli;
 pub mod diff;
+pub mod findings;
+pub mod ledger;
 pub mod plan;
 
 use std::io::Write;
@@ -34,6 +37,8 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
 pub fn run_to(arguments: &Arguments, out: &mut dyn Write) -> Result<Exit, Exit> {
     match arguments {
         Arguments::Diff(arguments) => diff::run_to(arguments, out),
+        Arguments::Findings(arguments) => findings::run_to(arguments, out),
+        Arguments::Ledger(arguments) => ledger::run_to(arguments, out),
         Arguments::Plan(arguments) => plan::run_to(arguments, out),
     }
 }
