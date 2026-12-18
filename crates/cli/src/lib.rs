@@ -2,7 +2,7 @@
 //! workflows.
 //!
 //! Each noun is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`,
-//! `architecture`, all on
+//! `architecture`, `review`, all on
 //! by default), so a
 //! build can carry only the groups it needs; `config`, which only rewrites `tools.toml`, is always
 //! built. Read-only verbs are always `check`; verbs that write are `sync` and `migrate`.
@@ -26,6 +26,8 @@ pub mod project;
 pub mod release;
 #[cfg(feature = "repo")]
 pub mod repo;
+#[cfg(feature = "review")]
+pub mod review;
 
 pub use exit::Exit;
 
@@ -56,5 +58,7 @@ pub fn run(invocation: Invocation) -> Result<Exit, Exit> {
         Invocation::Project(arguments) => project::run(&arguments),
         #[cfg(feature = "release")]
         Invocation::Release(arguments) => release::run(&arguments),
+        #[cfg(feature = "review")]
+        Invocation::Review(arguments) => review::run(&arguments),
     }
 }

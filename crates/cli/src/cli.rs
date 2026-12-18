@@ -103,6 +103,9 @@ pub enum Invocation {
     /// `tools release check`.
     #[cfg(feature = "release")]
     Release(crate::release::cli::Arguments),
+    /// `tools review plan snapshot|diff`.
+    #[cfg(feature = "review")]
+    Review(crate::review::cli::Arguments),
 }
 
 /// The whole command tree: the shared flags and one subcommand per enabled group.
@@ -154,6 +157,8 @@ pub fn command() -> Command {
     let root = root.subcommand(crate::project::cli::command());
     #[cfg(feature = "release")]
     let root = root.subcommand(crate::release::cli::command());
+    #[cfg(feature = "review")]
+    let root = root.subcommand(crate::review::cli::command());
     root
 }
 
@@ -232,6 +237,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
                 ))
             },
         ),
+        #[cfg(feature = "review")]
+        Some(("review", group)) => crate::review::cli::parse(group).map(Invocation::Review),
         _ => Err(missing_verb()),
     }
 }
