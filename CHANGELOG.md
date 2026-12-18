@@ -9,6 +9,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 ### Added
 
 - `tools review plan snapshot|diff` and the offline `review` cargo feature: a `review-plan/v1` snapshot of an issue body (scope, non-goals, acceptance criteria, grill decisions, dependencies, touched files) read from fixed Markdown headings, and a semantic diff that ignores prose-only edits and reports field changes, dependency edge additions and removals, and cycles (#162, #255)
+- `tools review diff classify <base>..<head> [--prev <sha>] [--ledger ledger.json] [--json]`: a `review-diff/v1` classification that replaces the 20/30/50/80 line thresholds with signals read from `git diff` (file kinds by glob, added or removed `pub` items and `fn` signatures, Markdown headings, top-level config keys). Declarative CEL rules, with built-in defaults and optional `[review.kinds]`, `[review.lenses.*]` and `[review.baselines.*]` overrides in `tools.toml`, pick the baselines and lenses and, for a later round, the invalidated and newly activated lenses and the baselines to re-run; every decision names its rule and a file of unknown kind re-runs everything by an explicit rule (#163, #256)
 
 ## [0.5.1] - 2026-12-17
 

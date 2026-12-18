@@ -137,15 +137,33 @@ tools actions check --workflows <DIR>     # other directories than .github/workf
 tools architecture check                  # exit 1 and list file:line [rule] message for every violation
 ```
 
-**`tools review`**: the deterministic review engine behind plan-review and diff-review, offline (no GitHub calls). Today it has the plan pillar; the design is `docs/spikes/review-engine.md` (spike #150). Exit codes: `0` ok, `1` a change or violation, `2` bad input.
+**`tools review`**: the deterministic review engine behind plan-review and diff-review, offline (no GitHub calls). Today it has the plan and diff pillars; the design is `docs/spikes/review-engine.md` (spike #150). Exit codes: `0` ok, `1` a change or violation, `2` bad input.
 
 ```bash
 tools review plan snapshot 162.md [-o snap.json]            # review-plan/v1 from a Markdown issue body (id = the numeric file stem; `-` reads stdin and needs --id)
 gh issue view 162 --json body -q .body | tools review plan snapshot - --id 162
 tools review plan diff old.json new.json [--json]            # exit 1 on a changed field, an added or removed dependency edge, or a cycle
+tools review diff classify main..HEAD [--prev <sha>] [--ledger ledger.json] [--json] [-C <dir>]   # review-diff/v1: baselines, lenses, trivial; exit 0, or 2 on bad input
 ```
 
 A body is read by its `##`/`###` headings: `Description` (the `scope`), `Dependencies` and `Definition of Done` (the `acceptance_criteria`) are required, and a missing one exits 2 naming it; `Non-goals` (or `Out of scope`), `Grill decisions` and `Touched files` are optional. Lists are compared as sets of normalised strings, so re-wrapping, bullet and checkbox style and emphasis report no change.
+
+`diff classify` replaces the line thresholds with facts read from `git diff`: each file has a kind (`workflow`, `manifest`, `test`, `script`, `docs`, `config`, `code`, else `unknown`, by glob) and structural line signals (added or removed `pub` items and `fn` signatures in Rust, Markdown headings, top-level TOML/YAML/JSON keys and `[table]` headers; lockfiles carry none). Declarative CEL rules over `diff` (the range) and `delta` (since `--prev`, or the ledger's `prev_round_sha`) pick the baselines (`code-quality`, `docs-quality`) and the active lenses (`security` (hard), `testing`, `data`, `devops`, `api-docs`, `api-contract`); `--ledger` reads only `prev_round_sha` and `active_lenses`. A diff is `trivial` only when no hard lens is active and nothing changes a signature, heading or config key, adds, removes or renames a file, or has an unknown kind (in a later round the delta is judged, and only an invalidated or new hard lens blocks it). Round 2 adds `invalidated_lenses`, `newly_activated_lenses` and `baseline_rerun`; a delta touching a file of unknown kind re-runs everything by the explicit `unknown-kind-rerun` rule. Every decision carries the rule that fired. Override or add rules and kinds in `tools.toml`:
+
+```toml
+[review.kinds]
+generated = ["**/*.gen.rs"]              # tried before the built-in kinds
+
+[review.lenses.security]                 # a built-in lens: give only what changes
+hard = true
+when = 'diff.files.exists(f, f.kind == "workflow")'
+invalidated_by = 'delta.files.exists(f, f.kind == "workflow")'
+
+[review.baselines.docs-quality]          # `when` over `diff`, `invalidated_by` over `delta`
+when = 'diff.files.exists(f, f.kind == "docs")'
+```
+
+A new lens needs `when` (its `invalidated_by` defaults to any change in the delta); `when = 'false'` turns a built-in lens off. Files carry `path`, `old_path`, `status`, `kind`, `added`, `removed` and the signals; `diff.lines` has `added`, `removed`, `total`, and `diff.signals` has `pub_signature`, `fn_signature`, `md_heading`, `config_key` (each also with `_added` and `_removed`); `round` is 1 or 2.
 
 **`tools design`**: the design linter, an AI-development tool. It checks that the token file, `DESIGN.md`, `PRODUCT.md` and the surface files agree, and prints the lint-rule catalogue that the adapters enforce: ESLint and Stylelint plugins for the web (`packages/design-lints-web`) and a Dylint library for iced (`packages/design-lints-iced`). Configured under `[design]`; the full guide, with the token file, adapters and test fixtures, is [docs/design-linter.md](docs/design-linter.md).
 ```bash

@@ -5,11 +5,13 @@ use clap::{ArgMatches, Command};
 
 use crate::cli::UsageError;
 
-use super::plan;
+use super::{diff, plan};
 
 /// The parsed arguments of a `tools review` sub-noun.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Arguments {
+    /// `tools review diff classify`.
+    Diff(diff::cli::Arguments),
     /// `tools review plan snapshot|diff`.
     Plan(plan::cli::Arguments),
 }
@@ -22,6 +24,7 @@ pub fn command() -> Command {
         .subcommand_required(true)
         .arg_required_else_help(true)
         .subcommand(plan::cli::command())
+        .subcommand(diff::cli::command())
 }
 
 /// Reads the sub-noun and verb of `group`.
@@ -32,6 +35,7 @@ pub fn command() -> Command {
 pub fn parse(group: &ArgMatches) -> Result<Arguments, UsageError> {
     match group.subcommand() {
         Some((plan::cli::NOUN, matches)) => plan::cli::parse(matches).map(Arguments::Plan),
+        Some((diff::cli::NOUN, matches)) => diff::cli::parse(matches).map(Arguments::Diff),
         _ => Err(usage(
             "a sub-noun and a verb are required: `tools review plan snapshot|diff`",
         )),

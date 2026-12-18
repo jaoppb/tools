@@ -13,6 +13,8 @@ mod labels;
 mod milestones;
 mod project;
 mod release;
+#[cfg(feature = "review")]
+mod review;
 mod rulesets;
 mod settings;
 
@@ -23,6 +25,8 @@ pub use labels::{LabelsConfig, LabelsOverlayConfig};
 pub use milestones::{MilestonesConfig, MilestonesOverlayConfig};
 pub use project::ProjectConfig;
 pub use release::ReleaseConfig;
+#[cfg(feature = "review")]
+pub use review::ReviewConfig;
 pub use rulesets::{RulesetsConfig, RulesetsOverlayConfig};
 pub use settings::RepositorySettingsConfig;
 
