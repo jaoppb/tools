@@ -119,3 +119,17 @@ files = ["crates/core/src/domain/design/**"]
 deny = ["serde::**", "serde_json::**", "toml::**"]
 message = "the design domain must not know the shape of tools.toml or of the token file; those live in config/schema and adapters/design"
 severity = "error"
+
+[[restrict-use]]
+name = "review-isolation"
+files = ["crates/cli/src/review/**", "crates/cli/tests/review.rs"]
+deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "crate::release::**", "crate::design::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**", "tools::release::**", "tools::design::**"]
+message = "the review group must not depend on the other groups"
+severity = "error"
+
+[[restrict-use]]
+name = "review-domain-is-serde-free"
+files = ["crates/core/src/domain/review/**"]
+deny = ["serde::**", "serde_json::**", "toml::**", "pulldown_cmark::**"]
+message = "the review domain must not know Markdown or JSON; those live in adapters/review"
+severity = "error"

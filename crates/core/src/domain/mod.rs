@@ -14,6 +14,8 @@ pub mod project;
 pub mod ready;
 pub mod release;
 pub mod repo;
+#[cfg(feature = "review")]
+pub mod review;
 pub mod snapshot;
 
 pub use crate::domain::audit::{
