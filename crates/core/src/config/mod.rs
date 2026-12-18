@@ -11,9 +11,13 @@ pub use crate::domain::repo::{
     RepoPlanError, RepoSettings, RepoSpec, Unmanaged,
 };
 use crate::domain::repo::{RepoRulesetsOverlay, RepoRulesetsSpec};
+#[cfg(feature = "review")]
+use crate::domain::review::diff::Overrides;
 use crate::workflow::{LoadError, Workflow, WorkflowConfig};
 pub mod migrate;
 mod schema;
+#[cfg(feature = "review")]
+use schema::ReviewConfig;
 use schema::{
     ActionsConfig, ArchitectureConfig, DesignConfig, LabelsConfig, LabelsOverlayConfig,
     MilestonesConfig, MilestonesOverlayConfig, ProjectConfig, ReleaseConfig,
@@ -45,6 +49,10 @@ pub struct Config {
     /// The `[architecture]` block, when the file has one.
     #[serde(default)]
     architecture: Option<ArchitectureConfig>,
+    /// The `[review]` block, when the file has one.
+    #[cfg(feature = "review")]
+    #[serde(default)]
+    review: Option<ReviewConfig>,
 }
 
 impl Config {
@@ -129,6 +137,14 @@ impl Config {
             .clone()
             .map(Architecture::try_from)
             .transpose()
+    }
+
+    /// The `[review]` overrides of the built-in file kinds and lens rules, `None` when the file
+    /// has no such block.
+    #[cfg(feature = "review")]
+    #[must_use]
+    pub fn review(&self) -> Option<Overrides> {
+        self.review.as_ref().map(Overrides::from)
     }
 
     /// The `[design]` settings, `None` when the file has no such block.

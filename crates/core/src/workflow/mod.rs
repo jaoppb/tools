@@ -29,3 +29,7 @@ pub use crate::workflow::helpers::{release, release_after};
 pub use crate::workflow::subject::{FieldValue, ParentResolver, ResolveError, Subject};
 
 pub(crate) use crate::workflow::config::{preset_audit_ids, preset_status_names, wrappable_params};
+#[cfg(feature = "review")]
+pub(crate) use crate::workflow::contain::contain;
+#[cfg(feature = "review")]
+pub(crate) use crate::workflow::expr::Expr;
