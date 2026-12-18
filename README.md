@@ -84,7 +84,7 @@ Shared foundation library providing domain models, adapters, and configuration p
 #### [crates/cli](crates/cli) (`tools`)
 One binary, `tools <group> <verb>`. Read-only verbs are always `check`; verbs that write are `sync` or `migrate`. `--config`, `--owner` (alias `--org`) and `--repo` are global flags accepted on every verb.
 
-Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`), all on by default, so a build can carry only what it needs:
+Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`), all on by default, so a build can carry only what it needs:
 
 ```bash
 cargo build -p tools --no-default-features --features repo
@@ -136,6 +136,16 @@ tools actions check --workflows <DIR>     # other directories than .github/workf
 ```bash
 tools architecture check                  # exit 1 and list file:line [rule] message for every violation
 ```
+
+**`tools review`**: the deterministic review engine behind plan-review and diff-review, offline (no GitHub calls). Today it has the plan pillar; the design is `docs/spikes/review-engine.md` (spike #150). Exit codes: `0` ok, `1` a change or violation, `2` bad input.
+
+```bash
+tools review plan snapshot 162.md [-o snap.json]            # review-plan/v1 from a Markdown issue body (id = the numeric file stem; `-` reads stdin and needs --id)
+gh issue view 162 --json body -q .body | tools review plan snapshot - --id 162
+tools review plan diff old.json new.json [--json]            # exit 1 on a changed field, an added or removed dependency edge, or a cycle
+```
+
+A body is read by its `##`/`###` headings: `Description` (the `scope`), `Dependencies` and `Definition of Done` (the `acceptance_criteria`) are required, and a missing one exits 2 naming it; `Non-goals` (or `Out of scope`), `Grill decisions` and `Touched files` are optional. Lists are compared as sets of normalised strings, so re-wrapping, bullet and checkbox style and emphasis report no change.
 
 **`tools design`**: the design linter, an AI-development tool. It checks that the token file, `DESIGN.md`, `PRODUCT.md` and the surface files agree, and prints the lint-rule catalogue that the adapters enforce: ESLint and Stylelint plugins for the web (`packages/design-lints-web`) and a Dylint library for iced (`packages/design-lints-iced`). Configured under `[design]`; the full guide, with the token file, adapters and test fixtures, is [docs/design-linter.md](docs/design-linter.md).
 ```bash
@@ -440,7 +450,7 @@ Workspace recipes are managed with `just`:
 | `just lint` | Runs Clippy on the workspace, denying warnings; part of `just check` and the pre-commit hook | `just lint` |
 | `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests the release scripts; part of `just check` | `just workflows-check` |
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
-| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`) alone, and none, with Clippy; part of `just check` | `just check-features` |
+| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
 | `just repo-check` | Verifies GitHub repository settings, labels, milestones and rulesets against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |

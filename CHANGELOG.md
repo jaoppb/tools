@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Added
+
+- `tools review plan snapshot|diff` and the offline `review` cargo feature: a `review-plan/v1` snapshot of an issue body (scope, non-goals, acceptance criteria, grill decisions, dependencies, touched files) read from fixed Markdown headings, and a semantic diff that ignores prose-only edits and reports field changes, dependency edge additions and removals, and cycles (#162, #255)
+
 ## [0.5.1] - 2026-12-17
 
 > **Migration guide:** [v0.5.0 → v0.5.1](docs/migrations/v0.5.1.md).

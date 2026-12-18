@@ -14,7 +14,7 @@ name = "tools"
 path = "src/main.rs"
 
 [features]
-default = ["issues", "repo", "project", "changelog", "actions", "release", "design", "architecture"]
+default = ["issues", "repo", "project", "changelog", "actions", "release", "design", "architecture", "review"]
 issues = []
 repo = []
 project = []
@@ -23,6 +23,7 @@ actions = []
 release = []
 architecture = ["tools-core/architecture"]
 design = []
+review = ["tools-core/review"]
 
 [dependencies]
 clap.workspace = true
