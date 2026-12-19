@@ -50,6 +50,11 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         .map_err(|message| fail(&message))?;
     plan.check_targets().map_err(|message| fail(&message))?;
     let rotated = plan.rotated_changelog().map_err(|message| fail(&message))?;
+    if let (Some(text), Some(file)) = (rotated.as_deref(), release.changelog())
+        && let Some(message) = super::missing_sections(&release, text, &plan.values.version, file)
+    {
+        return Err(Exit::new(reporter.error(&message), 1));
+    }
     let outputs = [
         ("version", plan.values.version.as_str()),
         ("previous", plan.values.previous.as_str()),

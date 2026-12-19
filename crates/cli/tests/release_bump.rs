@@ -898,3 +898,46 @@ fn a_bump_over_disagreeing_pins_is_refused_and_the_dry_run_lists_the_sites() {
     assert_eq!(case.branch(), "main");
     assert_eq!(case.read(".github/workflows/tag.yml"), WORKFLOW);
 }
+
+const SECURITY: &str =
+    "\n[[release.changelog.required_sections]]\nheading = \"Security status\"\nuntil = \"1.0.0\"\n";
+
+#[test]
+fn a_bump_is_refused_before_anything_changes_when_the_release_lacks_a_required_section() {
+    let release = format!("{RELEASE}{SECURITY}");
+    let case = Case::new("required", &release, "0.3.0", CHANGELOG);
+    let start = case.head();
+    for words in [
+        &["minor", "--issue", "9"][..],
+        &["minor", "--issue", "9", "--dry-run"][..],
+    ] {
+        let run = case.run(words);
+        assert_eq!(run.code, 1, "{run:?}");
+        assert!(
+            run.stderr.contains("has no 'Security status' heading"),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(
+            (case.head(), case.branch(), case.status()),
+            (start.clone(), "main".into(), String::new())
+        );
+        assert_eq!(case.read("CHANGELOG.md"), CHANGELOG);
+        assert!(!case.has_branch("chore/9"));
+    }
+}
+
+#[test]
+fn a_bump_passes_when_unreleased_holds_the_section_or_the_rule_has_ended() {
+    let release = format!("{RELEASE}{SECURITY}");
+    let with = CHANGELOG.replace(
+        "### Added\n",
+        "### Security status\n\nnothing known\n\n### Added\n",
+    );
+    let case = Case::new("required-ok", &release, "0.3.0", &with);
+    let run = case.run(&["minor", "--issue", "9", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let case = Case::new("required-ended", &release, "0.3.0", CHANGELOG);
+    let run = case.run(&["major", "--issue", "9", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+}
