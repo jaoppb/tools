@@ -6,12 +6,14 @@
 //! - [`arch`]: update and check the Arch PKGBUILDs of a release.
 //! - [`image`]: the container image tags of a release tag.
 //! - [`package`]: the release archive of one target, with its checksum.
+//! - [`changelog`]: check that a release's changelog section holds the required headings.
 //! - [`notes`]: the release notes of a tag, from its changelog section.
 //!
 //! Messages and outputs of every verb follow [`report`].
 
 pub mod arch;
 pub mod bump;
+pub mod changelog;
 pub mod check;
 pub mod cli;
 pub mod image;
@@ -25,7 +27,8 @@ pub mod targets;
 use std::path::{Path, PathBuf};
 
 use tools_core::config::load_or_find;
-use tools_core::domain::release::Release;
+use tools_core::domain::release::required::missing;
+use tools_core::domain::release::{Release, Version};
 
 use crate::Exit;
 use crate::cli::config_root;
@@ -57,6 +60,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         Arguments::Check(arguments) => check::run_with(arguments, reporter),
         Arguments::Tag(arguments) => tag::run_with(arguments, reporter),
         Arguments::Bump(arguments) => bump::run_with(arguments, reporter),
+        Arguments::Changelog(arguments) => changelog::run_with(arguments, reporter),
         Arguments::Notes(arguments) => notes::run_with(arguments, reporter),
         Arguments::Arch(arguments) => arch::run_with(arguments, reporter),
         Arguments::Image(arguments) => image::run_with(arguments, reporter),
@@ -89,4 +93,26 @@ fn repository_of_checkout(root: &Path) -> Result<String, String> {
         .map_err(|error| format!("no repository: set GITHUB_REPOSITORY ({error})"))?;
     tools_core::domain::release::notes::repository_of_url(&url)
         .ok_or_else(|| format!("no repository: '{url}' is not <owner>/<repo>"))
+}
+
+/// The refusal when the section of `version` in the changelog `text` (read from `file`) lacks
+/// headings `[[release.changelog.required_sections]]` requires, `None` when none is missing.
+fn missing_sections(
+    release: &Release,
+    text: &str,
+    version: &Version,
+    file: &str,
+) -> Option<String> {
+    let absent = missing(release.required_sections(), text, version);
+    if absent.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = absent
+        .iter()
+        .map(|heading| format!("'{heading}'"))
+        .collect();
+    Some(format!(
+        "{file}: the '## [{version}]' section has no {} heading",
+        list.join(", ")
+    ))
 }

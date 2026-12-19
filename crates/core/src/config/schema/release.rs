@@ -12,6 +12,7 @@ use crate::domain::release::bump::{
 };
 use crate::domain::release::image::Image;
 use crate::domain::release::package::{Extra as PackageExtra, Package};
+use crate::domain::release::required::Required;
 use crate::domain::release::{
     Format, KeyPath, Lock, Preset, Release, ReleaseError, Target, VersionSource,
 };
@@ -189,6 +190,23 @@ pub struct PinConfig {
 pub struct ChangelogConfig {
     /// The Keep a Changelog file a bump rotates, relative to `tools.toml`.
     file: String,
+    /// `[[release.changelog.required_sections]]`.
+    #[serde(default)]
+    required_sections: Vec<RequiredSectionConfig>,
+}
+
+/// `[[release.changelog.required_sections]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredSectionConfig {
+    /// The heading text a release's section must hold.
+    heading: String,
+    /// Only versions below this `X.Y.Z` need it.
+    #[serde(default)]
+    until: Option<String>,
+    /// Whether release candidates need it too, `true` when absent.
+    #[serde(default)]
+    prereleases: Option<bool>,
 }
 
 fn default_tag_prefix() -> String {
@@ -317,7 +335,22 @@ impl TryFrom<ReleaseConfig> for Release {
             None => release,
         };
         match config.changelog {
-            Some(changelog) => release.with_changelog(changelog.file),
+            Some(changelog) => {
+                let required = changelog
+                    .required_sections
+                    .into_iter()
+                    .map(|rule| {
+                        Required::new(
+                            rule.heading,
+                            rule.until.as_deref(),
+                            rule.prereleases.unwrap_or(true),
+                        )
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                release
+                    .with_changelog(changelog.file)?
+                    .with_required_sections(required)
+            }
             None => Ok(release),
         }
     }
@@ -669,6 +702,39 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn required_changelog_sections_are_read_and_validated() {
+        let base = "[version]\nsource = \"builtin:cargo\"\n[changelog]\nfile = \"CHANGELOG.md\"\n";
+        let release = release(&format!(
+            "{base}[[changelog.required_sections]]\nheading = \"Security status\"\nuntil = \"1.0.0\"\nprereleases = false\n[[changelog.required_sections]]\nheading = \"Notes\"\n"
+        ))
+        .unwrap();
+        let rules = release.required_sections();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].heading(), "Security status");
+        for bad in [
+            "heading = \" \"\n",
+            "heading = \"A\"\nuntil = \"1.0\"\n",
+            "heading = \"A\"\nsince = \"1.0.0\"\n",
+        ] {
+            assert!(
+                release_result(&format!("{base}[[changelog.required_sections]]\n{bad}")),
+                "{bad}"
+            );
+        }
+        assert!(release_result(&format!(
+            "{base}[[changelog.required_sections]]\nheading = \"A\"\n[[changelog.required_sections]]\nheading = \"A\"\n"
+        )));
+    }
+
+    /// Whether the text does not make a valid `[release]`.
+    fn release_result(text: &str) -> bool {
+        toml::from_str::<ReleaseConfig>(text)
+            .map_err(|_| ())
+            .and_then(|config| Release::try_from(config).map_err(|_| ()))
+            .is_err()
     }
 
     #[test]

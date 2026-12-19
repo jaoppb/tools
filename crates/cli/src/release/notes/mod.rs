@@ -20,7 +20,7 @@ use tools_core::adapters::git::Git;
 use tools_core::domain::release::notes::{NotesError, notes, repository_of_url};
 
 use super::report::Reporter;
-use super::{REMOTE, load};
+use super::{REMOTE, load, missing_sections};
 use crate::Exit;
 use cli::Arguments;
 
@@ -59,6 +59,10 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         }
         NotesError::Repository(_) => refuse(&error),
     })?;
+    if let Some(message) = missing_sections(&release, &text, &version, &file.display().to_string())
+    {
+        return Err(refuse(&message));
+    }
     write(arguments.output(), found.text())
         .map_err(|error| fail(&format!("cannot write the notes: {error}")))?;
     let warnings: Vec<String> = found

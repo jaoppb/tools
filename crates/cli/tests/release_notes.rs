@@ -224,3 +224,90 @@ fn a_flag_not_given_comes_from_github_repository() {
     assert_eq!(renamed.status.code(), Some(0), "{}", stderr(&renamed));
     assert!(stdout(&renamed).contains("https://github.com/acme/other/blob/v1.2.3-rc.1/"));
 }
+
+const REQUIRED: &str = "[release.changelog]\nfile = \"CHANGELOG.md\"\n\n[[release.changelog.required_sections]]\nheading = \"Security status\"\n";
+
+fn changelog_check(root: &Path, words: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tools"))
+        .current_dir(root)
+        .env_remove("GITHUB_ACTIONS")
+        .args(["release", "changelog", "check"])
+        .args(words)
+        .output()
+        .expect("runs")
+}
+
+#[test]
+fn changelog_check_takes_a_version_and_an_optional_changelog() {
+    let line = [
+        "tools",
+        "release",
+        "changelog",
+        "check",
+        "v1.0.0",
+        "--changelog",
+        "C.md",
+    ]
+    .map(str::to_owned);
+    match parse(line).expect("parses") {
+        Invocation::Release(tools::release::cli::Arguments::Changelog(arguments)) => {
+            assert_eq!(arguments.version(), "v1.0.0");
+            assert_eq!(arguments.changelog(), Some(Path::new("C.md")));
+        }
+        #[allow(unreachable_patterns)]
+        _ => unreachable!("parses to the changelog verb"),
+    }
+}
+
+#[test]
+fn changelog_check_refuses_a_section_without_the_required_heading() {
+    let root = checkout("req-missing", REQUIRED);
+    for version in ["1.2.3-rc.1", "v1.2.3-rc.1"] {
+        let output = changelog_check(&root, &[version]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("has no 'Security status' heading"),
+            "{}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn changelog_check_passes_with_the_heading_an_absent_section_or_an_ended_rule() {
+    let root = checkout("req-ok", REQUIRED);
+    let with = CHANGELOG.replace("### Added", "#### Security status\n\nnone\n\n### Added");
+    std::fs::write(root.join("CHANGELOG.md"), with).expect("changelog");
+    assert_eq!(
+        changelog_check(&root, &["1.2.3-rc.1"]).status.code(),
+        Some(0)
+    );
+    let root = checkout("req-absent", REQUIRED);
+    assert_eq!(changelog_check(&root, &["9.9.9"]).status.code(), Some(0));
+    let ended = REQUIRED.to_owned() + "until = \"1.0.0\"\n";
+    let root = checkout("req-ended", &ended);
+    assert_eq!(
+        changelog_check(&root, &["1.2.3-rc.1"]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn changelog_check_cannot_run_without_a_release_version_or_a_changelog() {
+    let root = checkout("req-bad", REQUIRED);
+    assert_eq!(changelog_check(&root, &["nightly"]).status.code(), Some(2));
+    let root = checkout("req-nofile", "");
+    assert_eq!(
+        changelog_check(&root, &["1.2.3-rc.1"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn notes_refuses_a_section_without_the_required_heading() {
+    let root = checkout("notes-req", REQUIRED);
+    let output = notes(&root, &["v1.2.3-rc.1", "--owner", "a", "--repo", "b"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert!(stderr(&output).contains("'Security status'"));
+}

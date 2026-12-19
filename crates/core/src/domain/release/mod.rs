@@ -15,6 +15,7 @@ pub mod image;
 mod lock;
 pub mod notes;
 pub mod package;
+pub mod required;
 
 pub use lock::Lock;
 
@@ -25,6 +26,7 @@ pub struct Release {
     source: VersionSource,
     bump: bump::Bump,
     changelog: Option<String>,
+    required: Vec<required::Required>,
     arch: Option<arch::Arch>,
     image: image::Image,
     package: Option<package::Package>,
@@ -51,6 +53,7 @@ impl Release {
             source,
             bump: bump::Bump::default(),
             changelog: None,
+            required: Vec::new(),
             arch: None,
             image: image::Image::default(),
             package: None,
@@ -77,6 +80,35 @@ impl Release {
             changelog: Some(file),
             ..self
         })
+    }
+
+    /// These settings requiring these changelog sections of a release.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReleaseError::RequiredSection`] when a heading is declared twice.
+    pub fn with_required_sections(
+        self,
+        required: Vec<required::Required>,
+    ) -> Result<Self, ReleaseError> {
+        for (index, rule) in required.iter().enumerate() {
+            if required[..index]
+                .iter()
+                .any(|earlier| earlier.heading() == rule.heading())
+            {
+                return Err(ReleaseError::RequiredSection(format!(
+                    "heading `{}` is declared twice",
+                    rule.heading()
+                )));
+            }
+        }
+        Ok(Self { required, ..self })
+    }
+
+    /// The changelog sections a release must hold, empty when none is required.
+    #[must_use]
+    pub fn required_sections(&self) -> &[required::Required] {
+        &self.required
     }
 
     /// These settings with `[release.arch]` set.
@@ -807,6 +839,9 @@ pub enum ReleaseError {
     /// A setting that must hold text is blank.
     #[error("`{0}` must not be blank")]
     Blank(&'static str),
+    /// `[[release.changelog.required_sections]]` is unusable.
+    #[error("[[release.changelog.required_sections]]: {0}")]
+    RequiredSection(String),
     /// `[release.arch]` is unusable.
     #[error("[release.arch]: {0}")]
     Arch(String),

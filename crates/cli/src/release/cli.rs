@@ -26,6 +26,8 @@ pub enum Arguments {
     Tag(TagArguments),
     /// `tools release bump`.
     Bump(super::bump::cli::Arguments),
+    /// `tools release changelog check`.
+    Changelog(super::changelog::cli::Arguments),
     /// `tools release notes`.
     Notes(super::notes::cli::Arguments),
     /// `tools release arch update|check`.
@@ -46,6 +48,8 @@ impl Arguments {
             Self::Image(super::image::cli::Arguments::from_matches(matches))
         } else if verb == super::arch::cli::ARCH {
             Self::Arch(super::arch::cli::Arguments::from_matches(matches))
+        } else if verb == super::changelog::cli::CHANGELOG_NOUN {
+            Self::Changelog(super::changelog::cli::Arguments::from_matches(matches))
         } else if verb == super::notes::cli::NOTES {
             Self::Notes(super::notes::cli::Arguments::from_matches(matches))
         } else if verb == super::bump::cli::BUMP {
@@ -73,6 +77,7 @@ impl Arguments {
             Self::Check(arguments) => arguments.config(),
             Self::Tag(arguments) => arguments.config(),
             Self::Bump(arguments) => arguments.config(),
+            Self::Changelog(arguments) => arguments.config(),
             Self::Notes(arguments) => arguments.config(),
             Self::Arch(arguments) => arguments.config(),
             Self::Image(arguments) => arguments.config(),
@@ -244,6 +249,7 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(super::bump::cli::command())
+        .subcommand(super::changelog::cli::command())
         .subcommand(super::notes::cli::command())
         .subcommand(super::arch::cli::command())
         .subcommand(super::image::cli::command())
