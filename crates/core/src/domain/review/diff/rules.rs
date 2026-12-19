@@ -7,7 +7,19 @@ use std::fmt;
 /// (the conservative re-run).
 const ANY_CHANGE: &str = "delta.files.size() > 0";
 
-const CODE_OR_TEST: &str = r#"["code", "test"]"#;
+const CODE_OR_TEST: &str = r#"["code", "ui", "test"]"#;
+
+/// The lenses no fact decides, with why. A `[review.lenses.<name>]` rule moves one out of here.
+pub const PROSE_LENSES: &[(&str, &str)] = &[
+    (
+        "product-owner",
+        "needs the issue's acceptance criteria and grill decisions, not diff facts",
+    ),
+    (
+        "product-manager",
+        "needs user-journey and rollout judgement, not diff facts",
+    ),
+];
 
 /// One lens rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +106,18 @@ pub struct Rules {
     pub baselines: Vec<BaselineRule>,
 }
 
+impl Rules {
+    /// The lenses that stay prose-judged: no rule names them.
+    #[must_use]
+    pub fn prose_lenses(&self) -> Vec<(&'static str, &'static str)> {
+        PROSE_LENSES
+            .iter()
+            .filter(|(name, _)| self.lenses.iter().all(|rule| rule.name != *name))
+            .copied()
+            .collect()
+    }
+}
+
 fn lens(name: &str, hard: bool, when: &str, invalidated_by: &str) -> LensRule {
     LensRule {
         name: name.to_owned(),
@@ -117,6 +141,10 @@ impl Rules {
     pub fn builtin() -> Self {
         let data = r#"f.path.matches("(^|/)(migrations?|schema|db)/") || f.path.endsWith(".sql")"#;
         let devops = r#"f.kind in ["workflow", "script"] || f.path.matches("(^|/)(Dockerfile[^/]*|docker-compose[^/]*|justfile|Makefile)$") || f.path.endsWith(".nix")"#;
+        let seo = r#"f.path.matches("(^|/)(robots\\.txt|sitemap[^/]*|_redirects|vercel\\.json|next\\.config\\.[^/]+)$")"#;
+        let bundler = r#"f.path.matches("(^|/)(vite|next|webpack|rollup)\\.config\\.[^/]+$")"#;
+        let telemetry =
+            r#"f.path.matches("(otel|opentelemetry|prometheus|sentry|alert|dashboard|grafana)")"#;
         Self {
             lenses: vec![
                 lens(
@@ -155,12 +183,36 @@ impl Rules {
                     "diff.signals.pub_signature > 0 || diff.signals.config_key > 0",
                     "delta.signals.pub_signature > 0 || delta.signals.config_key > 0",
                 ),
+                lens(
+                    "frontend",
+                    false,
+                    r#"diff.files.exists(f, f.kind == "ui")"#,
+                    r#"delta.files.exists(f, f.kind == "ui")"#,
+                ),
+                lens(
+                    "seo",
+                    false,
+                    &format!("diff.signals.meta_tag > 0 || diff.files.exists(f, {seo})"),
+                    &format!("delta.signals.meta_tag > 0 || delta.files.exists(f, {seo})"),
+                ),
+                lens(
+                    "performance",
+                    false,
+                    &format!("diff.signals.async_io > 0 || diff.files.exists(f, {bundler})"),
+                    &format!("delta.signals.async_io > 0 || delta.files.exists(f, {bundler})"),
+                ),
+                lens(
+                    "observability",
+                    false,
+                    &format!("diff.signals.log_call > 0 || diff.files.exists(f, {telemetry})"),
+                    &format!("delta.signals.log_call > 0 || delta.files.exists(f, {telemetry})"),
+                ),
             ],
             baselines: vec![
                 baseline(
                     "code-quality",
                     r#"diff.files.exists(f, f.kind != "docs")"#,
-                    r#"delta.files.exists(f, !(f.kind in ["test", "docs"]) && (f.pub_signature + f.fn_signature + f.config_key > 0 || f.status != "modified" || (f.kind in ["code", "script"] && f.added + f.removed > 0)))"#,
+                    r#"delta.files.exists(f, !(f.kind in ["test", "docs"]) && (f.pub_signature + f.fn_signature + f.config_key > 0 || f.status != "modified" || (f.kind in ["code", "ui", "script"] && f.added + f.removed > 0)))"#,
                 ),
                 baseline(
                     "docs-quality",

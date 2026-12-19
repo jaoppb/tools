@@ -589,3 +589,285 @@ fn real_small_commits_with_a_public_signature_are_not_trivial() {
         assert!(!report.trivial.value, "{sha}: {}", report.trivial.reason);
     }
 }
+
+/// Commits `path` with `content` on top of the base and classifies the change.
+fn change(path: &str, content: &str) -> Report {
+    let (repo, base) = base();
+    repo.write(path, content);
+    let head = repo.commit("change");
+    repo.classify(&format!("{base}..{head}"), None)
+}
+
+fn fires(lens: &str, path: &str, content: &str) -> bool {
+    lens_names(&change(path, content)).contains(&lens)
+}
+
+#[test]
+fn the_ui_kind_names_markup_and_style_files_and_leaves_code_alone() {
+    let kinds = Kinds::default();
+    for path in [
+        "web/App.tsx",
+        "a/b.jsx",
+        "x.vue",
+        "x.svelte",
+        "s.css",
+        "s.scss",
+        "index.html",
+    ] {
+        assert_eq!(kinds.classify(path), "ui", "{path}");
+    }
+    assert_eq!(kinds.classify("web/App.test.tsx"), "test");
+    assert_eq!(kinds.classify("src/components/thing.rs"), "code");
+    assert_eq!(kinds.classify("web/app.ts"), "code");
+}
+
+#[test]
+fn ui_files_keep_the_decisions_code_files_had() {
+    let report = change("web/App.tsx", "export const a = 1;\n");
+    assert!(lens_names(&report).contains(&"testing"));
+    assert!(names(&report.baselines).contains(&"code-quality"));
+    let (repo, base) = base();
+    repo.write("web/App.tsx", "export const a = 1;\n");
+    let first = repo.commit("add");
+    repo.write("web/App.tsx", "export const a = 2;\n");
+    let head = repo.commit("edit");
+    let later = repo.classify(&format!("{base}..{head}"), Some(&first));
+    assert!(
+        later.baseline_rerun.value,
+        "a changed ui line reruns code-quality"
+    );
+    assert!(names(&later.invalidated_lenses).contains(&"testing"));
+}
+
+#[test]
+fn frontend_fires_on_a_ui_file_and_not_on_a_backend_change() {
+    assert!(fires("frontend", "web/App.tsx", "export const a = 1;\n"));
+    assert!(fires("frontend", "web/style.css", "a { color: red; }\n"));
+    assert!(!fires(
+        "frontend",
+        "src/lib.rs",
+        "fn private() {\n    let a = 2;\n}\n"
+    ));
+}
+
+#[test]
+fn seo_fires_on_page_metadata_and_crawl_files_and_not_on_a_plain_page_edit() {
+    assert!(fires("seo", "web/index.html", "<title>Home</title>\n"));
+    assert!(fires(
+        "seo",
+        "web/index.html",
+        "<meta name=\"robots\" content=\"noindex\">\n"
+    ));
+    assert!(fires(
+        "seo",
+        "web/page.tsx",
+        "<link rel=\"canonical\" href=\"/\" />\n"
+    ));
+    assert!(fires("seo", "public/robots.txt", "User-agent: *\n"));
+    assert!(fires("seo", "public/sitemap.xml", "<urlset/>\n"));
+    assert!(fires("seo", "vercel.json", "{}\n"));
+    assert!(!fires("seo", "web/index.html", "<p>hello</p>\n"));
+    assert!(!fires(
+        "seo",
+        "src/lib.rs",
+        "fn private() {\n    let a = 2;\n}\n"
+    ));
+}
+
+#[test]
+fn performance_fires_on_async_io_and_bundler_configs_and_not_on_a_plain_edit() {
+    assert!(fires(
+        "performance",
+        "src/lib.rs",
+        "async fn load() {\n    fetch().await;\n}\n"
+    ));
+    assert!(fires(
+        "performance",
+        "src/lib.rs",
+        "fn load(ids: &[u32]) {\n    for id in ids { query(id); }\n}\n"
+    ));
+    assert!(fires(
+        "performance",
+        "vite.config.ts",
+        "export default {};\n"
+    ));
+    assert!(!fires(
+        "performance",
+        "src/lib.rs",
+        "fn private() {\n    let a = 2;\n}\n"
+    ));
+    assert!(!fires("performance", "src/lib.rs", "    // await later\n"));
+}
+
+#[test]
+fn observability_fires_on_log_calls_and_telemetry_files_and_not_on_a_plain_edit() {
+    assert!(fires(
+        "observability",
+        "src/lib.rs",
+        "fn run() {\n    tracing::warn!(\"slow\");\n}\n"
+    ));
+    assert!(fires(
+        "observability",
+        "web/app.ts",
+        "console.error(err);\n"
+    ));
+    assert!(fires("observability", "ops/prometheus.yml", "scrape: 1\n"));
+    assert!(fires("observability", "ops/alert-rules.yml", "rule: 1\n"));
+    assert!(!fires(
+        "observability",
+        "src/lib.rs",
+        "fn private() {\n    let a = 2;\n}\n"
+    ));
+    assert!(!fires(
+        "observability",
+        "src/lib.rs",
+        "    // info!(\"x\")\n"
+    ));
+}
+
+#[test]
+fn the_new_lenses_are_never_hard_and_leave_a_small_edit_trivial() {
+    let report = change(
+        "src/lib.rs",
+        "fn private() {\n    tracing::info!(\"x\");\n    let a = 2;\n}\n",
+    );
+    assert!(lens_names(&report).contains(&"observability"));
+    assert!(
+        report
+            .active_lenses
+            .iter()
+            .all(|lens| lens.decision.name == "security" || !lens.hard)
+    );
+    assert!(report.trivial.value, "{}", report.trivial.reason);
+}
+
+#[test]
+fn a_new_lens_is_invalidated_by_its_own_kind_of_delta_and_not_by_another() {
+    let (repo, base) = base();
+    repo.write(
+        "src/lib.rs",
+        "fn private() {\n    tracing::info!(\"x\");\n}\n",
+    );
+    let first = repo.commit("log");
+    repo.write("docs/guide.md", "# Guide\n\ntext more\n");
+    let docs = repo.commit("docs");
+    let range = format!("{base}..{docs}");
+    let quiet = repo.classify(&range, Some(&first));
+    assert!(!names(&quiet.invalidated_lenses).contains(&"observability"));
+    repo.write(
+        "src/lib.rs",
+        "fn private() {\n    tracing::info!(\"x\");\n    tracing::warn!(\"y\");\n}\n",
+    );
+    let head = repo.commit("more logs");
+    let loud = repo.classify(&format!("{base}..{head}"), Some(&docs));
+    assert!(names(&loud.invalidated_lenses).contains(&"observability"));
+}
+
+#[test]
+fn the_product_lenses_are_reported_as_prose_judged_with_a_reason() {
+    let report = change("src/lib.rs", "fn private() {\n    let a = 2;\n}\n");
+    let prose: Vec<&str> = report
+        .prose_lenses
+        .iter()
+        .map(|lens| lens.name.as_str())
+        .collect();
+    assert_eq!(prose, ["product-owner", "product-manager"]);
+    assert!(
+        report
+            .prose_lenses
+            .iter()
+            .all(|lens| !lens.reason.is_empty())
+    );
+    assert!(!lens_names(&report).contains(&"product-owner"));
+    assert!(report.to_string().contains("prose-judged lenses"));
+}
+
+#[test]
+fn a_rule_for_a_product_lens_makes_the_engine_decide_it() {
+    let (repo, base) = base();
+    repo.write("src/lib.rs", "fn private() {\n    let a = 2;\n}\n");
+    let head = repo.commit("edit");
+    let overrides = Overrides {
+        lenses: vec![(
+            "product-owner".to_owned(),
+            rule(
+                Some(r#"diff.files.exists(f, f.kind == "code")"#),
+                None,
+                None,
+            ),
+        )],
+        baselines: Vec::new(),
+        kinds: Vec::new(),
+    };
+    let report = repo
+        .classify_with(&format!("{base}..{head}"), None, &overrides)
+        .expect("classifies");
+    assert!(lens_names(&report).contains(&"product-owner"));
+    let prose: Vec<&str> = report
+        .prose_lenses
+        .iter()
+        .map(|lens| lens.name.as_str())
+        .collect();
+    assert_eq!(prose, ["product-manager"]);
+}
+
+#[test]
+fn overrides_change_the_new_lenses() {
+    let (repo, base) = base();
+    repo.write("web/App.tsx", "export const a = 1;\n");
+    let head = repo.commit("ui");
+    let overrides = Overrides {
+        lenses: vec![
+            ("frontend".to_owned(), rule(Some("false"), None, None)),
+            (
+                "seo".to_owned(),
+                rule(
+                    Some(r#"diff.files.exists(f, f.kind == "ui")"#),
+                    None,
+                    Some(true),
+                ),
+            ),
+        ],
+        baselines: Vec::new(),
+        kinds: Vec::new(),
+    };
+    let report = repo
+        .classify_with(&format!("{base}..{head}"), None, &overrides)
+        .expect("classifies");
+    assert!(!lens_names(&report).contains(&"frontend"));
+    let seo = report
+        .active_lenses
+        .iter()
+        .find(|lens| lens.decision.name == "seo")
+        .expect("seo");
+    assert!(seo.hard);
+    assert_eq!(seo.decision.rule, "lens.seo.when");
+}
+
+#[test]
+fn the_content_signals_are_counted_per_line_and_skip_comments() {
+    assert_eq!(
+        scan("a.rs", true, "tracing::info!(\"x\");").log_call_added,
+        1
+    );
+    assert_eq!(scan("a.ts", false, "console.error(e)").log_call_removed, 1);
+    assert_eq!(scan("a.rs", true, "// info!(\"x\")").log_call(), 0);
+    assert_eq!(scan("a.md", true, "tracing::info!").log_call(), 0);
+    assert_eq!(scan("a.html", true, "<title>x</title>").meta_tag_added, 1);
+    assert_eq!(
+        scan("a.html", false, "<meta property=\"og:title\">").meta_tag_removed,
+        1
+    );
+    assert_eq!(scan("a.rs", true, "let og = 1;").meta_tag(), 0);
+    assert_eq!(scan("a.rs", true, "x.await?;").async_io_added, 1);
+    assert_eq!(
+        scan("a.py", true, "for u in us: requests.get(u)").async_io(),
+        1
+    );
+    assert_eq!(
+        scan("a.rs", true, "for x in xs { total += x; }").async_io(),
+        0
+    );
+    assert!(!scan("a.rs", true, "tracing::info!(\"x\");\n").any());
+    assert!(!scan("a.html", true, "<title>x</title>").any());
+}

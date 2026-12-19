@@ -277,3 +277,46 @@ fn a_custom_kind_from_the_config_names_files() {
     let value: serde_json::Value = serde_json::from_str(&out).expect("json");
     assert_eq!(value["diff"]["files"][0]["kind"], "generated");
 }
+
+#[test]
+fn the_product_lenses_are_listed_as_prose_judged_in_both_outputs() {
+    let (repo, base, head) = Scratch::two_commits();
+    let range = format!("{base}..{head}");
+    let (code, text, _) = classify(&repo, &range, &[]);
+    assert_eq!(code, 0);
+    assert!(text.contains("prose-judged lenses"), "{text}");
+    assert!(text.contains("product-owner"), "{text}");
+    let (_, _, out) = classify(&repo, &range, &["--json"]);
+    let value: serde_json::Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(value["schema"], "review-diff/v1");
+    let prose = value["prose_lenses"].as_array().expect("array");
+    let names: Vec<&str> = prose
+        .iter()
+        .map(|lens| lens["name"].as_str().expect("name"))
+        .collect();
+    assert_eq!(names, ["product-owner", "product-manager"]);
+    assert!(
+        prose
+            .iter()
+            .all(|lens| !lens["reason"].as_str().expect("reason").is_empty())
+    );
+    assert!(value["diff"]["signals"]["log_call"].is_number());
+}
+
+#[test]
+fn a_config_rule_for_a_product_lens_removes_it_from_the_prose_list() {
+    let (repo, base, head) = Scratch::two_commits();
+    let config = format!(
+        "{CONFIG}\n[review.lenses.product-owner]\nwhen = 'diff.signals.pub_signature > 0'\n"
+    );
+    repo.write("tools.toml", &config);
+    let path = repo.path("tools.toml");
+    let (code, text, _) = classify(&repo, &format!("{base}..{head}"), &["--config", &path]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("product-owner [lens.product-owner.when]"),
+        "{text}"
+    );
+    assert!(text.contains("product-manager"), "{text}");
+    assert!(!text.contains("product-owner: needs"), "{text}");
+}
