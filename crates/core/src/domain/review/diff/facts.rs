@@ -48,6 +48,18 @@ pub struct Signals {
     pub config_key_added: u64,
     /// Removed top-level keys and `[table]` headers.
     pub config_key_removed: u64,
+    /// Added logging, tracing or metrics calls.
+    pub log_call_added: u64,
+    /// Removed logging, tracing or metrics calls.
+    pub log_call_removed: u64,
+    /// Added page metadata lines: title, meta, canonical, social cards, JSON-LD, `noindex`.
+    pub meta_tag_added: u64,
+    /// Removed page metadata lines.
+    pub meta_tag_removed: u64,
+    /// Added awaits, spawns, concurrency, cache lines and loops that do I/O.
+    pub async_io_added: u64,
+    /// Removed awaits, spawns, concurrency, cache lines and loops that do I/O.
+    pub async_io_removed: u64,
 }
 
 impl Signals {
@@ -75,7 +87,27 @@ impl Signals {
         self.config_key_added + self.config_key_removed
     }
 
-    /// Whether any signal is set.
+    /// Logging, tracing and metrics call lines added plus removed.
+    #[must_use]
+    pub const fn log_call(&self) -> u64 {
+        self.log_call_added + self.log_call_removed
+    }
+
+    /// Page metadata lines added plus removed.
+    #[must_use]
+    pub const fn meta_tag(&self) -> u64 {
+        self.meta_tag_added + self.meta_tag_removed
+    }
+
+    /// Await, spawn, concurrency, cache and I/O loop lines added plus removed.
+    #[must_use]
+    pub const fn async_io(&self) -> u64 {
+        self.async_io_added + self.async_io_removed
+    }
+
+    /// Whether any structural signal is set. The content signals (`log_call`, `meta_tag`,
+    /// `async_io`) are hints for their lenses and do not count: they never make a diff
+    /// non-trivial.
     #[must_use]
     pub const fn any(&self) -> bool {
         self.pub_signature() + self.fn_signature() + self.md_heading() + self.config_key() > 0
@@ -91,6 +123,12 @@ impl Signals {
         self.md_heading_removed += other.md_heading_removed;
         self.config_key_added += other.config_key_added;
         self.config_key_removed += other.config_key_removed;
+        self.log_call_added += other.log_call_added;
+        self.log_call_removed += other.log_call_removed;
+        self.meta_tag_added += other.meta_tag_added;
+        self.meta_tag_removed += other.meta_tag_removed;
+        self.async_io_added += other.async_io_added;
+        self.async_io_removed += other.async_io_removed;
     }
 }
 
@@ -223,6 +261,12 @@ const BUILTIN: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "ui",
+        &[
+            "*.tsx", "*.jsx", "*.vue", "*.svelte", "*.css", "*.scss", "*.html",
+        ],
+    ),
+    (
         "code",
         &[
             "*.rs",
@@ -248,11 +292,6 @@ const BUILTIN: &[(&str, &[&str])] = &[
             "*.scala",
             "*.nix",
             "*.lua",
-            "*.css",
-            "*.scss",
-            "*.html",
-            "*.svelte",
-            "*.vue",
             "*.sql",
             "*.proto",
             "*.graphql",
@@ -360,8 +399,11 @@ pub fn scan_line(signals: &mut Signals, path: &str, added: bool, line: &str) {
         "toml" => (false, false, false, is_toml_key(line)),
         "yaml" | "yml" => (false, false, false, is_yaml_key(line)),
         "json" => (false, false, false, is_json_key(line)),
-        _ => return,
+        _ => (false, false, false, false),
     };
+    let logs = is_log_call_file(&extension) && is_log_call(line);
+    let metas = is_meta_file(&extension) && is_meta_tag(line);
+    let asyncs = is_async_file(&extension) && is_async_io(line);
     let bump = |flag: bool, on_add: &mut u64, on_remove: &mut u64| {
         if flag {
             if added {
@@ -391,6 +433,120 @@ pub fn scan_line(signals: &mut Signals, path: &str, added: bool, line: &str) {
         &mut signals.config_key_added,
         &mut signals.config_key_removed,
     );
+    bump(
+        logs,
+        &mut signals.log_call_added,
+        &mut signals.log_call_removed,
+    );
+    bump(
+        metas,
+        &mut signals.meta_tag_added,
+        &mut signals.meta_tag_removed,
+    );
+    bump(
+        asyncs,
+        &mut signals.async_io_added,
+        &mut signals.async_io_removed,
+    );
+}
+
+const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "py", "js", "mjs", "cjs", "ts", "tsx", "jsx", "go", "java", "kt", "rb", "php", "cs",
+    "swift", "scala", "vue", "svelte",
+];
+
+fn is_log_call_file(extension: &str) -> bool {
+    SOURCE_EXTENSIONS.contains(&extension)
+}
+
+fn is_async_file(extension: &str) -> bool {
+    SOURCE_EXTENSIONS.contains(&extension)
+}
+
+fn is_meta_file(extension: &str) -> bool {
+    matches!(
+        extension,
+        "html" | "htm" | "jsx" | "tsx" | "vue" | "svelte" | "mdx" | "astro"
+    )
+}
+
+fn is_comment(line: &str) -> bool {
+    let text = line.trim_start();
+    text.starts_with("//")
+        || text.starts_with('#')
+        || text.starts_with("/*")
+        || text.starts_with('*')
+}
+
+fn is_log_call(line: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "tracing::",
+        "log::",
+        "info!(",
+        "warn!(",
+        "error!(",
+        "debug!(",
+        "trace!(",
+        "console.error",
+        "console.warn",
+        "console.info",
+        "console.log",
+        "console.debug",
+        "logger.",
+        "logging.",
+        "metrics.",
+        "opentelemetry",
+        "statsd",
+        "slog.",
+        "log.print",
+        "log.fatal",
+        "span(",
+    ];
+    !is_comment(line) && MARKERS.iter().any(|marker| line.contains(marker))
+}
+
+fn is_meta_tag(line: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "<title",
+        "<meta ",
+        "rel=\"canonical\"",
+        "rel='canonical'",
+        "og:",
+        "twitter:",
+        "application/ld+json",
+        "noindex",
+    ];
+    MARKERS.iter().any(|marker| line.contains(marker))
+}
+
+fn is_async_io(line: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        ".await",
+        "await ",
+        "spawn(",
+        "Promise.all",
+        "asyncio.",
+        "go func",
+        "tokio::",
+        "cache",
+        "Cache",
+        "memoize",
+        "lru_cache",
+    ];
+    const IO: &[&str] = &[
+        "fetch", "query", "request", "read", "write", "send", "get(", "execute", "http", "open(",
+    ];
+    if is_comment(line) {
+        return false;
+    }
+    let text = line.trim_start();
+    let looping = ["for ", "for(", "while ", "while(", ".forEach", ".map("]
+        .iter()
+        .any(|keyword| {
+            text.starts_with(keyword) || (keyword.starts_with('.') && text.contains(keyword))
+        });
+    MARKERS.iter().any(|marker| line.contains(marker))
+        || (looping && IO.iter().any(|word| line.contains(word)))
 }
 
 fn is_pub_item(line: &str) -> bool {

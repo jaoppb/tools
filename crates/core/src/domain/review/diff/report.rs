@@ -27,6 +27,15 @@ pub struct Lens {
     pub hard: bool,
 }
 
+/// A lens the engine does not decide: the orchestrator judges it from prose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProseLens {
+    /// The lens.
+    pub name: String,
+    /// Why no rule decides it.
+    pub reason: String,
+}
+
 /// Whether the diff is trivial, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trivial {
@@ -72,6 +81,8 @@ pub struct Report {
     pub newly_activated_lenses: Vec<Decision>,
     /// The baselines to run again.
     pub baseline_rerun: Rerun,
+    /// The lenses no rule decides, for the orchestrator to judge.
+    pub prose_lenses: Vec<ProseLens>,
 }
 
 impl Report {
@@ -184,6 +195,12 @@ impl fmt::Display for Report {
                     "  {}{hard} [{}]",
                     lens.decision.name, lens.decision.rule
                 )?;
+            }
+        }
+        if !self.prose_lenses.is_empty() {
+            writeln!(formatter, "prose-judged lenses (not engine-decided):")?;
+            for lens in &self.prose_lenses {
+                writeln!(formatter, "  {}: {}", lens.name, lens.reason)?;
             }
         }
         if self.prev.is_some() {
