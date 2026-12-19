@@ -146,6 +146,15 @@ fn signals_map(signals: &Signals) -> HashMap<String, Value> {
             ("config_key", signals.config_key()),
             ("config_key_added", signals.config_key_added),
             ("config_key_removed", signals.config_key_removed),
+            ("log_call", signals.log_call()),
+            ("log_call_added", signals.log_call_added),
+            ("log_call_removed", signals.log_call_removed),
+            ("meta_tag", signals.meta_tag()),
+            ("meta_tag_added", signals.meta_tag_added),
+            ("meta_tag_removed", signals.meta_tag_removed),
+            ("async_io", signals.async_io()),
+            ("async_io_added", signals.async_io_added),
+            ("async_io_removed", signals.async_io_removed),
         ]
         .map(|(name, count)| (name.to_owned(), int(count))),
     )

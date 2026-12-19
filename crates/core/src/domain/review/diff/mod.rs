@@ -11,5 +11,7 @@ mod rules;
 pub use facts::{
     Facts, FileChange, Kinds, Signals, Status, UNKNOWN, builtin_kind_names, is_lockfile, scan_line,
 };
-pub use report::{Decision, Lens, Report, Rerun, Trivial, UNKNOWN_KIND_RULE, trivial};
-pub use rules::{BaselineRule, LensRule, OverrideError, Overrides, RuleOverride, Rules};
+pub use report::{Decision, Lens, ProseLens, Report, Rerun, Trivial, UNKNOWN_KIND_RULE, trivial};
+pub use rules::{
+    BaselineRule, LensRule, OverrideError, Overrides, PROSE_LENSES, RuleOverride, Rules,
+};

@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::domain::review::diff::{
-    Decision, Facts, Kinds, Lens, Report, Rerun, Rules, UNKNOWN, UNKNOWN_KIND_RULE, trivial,
+    Decision, Facts, Kinds, Lens, ProseLens, Report, Rerun, Rules, UNKNOWN, UNKNOWN_KIND_RULE,
+    trivial,
 };
 
 pub use git::facts;
@@ -131,6 +132,15 @@ pub fn classify(request: &Request<'_>) -> Result<Report, DiffError> {
         invalidated_lenses: Vec::new(),
         newly_activated_lenses: Vec::new(),
         baseline_rerun: Rerun::default(),
+        prose_lenses: request
+            .rules
+            .prose_lenses()
+            .into_iter()
+            .map(|(name, reason)| ProseLens {
+                name: name.to_owned(),
+                reason: reason.to_owned(),
+            })
+            .collect(),
     };
     if let Some(prev) = request.prev {
         later_round(&mut report, &engine, request, prev, (base, operator, head))?;
