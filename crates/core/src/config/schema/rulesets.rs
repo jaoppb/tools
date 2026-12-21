@@ -11,18 +11,20 @@ use crate::domain::repo::{
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// What a declared ruleset applies to; tag and push rulesets are not supported.
+/// What a declared ruleset applies to; push rulesets are not supported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum TargetConfig {
     #[default]
     Branch,
+    Tag,
 }
 
 impl From<TargetConfig> for RulesetTarget {
     fn from(config: TargetConfig) -> Self {
         match config {
             TargetConfig::Branch => Self::Branch,
+            TargetConfig::Tag => Self::Tag,
         }
     }
 }
@@ -215,6 +217,10 @@ impl From<StatusChecksConfig> for StatusChecksRule {
 #[serde(deny_unknown_fields)]
 struct RulesConfig {
     #[serde(default)]
+    creation: bool,
+    #[serde(default)]
+    update: bool,
+    #[serde(default)]
     deletion: bool,
     #[serde(default)]
     non_fast_forward: bool,
@@ -231,6 +237,8 @@ struct RulesConfig {
 impl From<RulesConfig> for RulesetRules {
     fn from(config: RulesConfig) -> Self {
         Self {
+            creation: config.creation,
+            update: config.update,
             deletion: config.deletion,
             non_fast_forward: config.non_fast_forward,
             required_linear_history: config.required_linear_history,
@@ -427,7 +435,7 @@ mod tests {
         for text in [
             r#"items = [{ name = "m", include = ["~ALL"], rules = { code_scanning = true } }]"#,
             r#"items = [{ name = "m", include = ["~ALL"], rules = { pull_request = { merge_methods = ["merge"] } } }]"#,
-            r#"items = [{ name = "m", include = ["~ALL"], target = "tag" }]"#,
+            r#"items = [{ name = "m", include = ["~ALL"], target = "push" }]"#,
             r#"unmanaged = "delete""#,
             r#"items = [{ name = "m" }]"#,
             r#"items = [{ name = "m", include = ["~ALL"], enforcement = "on" }]"#,
@@ -436,6 +444,24 @@ mod tests {
             assert!(parse(text).is_err(), "{text}");
         }
         assert!(toml::from_str::<RulesetsOverlayConfig>("typo = 1").is_err());
+    }
+
+    #[test]
+    fn a_tag_ruleset_with_creation_and_update_parses() {
+        let spec = parse(
+            r#"
+            [[items]]
+            name = "tags"
+            target = "tag"
+            include = ["refs/tags/v*"]
+            rules = { creation = true, update = true, deletion = true }
+            "#,
+        )
+        .unwrap();
+        let tags = &spec.items[0];
+        assert_eq!(tags.target, RulesetTarget::Tag);
+        assert!(tags.rules.creation && tags.rules.update && tags.rules.deletion);
+        assert!(spec.validate(None).is_ok());
     }
 
     #[test]

@@ -9,7 +9,9 @@ use serde_json::{Map, Value, json};
 use crate::domain::repo::{BypassActor, RepoRulesetSpec, RulesetRules, StatusCheck};
 
 /// The rule types `tools.toml` models; every other type on GitHub is kept untouched.
-const MODELED: [&str; 6] = [
+const MODELED: [&str; 8] = [
+    "creation",
+    "update",
     "deletion",
     "non_fast_forward",
     "required_linear_history",
@@ -145,6 +147,8 @@ fn with_defaults(kind: &str, declared: Map<String, Value>) -> Map<String, Value>
 fn declared_rules(rules: &RulesetRules) -> Vec<(&'static str, Option<Map<String, Value>>)> {
     let mut declared = Vec::new();
     for (kind, on) in [
+        ("creation", rules.creation),
+        ("update", rules.update),
         ("deletion", rules.deletion),
         ("non_fast_forward", rules.non_fast_forward),
         ("required_linear_history", rules.required_linear_history),
@@ -335,5 +339,44 @@ mod tests {
             json!([{"actor_id": null, "actor_type": "DeployKey", "bypass_mode": "always"}])
         );
         assert_eq!(body["target"], "branch");
+    }
+
+    #[test]
+    fn a_tag_ruleset_payload_carries_the_tag_target_and_creation_and_update() {
+        let spec = RepoRulesetSpec {
+            name: "tags".into(),
+            target: RulesetTarget::Tag,
+            enforcement: Enforcement::Active,
+            include: vec!["refs/tags/v*".into()],
+            exclude: Vec::new(),
+            bypass_actors: Vec::new(),
+            rules: RulesetRules {
+                creation: true,
+                update: true,
+                ..RulesetRules::default()
+            },
+        };
+        let body = create_payload(&spec);
+        assert_eq!(body["target"], "tag");
+        assert_eq!(
+            body["conditions"]["ref_name"]["include"],
+            json!(["refs/tags/v*"])
+        );
+        assert_eq!(
+            rule_of(&body, "creation").unwrap(),
+            &json!({"type": "creation"})
+        );
+        assert_eq!(
+            rule_of(&body, "update").unwrap(),
+            &json!({"type": "update"})
+        );
+
+        // An update drops a live creation rule the config no longer declares.
+        let live = json!({"conditions": {}, "rules": [{"type": "creation"}, {"type": "update"}, {"type": "code_scanning"}]});
+        let mut spec = spec;
+        spec.rules.creation = false;
+        let body = update_payload(&live, &spec);
+        assert!(rule_of(&body, "creation").is_none());
+        assert!(rule_of(&body, "update").is_some() && rule_of(&body, "code_scanning").is_some());
     }
 }

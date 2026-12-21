@@ -160,6 +160,8 @@ pub fn parse_repo_ruleset(json: &str) -> Result<RepoRuleset, GhError> {
     let mut unmodeled_rules = Vec::new();
     for rule in wire.rules {
         match rule.kind.as_str() {
+            "creation" => rules.creation = true,
+            "update" => rules.update = true,
             "deletion" => rules.deletion = true,
             "non_fast_forward" => rules.non_fast_forward = true,
             "required_linear_history" => rules.required_linear_history = true,
@@ -294,5 +296,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ids, [1, 3]);
+    }
+
+    #[test]
+    fn creation_and_update_rules_are_modeled_not_unmodeled() {
+        let ruleset = parse_repo_ruleset(
+            r#"{"id":2,"name":"tags","target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/v*"],"exclude":[]}},"rules":[{"type":"creation"},{"type":"update"},{"type":"deletion"}]}"#,
+        )
+        .unwrap();
+        assert!(
+            ruleset.spec.rules.creation && ruleset.spec.rules.update && ruleset.spec.rules.deletion
+        );
+        assert!(ruleset.unmodeled_rules.is_empty());
     }
 }
