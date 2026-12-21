@@ -11,6 +11,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 - `[release.package] static` also accepts a target pattern or an array of them (`static = ["*-linux-musl"]`): `tools release package` runs the static ELF check only for matching targets and archives the others without it; `true` and `false` keep their meaning (#243, #265)
 - `[workflow.params] backlog_milestone` (unset by default) in `builtin:tools` and `builtin:cosmo` declares one unscheduled milestone such as `Backlog` next to the semver releases: `unreadable-milestone` and `invalid-milestone-format` accept it, and `release_after(a, b, backlog)` takes an optional third argument so the backlog ranks after every release (`blocks-earlier-release` flags a release issue blocked by a backlog issue, `parent-earlier-release` a backlog child under a release parent) (#236, #266)
 
+### Changed
+
+- This repository declares `[[release.bump.pins]]` for `release.yml`, `tag-release.yml` and `ci.yml`, so `tools release bump` moves the workflows' `tools` version pins and `tools release check` verifies them; the "declare pins after v0.5.0" note is gone from CONTRIBUTING "Releasing" (#219, #268)
+
 ## [0.6.0] - 2026-12-19
 
 > **Migration guide:** [v0.5.1 → v0.6.0](docs/migrations/v0.6.0.md).
