@@ -159,3 +159,18 @@ fn the_design_label_defaults_and_is_configurable_without_a_workflow_block() {
     assert_eq!(config.design_label(), "kind:design");
     assert!(config.workflow().expect("compiles").is_some());
 }
+
+#[test]
+fn lists_the_startable_issues_of_an_unscheduled_milestone_by_title() {
+    let tree = IssueTree::new(vec![
+        open(10, None).with_milestone(Milestone::new("Backlog")),
+        open(11, None),
+    ]);
+    let listed: Vec<u64> = Readiness::new(&tree, DESIGN)
+        .ready_in("Backlog")
+        .expect("the graph is complete")
+        .iter()
+        .map(|issue| issue.number().value())
+        .collect();
+    assert_eq!(listed, vec![10]);
+}

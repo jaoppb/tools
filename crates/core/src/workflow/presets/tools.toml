@@ -12,6 +12,7 @@ type_prefix = "type:"
 area_prefix = ["area:"]
 started     = ["In progress", "In review"]
 milestone_format = "semver"
+backlog_milestone = ""
 
 [workflow.facts]
 has_type   = 'issue.labels.filter(l, l.startsWith(params.type_prefix)).size() == 1'
@@ -70,18 +71,18 @@ message = "no milestone"
 
 [[workflow.audit]]
 id      = "unreadable-milestone"
-when    = 'issue.state == "open" && issue.milestone != null && params.milestone_format == "semver" && release(issue.milestone) == null'
+when    = 'issue.state == "open" && issue.milestone != null && params.milestone_format == "semver" && release(issue.milestone) == null && issue.milestone != params.backlog_milestone'
 message = "milestone is not a release such as v0.1.0 or v0.2.0"
 
 [[workflow.audit]]
 id      = "invalid-milestone-format"
-when    = 'issue.state == "open" && issue.milestone != null && !(params.milestone_format in ["semver", "any"]) && !issue.milestone.matches(params.milestone_format)'
+when    = 'issue.state == "open" && issue.milestone != null && !(params.milestone_format in ["semver", "any"]) && !issue.milestone.matches(params.milestone_format) && issue.milestone != params.backlog_milestone'
 message = "milestone does not match the configured milestone_format"
 
 [[workflow.audit]]
 id      = "blocks-earlier-release"
 each    = 'issue.blocking'
-when    = 'issue.state == "open" && it.state == "open" && release_after(issue.milestone, it.milestone)'
+when    = 'issue.state == "open" && it.state == "open" && release_after(issue.milestone, it.milestone, params.backlog_milestone)'
 message = "blocks {it.ref}, which is in an earlier release"
 
 [[workflow.audit]]

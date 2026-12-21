@@ -62,3 +62,13 @@ fn rejects_a_title_with_text_or_a_sign() {
     assert_eq!(release("v.1.0"), None);
     assert_eq!(release("v"), None);
 }
+
+#[test]
+fn a_backlog_title_is_not_a_release_but_ranks_after_every_one() {
+    use tools_core::workflow::release_after_with as ranked;
+    assert_eq!(release("Backlog"), None);
+    assert!(ranked("Backlog", "v99.0.0", "Backlog"));
+    assert!(!ranked("v99.0.0", "Backlog", "Backlog"));
+    assert!(!ranked("Backlog", "Backlog", "Backlog"));
+    assert!(!ranked("Backlog", "v1", ""), "no backlog declared");
+}
