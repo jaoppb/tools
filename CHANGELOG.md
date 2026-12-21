@@ -14,6 +14,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Changed
 
+- `tools release bump` runs from the bump issue's own `chore/<n>` worktree (clean, at `origin/<base>`, no commits of its own) or from a detached `HEAD` at `origin/<base>`, besides the base branch, so `main` can stay checked out in another worktree; a failure rolls back to the starting point (the existing branch reset, the detached `HEAD` restored) and the printed discard hint matches it, and the dry run prints a `Start:` line. On a maintenance base `release/vX.Y` the default bump branch is now `chore/<n>-vX.Y` (an explicit `[release.bump] branch` is unchanged) (#229, #269)
 - This repository declares `[[release.bump.pins]]` for `release.yml`, `tag-release.yml` and `ci.yml`, so `tools release bump` moves the workflows' `tools` version pins and `tools release check` verifies them; the "declare pins after v0.5.0" note is gone from CONTRIBUTING "Releasing" (#219, #268)
 
 ## [0.6.0] - 2026-12-19

@@ -404,7 +404,7 @@ fn a_failing_verify_command_rolls_back() {
     let run = case.run(&["minor", "--issue", "9"]);
     assert_eq!(run.code, 2, "{run:?}");
     assert!(run.stderr.contains("`exit 4` failed"), "{}", run.stderr);
-    assert!(run.stderr.contains("back on main"), "{}", run.stderr);
+    assert!(run.stderr.contains("back on 'main'"), "{}", run.stderr);
     assert_eq!(
         (case.head(), case.branch(), case.status()),
         (start, "main".into(), String::new())
@@ -512,7 +512,283 @@ fn base_starts_a_bump_from_a_maintenance_branch() {
     assert_eq!(run.code, 0, "{run:?}");
     assert!(
         case.gh_log()
-            .contains("--base\nrelease/v0.3\n--head\nchore/9\n")
+            .contains("--base\nrelease/v0.3\n--head\nchore/9-v0.3\n")
+    );
+    assert_eq!(case.branch(), "chore/9-v0.3");
+}
+
+#[test]
+fn an_explicit_branch_template_is_not_suffixed_on_a_maintenance_base() {
+    let release = format!("{RELEASE}\n[release.bump]\nbranch = \"bump/{{version}}\"\n");
+    let case = Case::new("explicit", &release, "0.3.0", CHANGELOG);
+    git(&case.work(), &["switch", "--quiet", "-c", "release/v0.3"]);
+    git(
+        &case.work(),
+        &["push", "--quiet", "-u", "origin", "release/v0.3"],
+    );
+    let run = case.run(&["patch", "--issue", "9", "--base", "release/v0.3"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(case.branch(), "bump/0.3.1");
+}
+
+/// `main` stays checked out in the case's own work tree; the bump runs in a linked worktree.
+fn linked(case: &Case, name: &str, args: &[&str]) -> PathBuf {
+    let dir = case.root.join(name);
+    // `args` end with the commit-ish; the path goes before it.
+    let (commit, flags) = args.split_last().expect("a commit-ish");
+    let mut add = vec!["worktree", "add", "--quiet"];
+    add.extend(flags);
+    add.push(path(&dir));
+    add.push(commit);
+    git(&case.work(), &add);
+    dir
+}
+
+fn bump_in(case: &Case, dir: &Path, words: &[&str]) -> Run {
+    let output_file = case.root.join("output");
+    std::fs::write(&output_file, "").expect("output file");
+    let search = format!(
+        "{}:{}",
+        path(&case.root.join("bin")),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let Output { status, stderr, .. } = Command::new(env!("CARGO_BIN_EXE_tools"))
+        .args(["release", "bump"])
+        .args(words)
+        .current_dir(dir)
+        .envs(git_env())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .env("PATH", search)
+        .env("GH_LOG", case.root.join("gh.log"))
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_OUTPUT", &output_file)
+        .output()
+        .expect("runs tools");
+    Run {
+        code: status.code().expect("exit code"),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        output: std::fs::read_to_string(&output_file).expect("output file"),
+    }
+}
+
+#[test]
+fn a_bump_runs_from_the_bump_branch_worktree_while_main_is_checked_out_elsewhere() {
+    let case = Case::new("linked", RELEASE, "0.3.0", CHANGELOG);
+    let start = case.head();
+    let dir = linked(&case, "chore-9", &["-b", "chore/9", "origin/main"]);
+    let run = bump_in(
+        &case,
+        &dir,
+        &["minor", "--issue", "9", "--date", "2026-12-05"],
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(run.output.contains("branch=chore/9\n"), "{run:?}");
+    assert_eq!(capture(&dir, &["branch", "--show-current"]), "chore/9");
+    assert_eq!(capture(&dir, &["rev-parse", "HEAD~1"]), start);
+    assert_eq!(capture(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(case.branch(), "main", "the main worktree is untouched");
+    assert_eq!(case.head(), start);
+    assert!(case.origin_has_branch("chore/9"));
+    assert!(case.gh_log().contains("--head\nchore/9\n"));
+}
+
+#[test]
+fn a_bump_runs_from_a_detached_head_at_origin_main() {
+    let case = Case::new("detached", RELEASE, "0.3.0", CHANGELOG);
+    let start = case.head();
+    let dir = linked(&case, "detached", &["--detach", "origin/main"]);
+    let run = bump_in(
+        &case,
+        &dir,
+        &["minor", "--issue", "9", "--date", "2026-12-05"],
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(capture(&dir, &["branch", "--show-current"]), "chore/9");
+    assert_eq!(capture(&dir, &["rev-parse", "HEAD~1"]), start);
+    assert!(case.origin_has_branch("chore/9"));
+}
+
+#[test]
+fn a_dry_run_names_the_starting_point() {
+    let case = Case::new("describe", RELEASE, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "9", "--dry-run"]);
+    assert!(run.stderr.contains("Start:   'main' at "), "{}", run.stderr);
+    let dir = linked(&case, "chore-9", &["-b", "chore/9", "origin/main"]);
+    let run = bump_in(&case, &dir, &["minor", "--issue", "9", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("Start:   the bump branch 'chore/9' at "),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(capture(&dir, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn starting_points_that_are_not_origin_base_are_refused_unchanged() {
+    let case = Case::new("refused", RELEASE, "0.3.0", CHANGELOG);
+    // A bump branch with a commit of its own.
+    let own = linked(&case, "own", &["-b", "chore/9", "origin/main"]);
+    git(&own, &["commit", "--quiet", "--allow-empty", "-m", "mine"]);
+    let before = capture(&own, &["rev-parse", "HEAD"]);
+    let run = bump_in(&case, &own, &["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("'chore/9' is not at origin/main"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(capture(&own, &["rev-parse", "HEAD"]), before);
+    assert!(!case.origin_has_branch("chore/9"));
+
+    // A detached HEAD that moved.
+    let moved = linked(&case, "moved", &["--detach", "origin/main"]);
+    git(
+        &moved,
+        &["commit", "--quiet", "--allow-empty", "-m", "moved"],
+    );
+    let run = bump_in(&case, &moved, &["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("the detached HEAD is not at origin/main"),
+        "{}",
+        run.stderr
+    );
+
+    // Another branch, and the bump branch of another issue.
+    let other = linked(&case, "other", &["-b", "feat/1", "origin/main"]);
+    let run = bump_in(&case, &other, &["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("starts from the 'main' branch, the bump branch 'chore/9'")
+            && run.stderr.contains("currently on 'feat/1'"),
+        "{}",
+        run.stderr
+    );
+
+    // A dirty bump branch.
+    let dirty = linked(&case, "dirty", &["-b", "chore/10", "origin/main"]);
+    std::fs::write(dirty.join("stray.txt"), "x").expect("stray");
+    let run = bump_in(&case, &dirty, &["minor", "--issue", "10"]);
+    assert!(run.stderr.contains("not clean"), "{}", run.stderr);
+}
+
+#[test]
+fn a_detached_start_refuses_an_existing_bump_branch_and_a_pushed_branch_must_be_at_the_base() {
+    let case = Case::new("collide", RELEASE, "0.3.0", CHANGELOG);
+    git(&case.work(), &["branch", "chore/9"]);
+    let dir = linked(&case, "detached", &["--detach", "origin/main"]);
+    let run = bump_in(&case, &dir, &["minor", "--issue", "9"]);
+    assert!(
+        run.stderr
+            .contains("branch 'chore/9' already exists locally"),
+        "{}",
+        run.stderr
+    );
+
+    // The bump branch pushed at origin/main is accepted; pushed elsewhere it is refused.
+    let at_base = linked(&case, "at-base", &["-b", "chore/10", "origin/main"]);
+    git(&at_base, &["push", "--quiet", "origin", "chore/10"]);
+    let run = bump_in(
+        &case,
+        &at_base,
+        &["minor", "--issue", "10", "--date", "2026-12-05"],
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+
+    let ahead = linked(&case, "ahead", &["-b", "chore/11", "origin/main"]);
+    git(&ahead, &["commit", "--quiet", "--allow-empty", "-m", "x"]);
+    git(&ahead, &["push", "--quiet", "origin", "chore/11"]);
+    git(&ahead, &["reset", "--quiet", "--hard", "origin/main"]);
+    let run = bump_in(&case, &ahead, &["minor", "--issue", "11"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("branch 'chore/11' already exists on origin"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_failure_rolls_back_to_the_bump_branch_or_the_detached_head() {
+    let release = format!("{RELEASE}\n[release.bump]\nverify = [\"exit 4\"]\n");
+    let case = Case::new("rollback", &release, "0.3.0", CHANGELOG);
+    let start = case.head();
+
+    let dir = linked(&case, "chore-9", &["-b", "chore/9", "origin/main"]);
+    let run = bump_in(&case, &dir, &["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("back on 'chore/9' at its starting commit"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(capture(&dir, &["branch", "--show-current"]), "chore/9");
+    assert_eq!(capture(&dir, &["rev-parse", "HEAD"]), start);
+    assert_eq!(capture(&dir, &["status", "--porcelain"]), "");
+    assert!(!case.origin_has_branch("chore/9"));
+
+    let detached = linked(&case, "detached", &["--detach", "origin/main"]);
+    let run = bump_in(&case, &detached, &["minor", "--issue", "8"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("back on the detached HEAD it started on"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(capture(&detached, &["branch", "--show-current"]), "");
+    assert_eq!(capture(&detached, &["rev-parse", "HEAD"]), start);
+    assert_eq!(capture(&detached, &["status", "--porcelain"]), "");
+    assert!(!case.has_branch("chore/8"));
+}
+
+#[test]
+fn the_retry_and_discard_hints_match_the_starting_point() {
+    let case = Case::new("hints", RELEASE, "0.3.0", CHANGELOG);
+    git(
+        &case.work(),
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "/nonexistent/repo.git",
+        ],
+    );
+    let start = case.head();
+    let dir = linked(&case, "chore-9", &["-b", "chore/9", "origin/main"]);
+    let run = bump_in(&case, &dir, &["minor", "--issue", "9"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains(&format!(
+            "or discard the bump with: git reset --hard {start}"
+        )),
+        "{}",
+        run.stderr
+    );
+    let detached = linked(&case, "detached", &["--detach", "origin/main"]);
+    let run = bump_in(&case, &detached, &["minor", "--issue", "8"]);
+    assert!(
+        run.stderr.contains(&format!(
+            "or discard the bump with: git switch --detach {start} && git branch -D chore/8"
+        )),
+        "{}",
+        run.stderr
+    );
+    let run = case.run(&["minor", "--issue", "7"]);
+    assert!(
+        run.stderr
+            .contains("or discard the bump with: git switch main && git branch -D chore/7"),
+        "{}",
+        run.stderr
     );
 }
 

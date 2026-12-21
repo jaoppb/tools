@@ -1,12 +1,14 @@
 //! `tools release bump`: opens a pull request that bumps the version declared under `[release]`,
 //! syncs the lockfile and rotates the changelog.
 //!
-//! It starts from the base branch (`--base`, else `[release.bump] base`, else `main`) at
-//! `origin/<base>` with a clean tree, an authenticated `gh`, and neither the new tag nor the bump
-//! branch existing. It writes the version, runs the lock command, rotates the changelog, commits
+//! It starts at `origin/<base>` (`--base`, else `[release.bump] base`, else `main`) with a clean
+//! tree and an authenticated `gh`, from the base branch, the bump branch (a worktree made for the
+//! bump issue, with no commits of its own) or a detached `HEAD` (see [`start`]), and neither the
+//! new tag nor a conflicting bump branch existing. On a maintenance base `release/vX.Y` the
+//! default bump branch is `chore/<issue>-vX.Y`. It writes the version, runs the lock command, rotates the changelog, commits
 //! the manifest, the lockfile and the changelog on the bump branch, runs the `verify` commands on
 //! that commit, pushes it (`--no-verify` when `verify` already ran the checks) and opens the pull
-//! request. A failure before the push puts the tree back on the base branch as it was. It never
+//! request. A failure before the push puts the tree back on its starting point as it was. It never
 //! pushes to the base branch and never tags: the merged bump is tagged by the tag workflow.
 //!
 //! The `[release.version]` mirrors and version code are checked first (a bump over one that is
@@ -22,6 +24,7 @@
 //! `tag`, `branch`, and `pr` once the pull request is open. Exits 0 on success and 2 otherwise.
 
 pub mod cli;
+mod start;
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -34,19 +37,21 @@ use tools_core::adapters::manifest::pins::{rewrite_pins, workspace_members};
 use tools_core::adapters::manifest::{read_version, write_version};
 use tools_core::adapters::shell;
 use tools_core::domain::release::Release;
-use tools_core::domain::release::bump::{ReleaseDate, Target, Values};
+use tools_core::domain::release::bump::{DEFAULT_BRANCH, ReleaseDate, Target, Values};
 use tools_core::domain::release::changelog::rotate;
 
 use super::report::Reporter;
 use super::{REMOTE, load, pins, targets};
 use crate::Exit;
 use cli::Arguments;
+use start::Start;
 
 pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit> {
     let fail = |message: &dyn ToString| Exit::failed(reporter.error(&message.to_string()));
     let (release, root) = load(arguments.config(), reporter)?;
     let plan = Plan::new(arguments, &release, &root).map_err(|message| fail(&message))?;
-    plan.check_preconditions()
+    let start = plan
+        .check_preconditions()
         .map_err(|message| fail(&message))?;
     plan.check_targets().map_err(|message| fail(&message))?;
     let rotated = plan.rotated_changelog().map_err(|message| fail(&message))?;
@@ -65,7 +70,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         reporter
             .outputs(&outputs)
             .map_err(|error| fail(&format!("cannot write the outputs: {error}")))?;
-        return Ok(Exit::new(plan.describe_dry_run(reporter), 0));
+        return Ok(Exit::new(plan.describe_dry_run(&start, reporter), 0));
     }
     let say = |line: String| {
         let _ = writeln!(std::io::stderr().lock(), "{line}");
@@ -74,15 +79,15 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         "Bumping version: {} -> {}",
         plan.values.previous, plan.values.version
     )));
-    plan.change(rotated.as_deref(), reporter, &say)
+    plan.change(&start, rotated.as_deref(), reporter, &say)
         .map_err(|message| {
-            plan.git.roll_back(&plan.base, &plan.branch);
+            start.roll_back(&plan.git);
             fail(&format!(
                 "{message}\nThe working tree is back on {} as it was (untracked files are left alone).",
-                plan.base
+                start.back_on()
             ))
         })?;
-    let url = plan.publish(reporter, &say)?;
+    let url = plan.publish(&start, reporter, &say)?;
     let pins_url = plan.publish_pins(&url, reporter, &say)?;
     let mut all = outputs.to_vec();
     all.push(("pr", url.as_str()));
@@ -163,12 +168,19 @@ impl<'a> Plan<'a> {
             previous: current,
             issue,
         };
+        let base = arguments.base().unwrap_or(bump.base()).to_owned();
+        let mut branch = bump.branch().render(&values);
+        if bump.branch().as_str() == DEFAULT_BRANCH
+            && let Some(line) = maintenance_line(&base)
+        {
+            branch = format!("{branch}-v{line}");
+        }
         Ok(Self {
             release,
             root: root.to_path_buf(),
             git: Worktree::new(root),
-            base: arguments.base().unwrap_or(bump.base()).to_owned(),
-            branch: bump.branch().render(&values),
+            base,
+            branch,
             title: bump.title().render(&values),
             body: bump.body().render(&values),
             values,
@@ -178,7 +190,7 @@ impl<'a> Plan<'a> {
     }
 
     /// Checks the repository state, `gh` and the names the bump would create.
-    fn check_preconditions(&self) -> Result<(), String> {
+    fn check_preconditions(&self) -> Result<Start, String> {
         let git = |error: tools_core::adapters::git::GitError| error.to_string();
         let gh = GhRunner::default();
         gh.auth_status().map_err(|error| match error {
@@ -193,17 +205,7 @@ impl<'a> Plan<'a> {
                     .to_owned()
             })?;
         }
-        let current = self.git.current_branch().map_err(git)?;
-        if current.as_deref() != Some(self.base.as_str()) {
-            return Err(format!(
-                "a version bump starts from the '{}' branch (currently on {}); check it out or pass --base <branch>",
-                self.base,
-                current.map_or_else(
-                    || "a detached HEAD".to_owned(),
-                    |branch| format!("'{branch}'")
-                )
-            ));
-        }
+        let kind = Start::kind(&self.git, &self.base, &self.branch)?;
         if !self.git.changed_paths().map_err(git)?.is_empty() {
             return Err(
                 "the working tree is not clean: commit or stash your changes before bumping"
@@ -211,17 +213,6 @@ impl<'a> Plan<'a> {
             );
         }
         self.git.fetch(REMOTE, &self.base).map_err(git)?;
-        let head = self.git.resolve("HEAD").map_err(git)?;
-        let upstream = self
-            .git
-            .resolve(&format!("refs/remotes/{REMOTE}/{}", self.base))
-            .map_err(git)?;
-        if head.is_none() || head != upstream {
-            return Err(format!(
-                "local '{base}' is not at {REMOTE}/{base}: update it first (git pull --ff-only)",
-                base = self.base
-            ));
-        }
         let tag = &self.values.tag;
         if self
             .git
@@ -231,19 +222,7 @@ impl<'a> Plan<'a> {
         {
             return Err(format!("tag '{tag}' already exists"));
         }
-        let branch = &self.branch;
-        if self
-            .git
-            .resolve(&format!("refs/heads/{branch}"))
-            .map_err(git)?
-            .is_some()
-        {
-            return Err(format!("branch '{branch}' already exists locally"));
-        }
-        if self.git.remote_has_branch(REMOTE, branch).map_err(git)? {
-            return Err(format!("branch '{branch}' already exists on {REMOTE}"));
-        }
-        Ok(())
+        Start::check(&self.git, kind, &self.base, &self.branch)
     }
 
     /// Refuses to bump over a mirror or version code that is not at the current version, and a
@@ -294,7 +273,7 @@ impl<'a> Plan<'a> {
         .map_err(|error| format!("{file} {error}"))
     }
 
-    fn describe_dry_run(&self, reporter: &Reporter) -> String {
+    fn describe_dry_run(&self, start: &Start, reporter: &Reporter) -> String {
         let rotation = if self.release.changelog().is_some() {
             ", including the changelog rotation"
         } else {
@@ -328,6 +307,7 @@ impl<'a> Plan<'a> {
                 self.pins_branch()
             ));
         }
+        lines.push(start.describe());
         lines.push(format!("Base:    {}", self.base));
         lines.push(format!("Branch:  {}", self.branch));
         lines.push(format!("Commit:  {}", self.title));
@@ -340,6 +320,7 @@ impl<'a> Plan<'a> {
     /// caller rolls back on failure.
     fn change(
         &self,
+        start: &Start,
         rotated: Option<&str>,
         reporter: &Reporter,
         say: &dyn Fn(String),
@@ -365,9 +346,11 @@ impl<'a> Plan<'a> {
             write(&self.root.join(file), text)?;
         }
         let paths = self.release_paths(&extra, &mirrored)?;
-        self.git
-            .create_branch(&self.branch)
-            .map_err(|error| error.to_string())?;
+        if start.creates_branch() {
+            self.git
+                .create_branch(&self.branch)
+                .map_err(|error| error.to_string())?;
+        }
         self.git
             .commit(&paths, &self.title, &self.body)
             .map_err(|error| error.to_string())?;
@@ -533,7 +516,12 @@ impl<'a> Plan<'a> {
     }
 
     /// Pushes the bump branch and opens the pull request, returning its URL.
-    fn publish(&self, reporter: &Reporter, say: &dyn Fn(String)) -> Result<String, Exit> {
+    fn publish(
+        &self,
+        start: &Start,
+        reporter: &Reporter,
+        say: &dyn Fn(String),
+    ) -> Result<String, Exit> {
         let no_verify = !self.release.bump().verify().is_empty();
         let push_command = format!(
             "git push{} -u {REMOTE} {}",
@@ -547,11 +535,7 @@ impl<'a> Plan<'a> {
             quote(&self.title),
             quote(&self.body)
         );
-        let discard = format!(
-            "git switch {} && git branch -D {}",
-            quote(&self.base),
-            quote(&self.branch)
-        );
+        let discard = start.discard();
         say(reporter.notice(&format!("Pushing {} to {REMOTE}", self.branch)));
         let pushed = self
             .git
@@ -646,6 +630,14 @@ impl Plan<'_> {
     }
 }
 
+/// `X.Y` of a maintenance base `release/vX.Y`, `None` for any other branch.
+fn maintenance_line(base: &str) -> Option<&str> {
+    let line = base.strip_prefix("release/v")?;
+    let (major, minor) = line.split_once('.')?;
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    (digits(major) && digits(minor)).then_some(line)
+}
+
 /// A file the bump rewrites besides the version manifest.
 struct Edit {
     /// Relative to the repository root.
@@ -677,7 +669,22 @@ fn quote(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use super::{maintenance_line, quote};
+
+    #[test]
+    fn a_maintenance_base_names_its_line() {
+        assert_eq!(maintenance_line("release/v0.3"), Some("0.3"));
+        assert_eq!(maintenance_line("release/v10.12"), Some("10.12"));
+        for other in [
+            "main",
+            "release/0.3",
+            "release/v0",
+            "release/v0.x",
+            "release/v0.3.1",
+        ] {
+            assert_eq!(maintenance_line(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn quoting_leaves_plain_words_and_wraps_the_rest() {
