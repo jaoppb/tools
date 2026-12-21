@@ -2,11 +2,13 @@
 //!
 //! `fold(s)` lowercases and ascii-folds; `release(s)` reads a release title
 //! such as `v0.1.0` into `[major, minor, patch]`; `release_after(a, b)` says
-//! whether release `a` comes after release `b`.
+//! whether release `a` comes after release `b`. Both take an optional unscheduled
+//! (backlog) title that ranks after every release.
 
 use std::sync::Arc;
 
 use cel::Value;
+use cel::extractors::Arguments;
 
 /// `fold(s)`: lowercase and ascii-fold, for accent-insensitive comparison.
 #[expect(
@@ -40,8 +42,24 @@ pub fn release(title: &str) -> Option<[u32; 3]> {
 /// Whether both titles are releases and `title` comes after `other`.
 #[must_use]
 pub fn release_after(title: &str, other: &str) -> bool {
-    release(title)
-        .zip(release(other))
+    release_after_with(title, other, "")
+}
+
+/// The place of a title in the release order: a release by its numbers, the
+/// `backlog` title (when not empty) after every release, anything else nowhere.
+fn rank(title: &str, backlog: &str) -> Option<(bool, [u32; 3])> {
+    if !backlog.is_empty() && title == backlog {
+        return Some((true, [0; 3]));
+    }
+    release(title).map(|numbers| (false, numbers))
+}
+
+/// Like [`release_after`], with an unscheduled `backlog` title that ranks
+/// after every release and equal to itself. An empty `backlog` names none.
+#[must_use]
+pub fn release_after_with(title: &str, other: &str, backlog: &str) -> bool {
+    rank(title, backlog)
+        .zip(rank(other, backlog))
         .is_some_and(|(mine, theirs)| mine > theirs)
 }
 
@@ -71,22 +89,23 @@ pub(crate) fn release_value(title: Value) -> Value {
     }
 }
 
-/// `release_after(a, b)` in CEL: false unless both are release titles and `a`
-/// is the later one.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "cel passes helper arguments by value"
-)]
-pub(crate) fn release_after_value(title: Value, other: Value) -> bool {
-    match (&title, &other) {
-        (Value::String(title), Value::String(other)) => release_after(title, other),
+/// `release_after(a, b)` and `release_after(a, b, backlog)` in CEL: false
+/// unless both are release titles (or the backlog title) and `a` is the later.
+pub(crate) fn release_after_value(Arguments(arguments): Arguments) -> bool {
+    match arguments.as_slice() {
+        [Value::String(title), Value::String(other)] => release_after(title, other),
+        [
+            Value::String(title),
+            Value::String(other),
+            Value::String(backlog),
+        ] => release_after_with(title, other, backlog),
         _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{release, release_after};
+    use super::{release, release_after, release_after_with};
 
     #[test]
     fn reads_up_to_three_numbers_after_v() {
@@ -106,5 +125,15 @@ mod tests {
         assert!(release_after("v1.1", "v1"));
         assert!(!release_after("v1", "v1.0.0"));
         assert!(!release_after("v1", "backlog"));
+    }
+
+    #[test]
+    fn a_backlog_title_ranks_after_every_release() {
+        assert!(release_after_with("Backlog", "v99.0.0", "Backlog"));
+        assert!(!release_after_with("v99.0.0", "Backlog", "Backlog"));
+        assert!(!release_after_with("Backlog", "Backlog", "Backlog"));
+        assert!(!release_after_with("Backlog", "v1", ""));
+        assert!(!release_after_with("Backlog", "other", "Backlog"));
+        assert!(release_after_with("v1.1", "v1", "Backlog"));
     }
 }

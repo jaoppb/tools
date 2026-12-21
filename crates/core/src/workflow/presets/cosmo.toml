@@ -13,6 +13,7 @@ epic_label   = "epic"
 effort_limit = 8
 started      = ["In progress", "In review"]
 milestone_format = "semver"
+backlog_milestone = ""
 
 [workflow.facts]
 is_epic          = 'issue.labels.exists(l, l == params.epic_label)'
@@ -78,12 +79,12 @@ message = "no milestone"
 
 [[workflow.audit]]
 id      = "unreadable-milestone"
-when    = 'issue.state == "open" && issue.milestone != null && params.milestone_format == "semver" && release(issue.milestone) == null'
+when    = 'issue.state == "open" && issue.milestone != null && params.milestone_format == "semver" && release(issue.milestone) == null && issue.milestone != params.backlog_milestone'
 message = "milestone is not a release such as v0.1.0 or v0.2.0"
 
 [[workflow.audit]]
 id      = "invalid-milestone-format"
-when    = 'issue.state == "open" && issue.milestone != null && !(params.milestone_format in ["semver", "any"]) && !issue.milestone.matches(params.milestone_format)'
+when    = 'issue.state == "open" && issue.milestone != null && !(params.milestone_format in ["semver", "any"]) && !issue.milestone.matches(params.milestone_format) && issue.milestone != params.backlog_milestone'
 message = "milestone does not match the configured milestone_format"
 
 [[workflow.audit]]
@@ -98,13 +99,13 @@ message = "open under the closed parent {issue.parent.ref}"
 
 [[workflow.audit]]
 id      = "parent-earlier-release"
-when    = 'issue.state == "open" && issue.parent != null && issue.parent.state == "open" && release_after(issue.milestone, issue.parent.milestone)'
+when    = 'issue.state == "open" && issue.parent != null && issue.parent.state == "open" && release_after(issue.milestone, issue.parent.milestone, params.backlog_milestone)'
 message = "in a later release than its parent {issue.parent.ref}"
 
 [[workflow.audit]]
 id      = "blocks-earlier-release"
 each    = 'issue.blocking'
-when    = 'issue.state == "open" && it.state == "open" && release_after(issue.milestone, it.milestone)'
+when    = 'issue.state == "open" && it.state == "open" && release_after(issue.milestone, it.milestone, params.backlog_milestone)'
 message = "blocks {it.ref}, which is in an earlier release"
 
 [[workflow.audit]]

@@ -130,9 +130,9 @@ items = [
 [workflow]
 extends = "builtin:tools"
 
-# Accept the unscheduled `Backlog` milestone next to semver releases until #236 makes it built in.
+# Accept the unscheduled `Backlog` milestone next to the semver releases.
 [workflow.params]
-milestone_format = '^(v[0-9]+\.[0-9]+\.[0-9]+|Backlog)$'
+backlog_milestone = "Backlog"
 
 # Where the release version lives and how it maps to a tag (`tools release`).
 [release.version]

@@ -113,3 +113,92 @@ fn the_semver_default_ignores_a_pattern_only_rule() {
             .any(|line| line.contains("invalid-milestone-format"))
     );
 }
+
+const BACKLOG: &str = "[workflow.params]\nbacklog_milestone = \"Backlog\"\n";
+
+/// An epic in the backlog, so the stories under it are not later than their parent.
+fn backlog_root() -> TreeIssue {
+    in_milestone(epic(1), "Backlog")
+}
+
+/// The findings with `Backlog` declared as the unscheduled milestone.
+fn with_backlog(issues: Vec<TreeIssue>) -> Vec<String> {
+    lines_with(&survey(issues), BACKLOG)
+}
+
+#[test]
+fn accepts_a_declared_backlog_milestone_next_to_semver_releases() {
+    let release = in_milestone(story(10, 1), "v0.1.0");
+    let backlog = in_milestone(story(11, 1), "Backlog");
+    assert!(with_backlog(vec![backlog_root(), release, backlog]).is_empty());
+}
+
+#[test]
+fn keeps_semver_checking_the_other_milestones_with_a_backlog() {
+    let odd = in_milestone(story(10, 1), "Sprint 4");
+    assert_eq!(
+        with_backlog(vec![backlog_root(), odd]),
+        ["#10 unreadable-milestone: milestone is not a release such as v0.1.0 or v0.2.0"]
+    );
+}
+
+#[test]
+fn a_backlog_title_is_rejected_when_none_is_declared() {
+    let backlog = in_milestone(story(10, 1), "Backlog");
+    assert_eq!(
+        lines(&survey(vec![epic(1), backlog])),
+        ["#10 unreadable-milestone: milestone is not a release such as v0.1.0 or v0.2.0"]
+    );
+}
+
+#[test]
+fn accepts_the_backlog_next_to_a_pattern_format() {
+    let extra = format!("{BACKLOG}milestone_format = \"^v1$\"\n");
+    let backlog = in_milestone(story(10, 1), "Backlog");
+    let bad = in_milestone(story(11, 1), "Sprint");
+    let found = lines_with(&survey(vec![backlog_root(), backlog, bad]), &extra);
+    assert_eq!(
+        found,
+        ["#11 invalid-milestone-format: milestone does not match the configured milestone_format"]
+    );
+}
+
+#[test]
+fn flags_a_release_issue_blocked_by_a_backlog_issue() {
+    let release = in_milestone(story(10, 1), "v0.1.0");
+    let backlog = in_milestone(epic(11), "Backlog");
+    let tree = vec![backlog_root(), blocked_by(release, &[11]), backlog];
+    assert_eq!(
+        with_backlog(tree),
+        ["#11 blocks-earlier-release: blocks #10, which is in an earlier release"]
+    );
+}
+
+#[test]
+fn accepts_a_backlog_issue_blocked_by_a_release_issue() {
+    let backlog = in_milestone(story(10, 1), "Backlog");
+    let release = in_milestone(epic(11), "v0.1.0");
+    let tree = vec![backlog_root(), blocked_by(backlog, &[11]), release];
+    assert!(with_backlog(tree).is_empty());
+}
+
+#[test]
+fn does_not_flag_one_backlog_issue_blocked_by_another() {
+    let blocked = in_milestone(story(10, 1), "Backlog");
+    let blocker = in_milestone(epic(11), "Backlog");
+    let tree = vec![backlog_root(), blocked_by(blocked, &[11]), blocker];
+    assert!(with_backlog(tree).is_empty());
+}
+
+#[test]
+fn flags_a_backlog_child_under_a_release_parent_only() {
+    let parent = in_milestone(epic(1), "v0.1.0");
+    let child = in_milestone(story(10, 1), "Backlog");
+    assert_eq!(
+        with_backlog(vec![parent, child]),
+        ["#10 parent-earlier-release: in a later release than its parent #1"]
+    );
+    let parent = in_milestone(epic(1), "Backlog");
+    let child = in_milestone(story(10, 1), "v0.1.0");
+    assert!(with_backlog(vec![parent, child]).is_empty());
+}
