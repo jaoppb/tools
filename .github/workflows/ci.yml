@@ -252,8 +252,8 @@ jobs:
 
   # Exercises actions/release-tag as a consumer would call it, in dry-run mode so nothing is
   # tagged: the push path compares this run's commit with the one before it, and the dispatch path
-  # checks the version's tag. Not a required check. Runs the released v0.4.0 binary (#177); the
-  # literal pin is bumped each release (#197).
+  # checks the version's tag. Not a required check. Runs the released tools binary (#177); its
+  # version pin is moved by `tools release bump` (`[[release.bump.pins]]`, #219).
   release-tag-dry-run:
     name: Release Tag Action (dry run)
     runs-on: ubuntu-latest
