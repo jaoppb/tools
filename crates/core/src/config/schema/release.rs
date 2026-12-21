@@ -11,7 +11,7 @@ use crate::domain::release::bump::{
     Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
 };
 use crate::domain::release::image::Image;
-use crate::domain::release::package::{Extra as PackageExtra, Package};
+use crate::domain::release::package::{Extra as PackageExtra, Package, StaticCheck};
 use crate::domain::release::required::Required;
 use crate::domain::release::{
     Format, KeyPath, Lock, Preset, Release, ReleaseError, Target, VersionSource,
@@ -54,9 +54,22 @@ pub struct PackageConfig {
     /// Extra paths: a path kept as it is, or `{ from, to }`.
     #[serde(default)]
     extra: Vec<ExtraConfig>,
-    /// Whether each binary must be statically linked (default true).
+    /// Whether each binary must be statically linked: `true` (default), `false`, or the target
+    /// pattern(s) the check applies to.
     #[serde(default, rename = "static")]
-    static_check: Option<bool>,
+    static_check: Option<StaticConfig>,
+}
+
+/// `static = true`, `false`, `"*-linux-musl"` or `["*-linux-musl", ...]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum StaticConfig {
+    /// Every target or none.
+    Flag(bool),
+    /// One target pattern.
+    One(String),
+    /// Several target patterns.
+    Many(Vec<String>),
 }
 
 /// `"LICENSE"` or `{ from = "result/share", to = "share" }`.
@@ -368,8 +381,16 @@ impl TryFrom<PackageConfig> for Package {
                 ExtraConfig::Moved { from, to } => PackageExtra::new(from, to),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self::new(config.name, config.binaries, extra)?
-            .with_static_check(config.static_check.unwrap_or(true)))
+        Ok(
+            Self::new(config.name, config.binaries, extra)?.with_static_check(
+                match config.static_check {
+                    None | Some(StaticConfig::Flag(true)) => StaticCheck::All,
+                    Some(StaticConfig::Flag(false)) => StaticCheck::None,
+                    Some(StaticConfig::One(pattern)) => StaticCheck::targets([pattern]),
+                    Some(StaticConfig::Many(patterns)) => StaticCheck::targets(patterns),
+                },
+            ),
+        )
     }
 }
 
@@ -902,7 +923,7 @@ mod package_tests {
         let package = release.package().unwrap();
         assert_eq!(package.name(), "app");
         assert_eq!(package.binaries(), ["r/{target}/app"]);
-        assert!(!package.static_check());
+        assert!(!package.static_check("any"));
         assert_eq!(package.extra()[0].to(), "LICENSE");
         assert_eq!(package.extra()[1].from(), "r/share");
         assert_eq!(package.extra()[1].to(), "share");
@@ -911,7 +932,35 @@ mod package_tests {
     #[test]
     fn the_static_check_defaults_on() {
         let release = release("[package]\nname = \"a\"\nbinaries = [\"a\"]\n").unwrap();
-        assert!(release.package().unwrap().static_check());
+        assert!(release.package().unwrap().static_check("any"));
+    }
+
+    #[test]
+    fn the_static_check_can_name_target_patterns() {
+        for value in [
+            "\"*-linux-musl\"",
+            "[\"x86_64-*-linux-musl\", \"*-linux-musl\"]",
+        ] {
+            let release = release(&format!(
+                "[package]\nname = \"a\"\nbinaries = [\"a\"]\nstatic = {value}\n"
+            ))
+            .unwrap();
+            let package = release.package().unwrap();
+            assert!(package.static_check("aarch64-unknown-linux-musl"));
+            assert!(!package.static_check("aarch64-apple-darwin"));
+        }
+        let none = release("[package]\nname = \"a\"\nbinaries = [\"a\"]\nstatic = []\n").unwrap();
+        assert!(!none.package().unwrap().static_check("x-linux-musl"));
+    }
+
+    #[test]
+    fn a_static_value_that_is_neither_a_flag_nor_patterns_is_refused() {
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[package]\nname = \"a\"\nbinaries = [\"a\"]\nstatic = 3\n"
+            )
+            .is_err()
+        );
     }
 
     #[test]

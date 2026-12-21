@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Added
+
+- `[release.package] static` also accepts a target pattern or an array of them (`static = ["*-linux-musl"]`): `tools release package` runs the static ELF check only for matching targets and archives the others without it; `true` and `false` keep their meaning (#243, #265)
+
 ## [0.6.0] - 2026-12-19
 
 > **Migration guide:** [v0.5.1 → v0.6.0](docs/migrations/v0.6.0.md).
