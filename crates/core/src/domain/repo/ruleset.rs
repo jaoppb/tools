@@ -17,11 +17,11 @@ pub const GITHUB_ACTIONS_APP_ID: u64 = 15368;
 /// What a ruleset applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RulesetTarget {
-    /// Branches (the only target `tools.toml` declares).
+    /// Branches.
     Branch,
     /// Tags.
     Tag,
-    /// Pushes.
+    /// Pushes (read from GitHub, never declared in `tools.toml`).
     Push,
 }
 
@@ -180,6 +180,10 @@ pub struct StatusChecksRule {
 /// The modeled rules of a ruleset.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RulesetRules {
+    /// Forbid creating matching refs.
+    pub creation: bool,
+    /// Forbid updating matching refs.
+    pub update: bool,
     /// Forbid deleting matching refs.
     pub deletion: bool,
     /// Forbid force pushes.
@@ -289,8 +293,8 @@ impl RepoRulesetsSpec {
     /// # Errors
     ///
     /// Returns [`RepoPlanError::Validation`] on a duplicate or empty name, a name both declared and
-    /// deprecated, a rename chain, cycle or undeclared target, an empty `include`, a
-    /// merge method the settings forbid, or linear history required alongside merge commits.
+    /// deprecated, a rename chain, cycle or undeclared target, an empty `include`, a branch-only rule on a tag
+    /// ruleset, a merge method the settings forbid, or linear history required alongside merge commits.
     pub fn validate(&self, settings: Option<&RepoSettings>) -> Result<(), RepoPlanError> {
         validate_collection_spec(
             self.items.iter().map(|item| item.name.as_str()),
@@ -324,6 +328,21 @@ impl RepoRulesetSpec {
             return fail(format!(
                 "ruleset '{name}': include must list at least one ref pattern"
             ));
+        }
+        if self.target == RulesetTarget::Tag {
+            for (rule, declared) in [
+                ("pull_request", self.rules.pull_request.is_some()),
+                (
+                    "required_status_checks",
+                    self.rules.required_status_checks.is_some(),
+                ),
+            ] {
+                if declared {
+                    return fail(format!(
+                        "ruleset '{name}': {rule} is a branch rule and GitHub does not allow it on a tag ruleset"
+                    ));
+                }
+            }
         }
         let methods = self
             .rules
@@ -519,6 +538,8 @@ fn changes(current: &RepoRulesetSpec, desired: &RepoRulesetSpec) -> Vec<String> 
     }
 
     let (now, want) = (&current.rules, &desired.rules);
+    flag_rule(&mut changes, "creation", now.creation, want.creation);
+    flag_rule(&mut changes, "update", now.update, want.update);
     flag_rule(&mut changes, "deletion", now.deletion, want.deletion);
     flag_rule(
         &mut changes,
@@ -1049,5 +1070,83 @@ mod tests {
         .unwrap();
         assert_eq!(spec.deprecated, ["a", "b"]);
         assert_eq!(spec.renames.len(), 2);
+    }
+
+    fn tag_spec() -> RepoRulesetSpec {
+        RepoRulesetSpec {
+            name: "tags".into(),
+            target: RulesetTarget::Tag,
+            enforcement: Enforcement::Active,
+            include: vec!["refs/tags/v*".into()],
+            exclude: Vec::new(),
+            bypass_actors: Vec::new(),
+            rules: RulesetRules {
+                creation: true,
+                update: true,
+                deletion: true,
+                ..RulesetRules::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_tag_ruleset_is_created_and_creation_and_update_are_authoritative() {
+        let desired = rulesets(vec![tag_spec()]);
+        let diffs = RepoRuleset::diff(&[], &desired).unwrap();
+        assert!(
+            matches!(&diffs[..], [RulesetDiff::Create(spec)] if spec.target == RulesetTarget::Tag)
+        );
+
+        let mut stale = tag_spec();
+        stale.rules.creation = false;
+        stale.rules.update = false;
+        let diffs = RepoRuleset::diff(&[live(stale)], &desired).unwrap();
+        let [RulesetDiff::Update { changes, .. }] = &diffs[..] else {
+            panic!("expected one update, got {diffs:?}");
+        };
+        assert_eq!(changes, &["add rule creation", "add rule update"]);
+
+        let mut extra = tag_spec();
+        extra.rules.creation = true;
+        let mut declared = tag_spec();
+        declared.rules.creation = false;
+        let diffs = RepoRuleset::diff(&[live(extra)], &rulesets(vec![declared])).unwrap();
+        let [RulesetDiff::Update { changes, .. }] = &diffs[..] else {
+            panic!("expected one update, got {diffs:?}");
+        };
+        assert_eq!(changes, &["remove rule creation"]);
+        assert!(
+            RepoRuleset::diff(&[live(tag_spec())], &desired)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_tag_ruleset_refuses_branch_only_rules() {
+        let mut with_pr = tag_spec();
+        with_pr.rules.pull_request = Some(PullRequestRule::default());
+        let error = rulesets(vec![with_pr])
+            .validate(None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("'tags'") && error.contains("pull_request"),
+            "{error}"
+        );
+
+        let mut with_checks = tag_spec();
+        with_checks.rules.required_status_checks = Some(StatusChecksRule::default());
+        let error = rulesets(vec![with_checks])
+            .validate(None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("required_status_checks"), "{error}");
+
+        assert!(rulesets(vec![tag_spec()]).validate(None).is_ok());
+        // The same rules stay valid on a branch ruleset.
+        let mut branch = main_spec();
+        branch.rules.creation = true;
+        assert!(rulesets(vec![branch]).validate(None).is_ok());
     }
 }

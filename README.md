@@ -256,7 +256,7 @@ items = [
 ```
 
 ### Rulesets (`[github.rulesets]`)
-Declares the repository's branch rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `--rulesets` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole (`deprecated` and `renames` below also go in the overlay: `deprecated` is added to the shared list, `renames` entries are merged and win):
+Declares the repository's branch and tag rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `--rulesets` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole (`deprecated` and `renames` below also go in the overlay: `deprecated` is added to the shared list, `renames` entries are merged and win):
 ```toml
 [github.rulesets]
 unmanaged = "warn"             # ignore | warn (default) | error | prune
@@ -265,13 +265,15 @@ renames = { protect-main = "main" }  # old name = declared name: `sync` renames 
 
 [[github.rulesets.items]]
 name = "main"
-target = "branch"              # the only target supported (default)
+target = "branch"              # branch (default) | tag; push is not supported
 enforcement = "active"         # active (default) | evaluate | disabled
-include = ["~DEFAULT_BRANCH"]  # required
+include = ["~DEFAULT_BRANCH"]  # required; ref patterns (refs/tags/v* on a tag ruleset)
 exclude = []                   # default []
 bypass_actors = []             # { actor_type = "RepositoryRole", actor_id = 5, bypass_mode = "always" }; default []
 
 [github.rulesets.items.rules]
+creation = false
+update = false
 deletion = true
 non_fast_forward = true
 required_linear_history = false
@@ -279,7 +281,20 @@ required_signatures = false
 pull_request = { allowed_merge_methods = ["merge"], required_approving_review_count = 0, dismiss_stale_reviews_on_push = true }
 required_status_checks = { strict = true, checks = ["Flake Check", { context = "Deploy", integration_id = 1234 }] }
 ```
-- **The modeled rules are authoritative.** `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` and `required_status_checks` are the whole truth: one present on GitHub but not declared is drift, and `sync` removes it. Any other key fails to load.
+- **The modeled rules are authoritative.** `creation`, `update`, `deletion`, `non_fast_forward`, `required_linear_history`, `required_signatures`, `pull_request` and `required_status_checks` are the whole truth: one present on GitHub but not declared is drift, and `sync` removes it. Any other key fails to load.
+- **Tag rulesets.** `target = "tag"` takes tag patterns in `include` and `exclude` and the flag rules `creation`, `update`, `deletion`, `non_fast_forward`, `required_linear_history` and `required_signatures`; `pull_request` and `required_status_checks` are branch rules GitHub refuses on a tag, so they fail to load. For example, protecting release tags:
+  ```toml
+  [[github.rulesets.items]]
+  name = "release-tags"
+  target = "tag"
+  include = ["refs/tags/v*"]
+
+  [github.rulesets.items.rules]
+  update = true
+  deletion = true
+  non_fast_forward = true
+  ```
+  `check` and `sync` create, update and delete tag rulesets as they do branch ones.
 - **Parameters are partial.** Inside `pull_request` (`allowed_merge_methods`, `required_approving_review_count`, `dismiss_stale_reviews_on_push`, `require_code_owner_review`, `require_last_push_approval`, `required_review_thread_resolution`) and `required_status_checks` (`strict`, `checks`), a parameter left out is not compared and keeps its GitHub value; a rule created by `sync` gets GitHub's defaults (`0`/`false`) for it.
 - **Ruleset fields are always compared**, with the defaults above, so a bypass actor added on GitHub is drift. Lists compare as sets.
 - **Status checks** are a context name, reported by GitHub Actions (`integration_id` 15368), or a `{ context, integration_id }` table naming another app.
