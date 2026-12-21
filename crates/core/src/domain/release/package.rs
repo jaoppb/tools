@@ -4,6 +4,7 @@
 //! the declared binaries and extra paths. Binary and extra paths may use `{target}`.
 
 use super::{ReleaseError, inside_repository};
+use crate::domain::architecture::Glob;
 
 /// What `{target}` stands for in a path.
 pub const TARGET_PLACEHOLDER: &str = "{target}";
@@ -52,7 +53,51 @@ pub struct Package {
     name: String,
     binaries: Vec<String>,
     extra: Vec<Extra>,
-    static_check: bool,
+    static_check: StaticCheck,
+}
+
+/// Which targets must have statically linked binaries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StaticCheck {
+    /// Every target.
+    All,
+    /// No target.
+    None,
+    /// The targets matching one of these globs (`*` and `?`, on the whole target triple).
+    Targets(Vec<Glob>),
+}
+
+impl StaticCheck {
+    /// Target patterns; no pattern checks no target.
+    #[must_use]
+    pub fn targets<I, S>(patterns: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        Self::Targets(
+            patterns
+                .into_iter()
+                .map(|p| Glob::new(p.as_ref()))
+                .collect(),
+        )
+    }
+
+    /// Whether the check applies to `target`.
+    #[must_use]
+    pub fn applies_to(&self, target: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::None => false,
+            Self::Targets(globs) => globs.iter().any(|glob| glob.matches(target)),
+        }
+    }
+}
+
+impl From<bool> for StaticCheck {
+    fn from(on: bool) -> Self {
+        if on { Self::All } else { Self::None }
+    }
 }
 
 impl Package {
@@ -104,15 +149,15 @@ impl Package {
             name,
             binaries,
             extra,
-            static_check: true,
+            static_check: StaticCheck::All,
         })
     }
 
-    /// This package with the static-link check turned on or off.
+    /// This package with the static-link check turned on, off or limited to some targets.
     #[must_use]
-    pub fn with_static_check(self, static_check: bool) -> Self {
+    pub fn with_static_check(self, static_check: impl Into<StaticCheck>) -> Self {
         Self {
-            static_check,
+            static_check: static_check.into(),
             ..self
         }
     }
@@ -135,10 +180,16 @@ impl Package {
         &self.extra
     }
 
-    /// Whether each binary must be statically linked (on by default).
+    /// Whether each binary must be statically linked for `target` (on for every target by default).
     #[must_use]
-    pub const fn static_check(&self) -> bool {
-        self.static_check
+    pub fn static_check(&self, target: &str) -> bool {
+        self.static_check.applies_to(target)
+    }
+
+    /// The declared static-link rule.
+    #[must_use]
+    pub const fn static_rule(&self) -> &StaticCheck {
+        &self.static_check
     }
 
     /// `<name>-<tag>-<target>`: the top-level directory of the archive, and its stem.
@@ -222,7 +273,18 @@ mod tests {
     #[test]
     fn the_static_check_is_on_unless_turned_off() {
         let package = package(&["app"], vec![]).unwrap();
-        assert!(package.static_check());
-        assert!(!package.with_static_check(false).static_check());
+        assert!(package.static_check("any"));
+        assert!(!package.with_static_check(false).static_check("any"));
+    }
+
+    #[test]
+    fn the_static_check_can_be_limited_to_target_patterns() {
+        let package = package(&["app"], vec![])
+            .unwrap()
+            .with_static_check(StaticCheck::targets(["*-linux-musl", "wasm32-*"]));
+        assert!(package.static_check("x86_64-unknown-linux-musl"));
+        assert!(package.static_check("wasm32-wasip1"));
+        assert!(!package.static_check("aarch64-apple-darwin"));
+        assert!(!package.static_check("x86_64-unknown-linux-musl-x"));
     }
 }

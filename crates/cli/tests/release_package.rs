@@ -116,6 +116,17 @@ fn a_binary_that_is_not_static_exits_1_and_writes_nothing() {
 }
 
 #[test]
+fn static_patterns_limit_the_check_to_matching_targets() {
+    let matching = PACKAGE.replace("static = false", "static = [\"*-linux-musl\"]");
+    let root = checkout("static-match", &matching);
+    assert_eq!(package(&root, "v1.0.0", None).status.code(), Some(1));
+    assert!(!root.join("dist").exists());
+    let other = PACKAGE.replace("static = false", "static = [\"*-apple-darwin\"]");
+    let root = checkout("static-other", &other);
+    assert_eq!(package(&root, "v1.0.0", None).status.code(), Some(0));
+}
+
+#[test]
 fn a_tag_that_is_not_a_release_tag_exits_1() {
     let root = checkout("tag", PACKAGE);
     assert_eq!(package(&root, "1.0.0", None).status.code(), Some(1));

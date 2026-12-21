@@ -155,6 +155,33 @@ fn a_dynamic_or_non_elf_binary_is_refused_unless_the_check_is_off() {
 }
 
 #[test]
+fn the_static_check_only_applies_to_the_targets_it_names() {
+    let root = fixture("per-target");
+    write(&root, "bin/t/app", b"\xcf\xfa\xed\xfe not an elf");
+    let limited = TOOLS.replace("extra =", "static = [\"*-linux-musl\"]\nextra =");
+    // `t` does not match: archived without the ELF check.
+    assert_eq!(run(&root, &limited, "v1.0.0", "t").unwrap().code, 0);
+    // A matching target is checked: the same bytes are refused.
+    write(
+        &root,
+        "bin/x86_64-unknown-linux-musl/app",
+        b"\xcf\xfa\xed\xfe not an elf",
+    );
+    write(
+        &root,
+        "bin/x86_64-unknown-linux-musl/app-agent",
+        &static_elf(),
+    );
+    let exit = run(&root, &limited, "v1.0.0", "x86_64-unknown-linux-musl").unwrap_err();
+    assert_eq!(exit.code, 1);
+    assert!(
+        exit.text.contains("bin/x86_64-unknown-linux-musl/app"),
+        "{}",
+        exit.text
+    );
+}
+
+#[test]
 fn a_tag_that_is_not_a_release_tag_is_refused() {
     let root = fixture("tag");
     for tag in ["1.0.0", "v1.0", "vx"] {

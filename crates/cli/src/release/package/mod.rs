@@ -4,7 +4,8 @@
 //! `<out>/<name>-<tag>-<target>.tar.gz`, holding one top-level directory of the same name, and
 //! `<out>/<name>-<tag>-<target>.tar.gz.sha256` in `sha256sum` format. Binary and extra paths may
 //! use `{target}`; directories are copied recursively and symlinks are followed. Unless
-//! `static = false`, every binary must be a statically linked ELF file (see [`elf`]). The archive
+//! `static = false` (or `static` names target patterns the target does not match), every binary
+//! must be a statically linked ELF file (see [`elf`]). The archive
 //! is reproducible: entries are sorted, owned by 0:0 and carry no time. Nothing is written
 //! unless every input was read and checked. The archive path goes to standard output, and the
 //! outputs `archive`, `checksum`, `sha256` and `name` follow [`super::report`].
@@ -117,7 +118,7 @@ fn collect(
         let declared = resolve(binary, target);
         let path = root.join(&declared);
         let bytes = read_file(&path, &declared)?;
-        if package.static_check() {
+        if package.static_check(target) {
             elf::check_static(&bytes).map_err(|why| Stop::Refused(format!("{declared} {why}")))?;
         }
         let name = file_name(&declared).unwrap_or_default();
