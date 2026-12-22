@@ -4,10 +4,13 @@
 //! `check` exits with 0 when everything is in sync, with 1 on drift (an undeclared label,
 //! milestone or ruleset counts when its `unmanaged` policy is `error`) and with 2 on configuration
 //! or runtime errors; `sync` reconciles GitHub to `tools.toml` and exits with 1 while such an item
-//! remains. `check` accepts the pending close of the release's milestone (see [`pending_close`]). A label that issues or pull requests (open or closed) still carry is never deleted by `sync`
-//! (it exits 1 naming it); `sync --no-delete` skips every deletion. A setting or bypass actor list
-//! GitHub withholds from the token is never taken to match: the run exits 2 naming it, and
-//! `check --skip <entity>` leaves that part out.
+//! remains. `check` accepts the pending close of the release's milestone (see [`pending_close`]).
+//! A label that issues or pull requests (open or closed) still carry is never deleted by `sync`
+//! (it exits 1 naming it); `sync --no-delete` skips every deletion. A settings write is checked
+//! against GitHub's reply and against a re-read after the other writes; a setting that did not
+//! take effect makes `sync` exit 1 naming it. A setting or bypass actor list GitHub withholds
+//! from the token is never taken to match: the run exits 2 naming it, and `check --skip <entity>`
+//! leaves that part out.
 
 pub mod cli;
 pub mod consistency;

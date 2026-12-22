@@ -8,6 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Fixed
 
+- `tools repo sync` no longer reports success for settings GitHub accepted but did not apply: the reply to the write, and a re-read after the other writes, are compared with `tools.toml`, and any setting that did not take effect is named and makes `sync` exit 1 after applying the rest (#286, #290)
 - `tools repo check` no longer reports "in sync" for values its token cannot read: the merge settings are read through GraphQL and any that GitHub withholds make `check` and `sync` exit 2 naming them (before any write), withheld ruleset `bypass_actors` are compared by their number instead of read as none, and `repo check --skip <entity>` audits the rest (#285, #288)
 - `tools repo check` (and `repo milestones check`) no longer fails on a final bump pull request: the `<tag prefix>X.Y.Z` milestone of the checkout's version, declared closed and still open on GitHub, passes with a notice while nothing but the release's bump issue is open in it; with `[[release.bump.pins]]`, the pins pull request now carries `Closes #<issue>` and the bump says `Refs`, so the issue no longer closes before the release's last step (#284, #287)
 

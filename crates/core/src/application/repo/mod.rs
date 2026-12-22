@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::domain::repo::{
     LabelDiff, MilestoneDiff, MilestoneItems, PendingClose, RepoPlan, RepoSpec, RepoState,
-    RulesetDiff, SettingDiff,
+    RulesetDiff, SeenSettings, SettingDiff, UnappliedSetting,
 };
 
 /// Port for querying and modifying repository configuration on GitHub.
@@ -16,12 +16,20 @@ pub trait RepoPort {
     /// Returns [`RepoSyncError::Read`] if reading fails.
     fn get_state(&self, spec: &RepoSpec) -> Result<RepoState, RepoSyncError>;
 
-    /// Updates repository settings.
+    /// Updates repository settings and returns the settings the reply to the write shows. An
+    /// accepted write proves nothing by itself.
     ///
     /// # Errors
     ///
     /// Returns [`RepoSyncError::Write`] if applying updates fails.
-    fn update_settings(&self, settings: &[SettingDiff]) -> Result<(), RepoSyncError>;
+    fn update_settings(&self, settings: &[SettingDiff]) -> Result<SeenSettings, RepoSyncError>;
+
+    /// Reads the settings again, to verify a write.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepoSyncError::Read`] if reading fails.
+    fn read_settings(&self) -> Result<SeenSettings, RepoSyncError>;
 
     /// Applies a repository label difference (create, update, or delete).
     ///
@@ -79,7 +87,8 @@ pub enum RepoSyncError {
     /// Failed to apply updated state.
     #[error("{0}")]
     Write(String),
-    /// State drifted in check mode, or an undeclared item at severity `error` remains after sync.
+    /// State drifted in check mode, or sync left a difference: an undeclared item at severity
+    /// `error`, a held-back deletion or a setting that did not take effect.
     #[error("{0}")]
     Drift(Box<RepoSyncOutcome>),
 }
@@ -92,6 +101,7 @@ pub struct RepoSyncOutcome {
     blocked: Vec<BlockedDeletion>,
     skipped: Vec<String>,
     pending_close: Option<String>,
+    unapplied: Vec<UnappliedSetting>,
 }
 
 /// A deletion held back because issues or pull requests (open or closed) still carry the item.
@@ -113,7 +123,14 @@ impl RepoSyncOutcome {
             blocked: Vec::new(),
             skipped: Vec::new(),
             pending_close: None,
+            unapplied: Vec::new(),
         }
+    }
+
+    /// The declared settings `sync` wrote that GitHub does not show.
+    #[must_use]
+    pub fn unapplied(&self) -> &[UnappliedSetting] {
+        &self.unapplied
     }
 
     /// The outcome with the deletions held back for `blocked`.
@@ -196,6 +213,13 @@ impl fmt::Display for RepoSyncOutcome {
             }
         }
 
+        if !self.unapplied.is_empty() {
+            writeln!(formatter, "Settings that did not take effect:")?;
+            for setting in &self.unapplied {
+                writeln!(formatter, "  • {setting}")?;
+            }
+        }
+
         let unmanaged_failure = self.plan.has_unmanaged_errors();
         match self.mode {
             RepoSyncMode::Check => {
@@ -209,7 +233,9 @@ impl fmt::Display for RepoSyncOutcome {
             }
             RepoSyncMode::Preview => writeln!(formatter, "dry-run: no changes applied"),
             RepoSyncMode::Apply => {
-                if self.plan.has_actionable_drift() {
+                if !self.unapplied.is_empty() {
+                    writeln!(formatter, "settings did not take effect (sync failed)")?;
+                } else if self.plan.has_actionable_drift() {
                     writeln!(formatter, "repository successfully updated")?;
                 } else {
                     writeln!(formatter, "no changes applied")?;
@@ -268,7 +294,8 @@ impl<P: RepoPort> RepoSync<P> {
     /// # Errors
     ///
     /// Returns [`RepoSyncError`] if reading or writing fails, if in [`RepoSyncMode::Check`] actionable drift is found,
-    /// or if an undeclared item whose policy is `error` remains (after applying, in [`RepoSyncMode::Apply`]).
+    /// if an undeclared item whose policy is `error` remains (after applying, in [`RepoSyncMode::Apply`]),
+    /// or if a setting written by [`RepoSyncMode::Apply`] did not take effect.
     pub fn run(&self, mode: RepoSyncMode) -> Result<RepoSyncOutcome, RepoSyncError> {
         let current_state = self.port.get_state(&self.desired)?;
         let mut plan = current_state
@@ -305,8 +332,11 @@ impl<P: RepoPort> RepoSync<P> {
             }
             RepoSyncMode::Preview => Ok(outcome),
             RepoSyncMode::Apply => {
-                self.apply(outcome.plan(), skip_deletes, outcome.blocked())?;
-                if outcome.plan().has_unmanaged_errors() || !outcome.blocked().is_empty() {
+                outcome.unapplied = self.apply(outcome.plan(), skip_deletes, outcome.blocked())?;
+                if outcome.plan().has_unmanaged_errors()
+                    || !outcome.blocked().is_empty()
+                    || !outcome.unapplied.is_empty()
+                {
                     Err(RepoSyncError::Drift(Box::new(outcome)))
                 } else {
                     Ok(outcome)
@@ -352,15 +382,18 @@ impl<P: RepoPort> RepoSync<P> {
         Ok(blocked)
     }
 
+    /// Applies `plan`, then returns the settings that did not take effect.
     fn apply(
         &self,
         plan: &RepoPlan,
         skip_deletes: bool,
         blocked: &[BlockedDeletion],
-    ) -> Result<(), RepoSyncError> {
-        if !plan.setting_diffs().is_empty() {
-            self.port.update_settings(plan.setting_diffs())?;
-        }
+    ) -> Result<Vec<UnappliedSetting>, RepoSyncError> {
+        let reply = if plan.setting_diffs().is_empty() {
+            None
+        } else {
+            Some(self.port.update_settings(plan.setting_diffs())?)
+        };
         let held_back = |diff: &LabelDiff| match diff {
             LabelDiff::Delete { name, .. } => {
                 skip_deletes
@@ -392,7 +425,13 @@ impl<P: RepoPort> RepoSync<P> {
         {
             self.port.apply_ruleset(diff)?;
         }
-        Ok(())
+        // Last, so a setting that a later write reverted is caught too.
+        match (reply, &self.desired.settings) {
+            (Some(reply), Some(desired)) => {
+                Ok(desired.unapplied(&reply, &self.port.read_settings()?))
+            }
+            _ => Ok(Vec::new()),
+        }
     }
 }
 
@@ -463,12 +502,16 @@ mod tests {
             Ok(self.state.clone())
         }
 
-        fn update_settings(&self, settings: &[SettingDiff]) -> Result<(), RepoSyncError> {
+        fn update_settings(&self, settings: &[SettingDiff]) -> Result<SeenSettings, RepoSyncError> {
             self.applied_settings
                 .lock()
                 .unwrap()
                 .push(settings.to_vec());
-            Ok(())
+            Ok(SeenSettings::default())
+        }
+
+        fn read_settings(&self) -> Result<SeenSettings, RepoSyncError> {
+            Ok(SeenSettings::default())
         }
 
         fn apply_label(&self, diff: &LabelDiff) -> Result<(), RepoSyncError> {

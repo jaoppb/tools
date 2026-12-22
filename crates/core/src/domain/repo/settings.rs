@@ -136,7 +136,125 @@ impl std::fmt::Display for SettingDiff {
     }
 }
 
+/// The settings as one GitHub answer shows them; a value the answer does not carry is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenSettings {
+    /// Whether merge commits are allowed.
+    pub allow_merge_commit: Option<bool>,
+    /// Whether squash merges are allowed.
+    pub allow_squash_merge: Option<bool>,
+    /// Whether rebase merges are allowed.
+    pub allow_rebase_merge: Option<bool>,
+    /// Whether head branches are automatically deleted upon merge.
+    pub delete_branch_on_merge: Option<bool>,
+    /// Default merge commit title format.
+    pub merge_commit_title: Option<MergeCommitTitle>,
+    /// Default merge commit message format.
+    pub merge_commit_message: Option<MergeCommitMessage>,
+}
+
+/// A declared setting that a write did not leave on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnappliedSetting {
+    /// The `tools.toml` key.
+    pub field: &'static str,
+    /// What GitHub answered; `None` when it returned no value.
+    pub seen: Option<String>,
+    /// The declared value.
+    pub desired: String,
+}
+
+impl std::fmt::Display for UnappliedSetting {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            field,
+            seen,
+            desired,
+        } = self;
+        match seen {
+            Some(seen) => write!(
+                formatter,
+                "{field}: GitHub has '{seen}', declared '{desired}'"
+            ),
+            None => write!(
+                formatter,
+                "{field}: GitHub returned no value, declared '{desired}'"
+            ),
+        }
+    }
+}
+
 impl RepoSettings {
+    /// The declared settings (`self`) that the `reply` to a write or the `reread` after it does
+    /// not show; a missing value is never taken to match. The re-read, being the later answer,
+    /// is the one reported when both disagree.
+    #[must_use]
+    pub fn unapplied(&self, reply: &SeenSettings, reread: &SeenSettings) -> Vec<UnappliedSetting> {
+        fn check<T: PartialEq + Copy + std::fmt::Display>(
+            found: &mut Vec<UnappliedSetting>,
+            field: &'static str,
+            desired: T,
+            reply: Option<T>,
+            reread: Option<T>,
+        ) {
+            let Some(seen) = [reread, reply]
+                .into_iter()
+                .find(|seen| *seen != Some(desired))
+            else {
+                return;
+            };
+            found.push(UnappliedSetting {
+                field,
+                seen: seen.map(|value| value.to_string()),
+                desired: desired.to_string(),
+            });
+        }
+        let mut found = Vec::new();
+        check(
+            &mut found,
+            "allow_merge_commit",
+            self.allow_merge_commit,
+            reply.allow_merge_commit,
+            reread.allow_merge_commit,
+        );
+        check(
+            &mut found,
+            "allow_squash_merge",
+            self.allow_squash_merge,
+            reply.allow_squash_merge,
+            reread.allow_squash_merge,
+        );
+        check(
+            &mut found,
+            "allow_rebase_merge",
+            self.allow_rebase_merge,
+            reply.allow_rebase_merge,
+            reread.allow_rebase_merge,
+        );
+        check(
+            &mut found,
+            "delete_branch_on_merge",
+            self.delete_branch_on_merge,
+            reply.delete_branch_on_merge,
+            reread.delete_branch_on_merge,
+        );
+        check(
+            &mut found,
+            "merge_commit_title",
+            self.merge_commit_title,
+            reply.merge_commit_title,
+            reread.merge_commit_title,
+        );
+        check(
+            &mut found,
+            "merge_commit_message",
+            self.merge_commit_message,
+            reply.merge_commit_message,
+            reread.merge_commit_message,
+        );
+        found
+    }
+
     /// Computes differences between current settings (`self`) and `desired` settings.
     #[must_use]
     pub fn diff(&self, desired: &Self) -> Vec<SettingDiff> {
