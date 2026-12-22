@@ -6,15 +6,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
-### Changed
-
-- This repository declares `[release.issue]` in `tools.toml` (`body_file = ".github/release-issue.md"`, labels `type:chore` and `area:tooling`) now that the workflow pins install a `tools` that knows the key, and CONTRIBUTING notes that a stacked pins or bump pull request is merged through the `merge-async` REST endpoint, not `gh pr merge` (#273, #279)
-
-### Added
-
-- `tools release bump` points the declared `kind = "release"` PKGBUILDs (`[[release.arch.packages]]`) at the new version in the bump commit (`pkgver`, `pkgrel=1`; checksums stay with `arch update`; a release candidate and `-git` packages change nothing), and `tools release arch check --manifest` compares them with the version of the `[release.version]` manifest, so a gate can pin to it after a bump (#237, #276)
-
-## [0.7.0-rc.1] - 2026-12-22
+## [0.7.0] - 2026-12-22
 
 ### Added
 
@@ -25,12 +17,14 @@ Every pull request that changes config, the CLI, the action, the release flow or
 - `tools release bump` of a final release closes its milestone: it sets `state = "closed"` on the `<tag prefix>X.Y.Z` item of `[github.milestones]` in the bump commit, and refuses (listing the open issues and pull requests) while the live milestone has any, when the item is missing from a declared table, or when the lookup fails; a release candidate changes nothing and only warns, and `--dry-run` runs the same check (#222, #271)
 
 - `tools release issue <target> [--rc] [--base BRANCH] [--parent N] [--dry-run]` (and `just release-issue`) files the release's version bump issue from the new `[release.issue]` table (`labels`, `title`, `body` or `body_file`, `parent`; placeholders `{version}`, `{previous}`, `{tag}`, `{milestone}`, `{base}`): the version is read at `origin/<base>`, one issue per release is shared by its candidates and the final release, an open issue with the marker line or the exact title is reused and only completed (never edited), the `<tag prefix>X.Y.Z` milestone must exist and be open, and the board card is added; this repository declares it with `.github/release-issue.md` (#239, #272, #273)
+- `tools release bump` points the declared `kind = "release"` PKGBUILDs (`[[release.arch.packages]]`) at the new version in the bump commit (`pkgver`, `pkgrel=1`; checksums stay with `arch update`; a release candidate and `-git` packages change nothing), and `tools release arch check --manifest` compares them with the version of the `[release.version]` manifest, so a gate can pin to it after a bump (#237, #276)
 
 ### Changed
 
 - `tools release bump` ignores its own `--issue` when it checks the milestone's open items, and the `[release.bump]` templates gain `{closes}` (`Closes`, or `Refs` for a release candidate): the default pull request body of a candidate now says `Refs #<n>`, so the bump issue shared by a release and its candidates closes with the final release (#239, #272)
 - `tools release bump` runs from the bump issue's own `chore/<n>` worktree (clean, at `origin/<base>`, no commits of its own) or from a detached `HEAD` at `origin/<base>`, besides the base branch, so `main` can stay checked out in another worktree; a failure rolls back to the starting point (the existing branch reset, the detached `HEAD` restored) and the printed discard hint matches it, and the dry run prints a `Start:` line. On a maintenance base `release/vX.Y` the default bump branch is now `chore/<n>-vX.Y` (an explicit `[release.bump] branch` is unchanged) (#229, #269)
 - This repository declares `[[release.bump.pins]]` for `release.yml`, `tag-release.yml` and `ci.yml`, so `tools release bump` moves the workflows' `tools` version pins and `tools release check` verifies them; the "declare pins after v0.5.0" note is gone from CONTRIBUTING "Releasing" (#219, #268)
+- This repository declares `[release.issue]` in `tools.toml` (`body_file = ".github/release-issue.md"`, labels `type:chore` and `area:tooling`) now that the workflow pins install a `tools` that knows the key, and CONTRIBUTING notes that a stacked pins or bump pull request is merged through the `merge-async` REST endpoint, not `gh pr merge` (#273, #279)
 
 ## [0.6.0] - 2026-12-19
 
@@ -217,8 +211,8 @@ Migration guide: none, this is the first release.
 - Issue templates, the PR template, merge-commit settings, Lefthook hooks, CI and the release workflow (#1, #3, #6, #7, #19)
 - Workspace architecture rules with arch-lint (#5)
 
-[Unreleased]: https://github.com/jaoppb/tools/compare/v0.7.0-rc.1...HEAD
-[0.7.0-rc.1]: https://github.com/jaoppb/tools/compare/v0.6.0...v0.7.0-rc.1
+[Unreleased]: https://github.com/jaoppb/tools/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/jaoppb/tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jaoppb/tools/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/jaoppb/tools/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/jaoppb/tools/compare/v0.4.0...v0.5.0
