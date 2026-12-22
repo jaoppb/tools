@@ -271,3 +271,68 @@ fn check_flags_a_digest_array_no_sums_entry_covers() {
         error.text
     );
 }
+
+#[test]
+fn check_manifest_compares_with_the_manifest_version_and_skips_a_candidate() {
+    let f = fixture("manifest");
+    let reporter = Reporter::new(false, None);
+    let arch = f.release.arch().unwrap();
+    let manifest = |version: &str| {
+        std::fs::write(
+            f.dir.join("Cargo.toml"),
+            format!("[package]\nname = \"app\"\nversion = \"{version}\"\n"),
+        )
+        .unwrap();
+    };
+    manifest("2.0.0");
+    let (version, notes) = manifest_version(&f.release, &f.dir, &reporter).unwrap();
+    assert_eq!((version.as_deref(), notes.len()), (Some("2.0.0"), 0));
+    let error = check_with(arch, &f.dir, version.as_deref(), &notes, &reporter).unwrap_err();
+    assert_eq!(error.code, 1);
+    assert!(
+        error
+            .text
+            .contains("pkgver is 1.0.0 but the release version is 2.0.0"),
+        "{}",
+        error.text
+    );
+    manifest("1.0.0");
+    let (version, notes) = manifest_version(&f.release, &f.dir, &reporter).unwrap();
+    assert_eq!(
+        check_with(arch, &f.dir, version.as_deref(), &notes, &reporter)
+            .unwrap()
+            .code,
+        0
+    );
+    manifest("2.0.0-rc.1");
+    let (version, notes) = manifest_version(&f.release, &f.dir, &reporter).unwrap();
+    assert_eq!(version, None);
+    assert!(notes[0].contains("release candidate"), "{notes:?}");
+    assert_eq!(
+        check_with(arch, &f.dir, version.as_deref(), &notes, &reporter)
+            .unwrap()
+            .code,
+        0,
+        "a candidate is not compared"
+    );
+    manifest("2.0.0-beta.1");
+    assert_eq!(
+        manifest_version(&f.release, &f.dir, &reporter)
+            .unwrap_err()
+            .code,
+        1
+    );
+}
+
+#[test]
+fn manifest_is_a_check_flag_that_excludes_a_version() {
+    let parse = |words: &[&str]| {
+        cli::command().try_get_matches_from(std::iter::once("arch").chain(words.iter().copied()))
+    };
+    let matches = parse(&["check", "--manifest"]).unwrap();
+    let check = matches.subcommand_matches("check").unwrap();
+    assert!(check.get_flag("manifest"));
+    assert_eq!(check.get_one::<String>("version"), None);
+    assert!(parse(&["check", "--manifest", "1.2.3"]).is_err());
+    assert!(parse(&["update", "--manifest", "1.2.3"]).is_err());
+}
