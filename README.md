@@ -92,7 +92,7 @@ cargo build -p tools --no-default-features --features repo
 
 Exit codes: `0` clean (or `--help`), `1` a `check` found something to fix, `2` the run could not complete.
 
-**`tools repo`**: declarative repository configuration. Audits or reconciles GitHub settings, labels, milestones and rulesets across single repositories or entire organizations. Bare `check` and `sync` cover everything `tools.toml` declares (`sync` applies the settings before the rulesets); a sub-noun narrows the run to one resource.
+**`tools repo`**: declarative repository configuration. Audits or reconciles GitHub settings, labels, milestones and rulesets across single repositories or entire organizations. Bare `check` and `sync` cover everything `tools.toml` declares (`sync` applies the settings before the rulesets); a sub-noun narrows the run to one resource. `sync` checks a settings write against GitHub's reply and against a re-read after the other writes: a setting that did not take effect is named and `sync` exits 1 after applying the rest, so run it again.
 ```bash
 tools repo check                 # drift report, writes nothing (exit 1 on drift)
 tools repo sync                  # reconcile everything configured in tools.toml

@@ -26,8 +26,8 @@ pub use crate::adapters::github::parse::release_issue::{
 };
 pub use crate::adapters::github::parse::repo::{
     OpenItem, OpenItems, OpenItemsPage, RepoLabelsPage, RepoMilestonesPage, parse_open_items,
-    parse_repo_bypass_counts, parse_repo_labels, parse_repo_milestones, parse_repo_ruleset,
-    parse_repo_ruleset_ids, parse_repo_settings,
+    parse_patched_settings, parse_repo_bypass_counts, parse_repo_labels, parse_repo_milestones,
+    parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings, parse_seen_settings,
 };
 pub use crate::adapters::github::parse::settings::{
     parse_created_project, parse_owner_projects, parse_project_settings, parse_projects_owner,

@@ -13,6 +13,7 @@ use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{PageCursor, bad_reply};
 use crate::domain::repo::{
     MergeCommitMessage, MergeCommitTitle, MilestoneState, RepoLabel, RepoMilestone, RepoSettings,
+    SeenSettings,
 };
 
 /// One page of repository labels, with the cursor of the next page.
@@ -224,6 +225,58 @@ impl From<WireMergeCommitMessage> for MergeCommitMessage {
     }
 }
 
+/// The merge settings as REST answers a `PATCH` of the repository.
+#[derive(Debug, Deserialize)]
+struct PatchedSettingsRaw {
+    #[serde(default)]
+    allow_merge_commit: Option<bool>,
+    #[serde(default)]
+    allow_squash_merge: Option<bool>,
+    #[serde(default)]
+    allow_rebase_merge: Option<bool>,
+    #[serde(default)]
+    delete_branch_on_merge: Option<bool>,
+    #[serde(default)]
+    merge_commit_title: Option<WireMergeCommitTitle>,
+    #[serde(default)]
+    merge_commit_message: Option<WireMergeCommitMessage>,
+}
+
+/// Reads the settings the reply to a settings `PATCH` shows.
+///
+/// # Errors
+///
+/// Returns [`GhError::BadReply`] when the reply cannot be parsed.
+pub fn parse_patched_settings(json: &str) -> Result<SeenSettings, GhError> {
+    let raw: PatchedSettingsRaw = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    Ok(SeenSettings {
+        allow_merge_commit: raw.allow_merge_commit,
+        allow_squash_merge: raw.allow_squash_merge,
+        allow_rebase_merge: raw.allow_rebase_merge,
+        delete_branch_on_merge: raw.delete_branch_on_merge,
+        merge_commit_title: raw.merge_commit_title.map(Into::into),
+        merge_commit_message: raw.merge_commit_message.map(Into::into),
+    })
+}
+
+/// Reads the settings the GraphQL reply shows, leaving out what GitHub withholds.
+///
+/// # Errors
+///
+/// Returns [`GhError::BadReply`] when the reply cannot be parsed.
+pub fn parse_seen_settings(json: &str) -> Result<SeenSettings, GhError> {
+    let reply: SettingsReply = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    let raw = reply.data.repository;
+    Ok(SeenSettings {
+        allow_merge_commit: raw.merge_commit_allowed,
+        allow_squash_merge: raw.squash_merge_allowed,
+        allow_rebase_merge: raw.rebase_merge_allowed,
+        delete_branch_on_merge: raw.delete_branch_on_merge,
+        merge_commit_title: raw.merge_commit_title.map(Into::into),
+        merge_commit_message: raw.merge_commit_message.map(Into::into),
+    })
+}
+
 /// Parses the repository settings from the GraphQL reply.
 ///
 /// # Errors
@@ -232,45 +285,44 @@ impl From<WireMergeCommitMessage> for MergeCommitMessage {
 /// [`GhError::UnreadableSettings`] naming every setting the reply does not carry: an unread
 /// setting is never taken to hold its default.
 pub fn parse_repo_settings(json: &str) -> Result<RepoSettings, GhError> {
-    let reply: SettingsReply = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
-    let raw = reply.data.repository;
+    let seen = parse_seen_settings(json)?;
     let mut unreadable = Vec::new();
     let mut note = |read: bool, field: &'static str| {
         if !read {
             unreadable.push(field);
         }
     };
-    note(raw.merge_commit_allowed.is_some(), "allow_merge_commit");
-    note(raw.squash_merge_allowed.is_some(), "allow_squash_merge");
-    note(raw.rebase_merge_allowed.is_some(), "allow_rebase_merge");
+    note(seen.allow_merge_commit.is_some(), "allow_merge_commit");
+    note(seen.allow_squash_merge.is_some(), "allow_squash_merge");
+    note(seen.allow_rebase_merge.is_some(), "allow_rebase_merge");
     note(
-        raw.delete_branch_on_merge.is_some(),
+        seen.delete_branch_on_merge.is_some(),
         "delete_branch_on_merge",
     );
-    note(raw.merge_commit_title.is_some(), "merge_commit_title");
-    note(raw.merge_commit_message.is_some(), "merge_commit_message");
+    note(seen.merge_commit_title.is_some(), "merge_commit_title");
+    note(seen.merge_commit_message.is_some(), "merge_commit_message");
     match (
-        raw.merge_commit_allowed,
-        raw.squash_merge_allowed,
-        raw.rebase_merge_allowed,
-        raw.delete_branch_on_merge,
-        raw.merge_commit_title,
-        raw.merge_commit_message,
+        seen.allow_merge_commit,
+        seen.allow_squash_merge,
+        seen.allow_rebase_merge,
+        seen.delete_branch_on_merge,
+        seen.merge_commit_title,
+        seen.merge_commit_message,
     ) {
         (
             Some(allow_merge_commit),
             Some(allow_squash_merge),
             Some(allow_rebase_merge),
             Some(delete_branch_on_merge),
-            Some(title),
-            Some(message),
+            Some(merge_commit_title),
+            Some(merge_commit_message),
         ) => Ok(RepoSettings {
             allow_merge_commit,
             allow_squash_merge,
             allow_rebase_merge,
             delete_branch_on_merge,
-            merge_commit_title: title.into(),
-            merge_commit_message: message.into(),
+            merge_commit_title,
+            merge_commit_message,
         }),
         _ => Err(GhError::UnreadableSettings {
             fields: unreadable.join(", "),

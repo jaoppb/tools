@@ -27,5 +27,7 @@ pub use self::ruleset::{
     RepoRuleset, RepoRulesetSpec, RepoRulesetsOverlay, RepoRulesetsSpec, RulesetDiff, RulesetRules,
     RulesetTarget, StatusCheck, StatusChecksRule,
 };
-pub use self::settings::{MergeCommitMessage, MergeCommitTitle, RepoSettings, SettingDiff};
+pub use self::settings::{
+    MergeCommitMessage, MergeCommitTitle, RepoSettings, SeenSettings, SettingDiff, UnappliedSetting,
+};
 pub use self::unmanaged::{Severity, Unmanaged};

@@ -3,8 +3,9 @@
 use crate::adapters::github::cursor_fields;
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{
-    OpenItems, parse_open_items, parse_repo_bypass_counts, parse_repo_labels,
-    parse_repo_milestones, parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings,
+    OpenItems, parse_open_items, parse_patched_settings, parse_repo_bypass_counts,
+    parse_repo_labels, parse_repo_milestones, parse_repo_ruleset, parse_repo_ruleset_ids,
+    parse_repo_settings, parse_seen_settings,
 };
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
@@ -13,7 +14,7 @@ use crate::application::repo::{RepoPort, RepoSyncError};
 use crate::domain::repo::{
     BypassRead, LabelDiff, MilestoneDiff, MilestoneItem, MilestoneItems, RepoLabel, RepoMilestone,
     RepoMilestoneSpec, RepoRuleset, RepoRulesetSpec, RepoSettings, RepoSpec, RepoState,
-    RulesetDiff, SettingDiff,
+    RulesetDiff, SeenSettings, SettingDiff,
 };
 use serde::Serialize;
 
@@ -66,12 +67,14 @@ impl GhRepo {
     }
 
     fn get_settings(&self) -> Result<RepoSettings, GhError> {
+        parse_repo_settings(&self.query_settings()?)
+    }
+
+    fn query_settings(&self) -> Result<String, GhError> {
         // GraphQL, not `GET /repos/{owner}/{repo}`: REST leaves the merge settings out for a
         // caller without push access.
-        let output = self
-            .runner
-            .graphql(&query::repo_settings(&self.target), &[])?;
-        parse_repo_settings(&output)
+        self.runner
+            .graphql(&query::repo_settings(&self.target), &[])
     }
 
     fn get_labels(&self) -> Result<Vec<RepoLabel>, GhError> {
@@ -184,13 +187,25 @@ impl RepoPort for GhRepo {
         })
     }
 
-    fn update_settings(&self, settings: &[SettingDiff]) -> Result<(), RepoSyncError> {
+    fn update_settings(&self, settings: &[SettingDiff]) -> Result<SeenSettings, RepoSyncError> {
         let endpoint = self.repo_endpoint("");
         let payload = settings_patch_payload(settings);
-        self.runner.rest_patch(&endpoint, &payload).map_err(|err| {
-            RepoSyncError::Write(format!("failed to update repository settings: {err}"))
-        })?;
-        Ok(())
+        self.runner
+            .rest_patch(&endpoint, &payload)
+            .and_then(|reply| parse_patched_settings(&reply))
+            .map_err(|err| {
+                RepoSyncError::Write(format!("failed to update repository settings: {err}"))
+            })
+    }
+
+    fn read_settings(&self) -> Result<SeenSettings, RepoSyncError> {
+        self.query_settings()
+            .and_then(|reply| parse_seen_settings(&reply))
+            .map_err(|err| {
+                RepoSyncError::Read(format!(
+                    "failed to verify the repository settings after writing them: {err}"
+                ))
+            })
     }
 
     fn label_usage(&self, name: &str) -> Result<usize, RepoSyncError> {
