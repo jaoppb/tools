@@ -20,8 +20,9 @@ pub use crate::adapters::github::parse::items::{ItemsPage, parse_items, parse_su
 pub use crate::adapters::github::parse::pull_labels::{PullLabelsPage, parse_pull_labels};
 pub use crate::adapters::github::parse::pulls::{PullsPage, parse_pulls};
 pub use crate::adapters::github::parse::repo::{
-    RepoLabelsPage, RepoMilestonesPage, parse_repo_labels, parse_repo_milestones,
-    parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings,
+    OpenItem, OpenItems, OpenItemsPage, RepoLabelsPage, RepoMilestonesPage, parse_open_items,
+    parse_repo_labels, parse_repo_milestones, parse_repo_ruleset, parse_repo_ruleset_ids,
+    parse_repo_settings,
 };
 pub use crate::adapters::github::parse::settings::{
     parse_created_project, parse_owner_projects, parse_project_settings, parse_projects_owner,

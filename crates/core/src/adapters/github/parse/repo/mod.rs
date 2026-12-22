@@ -2,7 +2,9 @@
 
 use serde::Deserialize;
 
+mod open_items;
 mod ruleset;
+pub use open_items::{OpenItem, OpenItems, OpenItemsPage, parse_open_items};
 #[cfg(test)]
 pub(crate) use ruleset::MAIN as RULESET_FIXTURE;
 pub use ruleset::{parse_repo_ruleset, parse_repo_ruleset_ids};

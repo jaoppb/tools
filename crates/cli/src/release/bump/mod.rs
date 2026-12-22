@@ -19,11 +19,17 @@
 //! (output `pins-pr`); merge it once the new tag is released. The bump pull request never touches
 //! the workflows.
 //!
+//! A final release also closes its milestone: it sets `state = "closed"` on the `<tag prefix>X.Y.Z`
+//! item of `[github.milestones]` in the config file, in the same commit, after checking that the
+//! live milestone has no open issue or pull request (see [`milestone`]). A release candidate
+//! changes nothing and only warns.
+//!
 //! `--dry-run` checks every precondition, including the rotation, and prints the plan without
 //! running the lock or verify commands. Outputs (see [`super::report`]): `version`, `previous`,
 //! `tag`, `branch`, and `pr` once the pull request is open. Exits 0 on success and 2 otherwise.
 
 pub mod cli;
+mod milestone;
 mod start;
 
 use std::collections::BTreeSet;
@@ -44,6 +50,7 @@ use super::report::Reporter;
 use super::{REMOTE, load, pins, targets};
 use crate::Exit;
 use cli::Arguments;
+use milestone::Milestone;
 use start::Start;
 
 pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit> {
@@ -54,6 +61,9 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         .check_preconditions()
         .map_err(|message| fail(&message))?;
     plan.check_targets().map_err(|message| fail(&message))?;
+    let milestone = plan
+        .check_milestone(arguments.config(), reporter)
+        .map_err(|message| fail(&message))?;
     let rotated = plan.rotated_changelog().map_err(|message| fail(&message))?;
     if let (Some(text), Some(file)) = (rotated.as_deref(), release.changelog())
         && let Some(message) = super::missing_sections(&release, text, &plan.values.version, file)
@@ -70,7 +80,10 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         reporter
             .outputs(&outputs)
             .map_err(|error| fail(&format!("cannot write the outputs: {error}")))?;
-        return Ok(Exit::new(plan.describe_dry_run(&start, reporter), 0));
+        return Ok(Exit::new(
+            plan.describe_dry_run(&start, &milestone, reporter),
+            0,
+        ));
     }
     let say = |line: String| {
         let _ = writeln!(std::io::stderr().lock(), "{line}");
@@ -79,14 +92,23 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         "Bumping version: {} -> {}",
         plan.values.previous, plan.values.version
     )));
-    plan.change(&start, rotated.as_deref(), reporter, &say)
-        .map_err(|message| {
-            start.roll_back(&plan.git);
-            fail(&format!(
-                "{message}\nThe working tree is back on {} as it was (untracked files are left alone).",
-                start.back_on()
-            ))
-        })?;
+    for note in &milestone.notes {
+        say(note.clone());
+    }
+    plan.change(
+        &start,
+        rotated.as_deref(),
+        milestone.edit.as_ref(),
+        reporter,
+        &say,
+    )
+    .map_err(|message| {
+        start.roll_back(&plan.git);
+        fail(&format!(
+            "{message}\nThe working tree is back on {} as it was (untracked files are left alone).",
+            start.back_on()
+        ))
+    })?;
     let url = plan.publish(&start, reporter, &say)?;
     let pins_url = plan.publish_pins(&url, reporter, &say)?;
     let mut all = outputs.to_vec();
@@ -255,6 +277,16 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    /// The milestone this bump closes (final release) or warns about (candidate).
+    fn check_milestone(
+        &self,
+        config: Option<&Path>,
+        reporter: &Reporter,
+    ) -> Result<Milestone, String> {
+        let path = tools_core::config::resolve_path(config).map_err(|error| error.to_string())?;
+        Milestone::check(self.release, &self.values, &self.root, &path, reporter)
+    }
+
     /// The rotated changelog text, `None` when the bump rotates no changelog.
     fn rotated_changelog(&self) -> Result<Option<String>, String> {
         let Some(file) = self.release.changelog() else {
@@ -273,7 +305,12 @@ impl<'a> Plan<'a> {
         .map_err(|error| format!("{file} {error}"))
     }
 
-    fn describe_dry_run(&self, start: &Start, reporter: &Reporter) -> String {
+    fn describe_dry_run(
+        &self,
+        start: &Start,
+        milestone: &Milestone,
+        reporter: &Reporter,
+    ) -> String {
         let rotation = if self.release.changelog().is_some() {
             ", including the changelog rotation"
         } else {
@@ -307,6 +344,9 @@ impl<'a> Plan<'a> {
                 self.pins_branch()
             ));
         }
+        for note in &milestone.notes {
+            lines.push(format!("Milestone: {note}"));
+        }
         lines.push(start.describe());
         lines.push(format!("Base:    {}", self.base));
         lines.push(format!("Branch:  {}", self.branch));
@@ -322,6 +362,7 @@ impl<'a> Plan<'a> {
         &self,
         start: &Start,
         rotated: Option<&str>,
+        closed: Option<&Edit>,
         reporter: &Reporter,
         say: &dyn Fn(String),
     ) -> Result<(), String> {
@@ -345,7 +386,10 @@ impl<'a> Plan<'a> {
         if let (Some(text), Some(file)) = (rotated, self.release.changelog()) {
             write(&self.root.join(file), text)?;
         }
-        let paths = self.release_paths(&extra, &mirrored)?;
+        if let Some(edit) = closed {
+            write(&self.root.join(&edit.file), &edit.text)?;
+        }
+        let paths = self.release_paths(&extra, &mirrored, closed)?;
         if start.creates_branch() {
             self.git
                 .create_branch(&self.branch)
@@ -474,7 +518,12 @@ impl<'a> Plan<'a> {
 
     /// The files to commit, relative to the root: the manifest, the lockfile when tracked and
     /// changed, and the changelog. Fails when anything else changed.
-    fn release_paths(&self, extra: &[Edit], mirrored: &[String]) -> Result<Vec<String>, String> {
+    fn release_paths(
+        &self,
+        extra: &[Edit],
+        mirrored: &[String],
+        closed: Option<&Edit>,
+    ) -> Result<Vec<String>, String> {
         let git = |error: tools_core::adapters::git::GitError| error.to_string();
         let prefix = self.git.prefix().map_err(git)?;
         let changed: BTreeSet<String> =
@@ -484,6 +533,10 @@ impl<'a> Plan<'a> {
         let mut paths = vec![source.file().to_owned()];
         let mut allowed: BTreeSet<String> = BTreeSet::from([format!("{prefix}{}", source.file())]);
         for edit in extra.iter().filter(|edit| edit.file != source.file()) {
+            paths.push(edit.file.clone());
+            allowed.insert(format!("{prefix}{}", edit.file));
+        }
+        if let Some(edit) = closed {
             paths.push(edit.file.clone());
             allowed.insert(format!("{prefix}{}", edit.file));
         }
@@ -639,6 +692,7 @@ fn maintenance_line(base: &str) -> Option<&str> {
 }
 
 /// A file the bump rewrites besides the version manifest.
+#[derive(Debug)]
 struct Edit {
     /// Relative to the repository root.
     file: String,

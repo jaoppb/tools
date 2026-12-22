@@ -3,8 +3,8 @@
 use crate::adapters::github::cursor_fields;
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{
-    parse_repo_labels, parse_repo_milestones, parse_repo_ruleset, parse_repo_ruleset_ids,
-    parse_repo_settings,
+    OpenItems, parse_open_items, parse_repo_labels, parse_repo_milestones, parse_repo_ruleset,
+    parse_repo_ruleset_ids, parse_repo_settings,
 };
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
@@ -84,6 +84,20 @@ impl GhRepo {
             let page = parse_repo_milestones(reply)?;
             Ok(page.into_parts())
         })
+    }
+
+    /// What the milestone titled `title` still has open (issues, then pull requests), `None`
+    /// when the repository has no such milestone, open or closed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`GhError`] of a failed or malformed request.
+    pub fn open_items(&self, title: &str) -> Result<Option<OpenItems>, GhError> {
+        let request = query::repo_milestones(&self.target);
+        let all = paginate(&self.runner, &request, |reply| {
+            Ok(parse_open_items(reply)?.into_parts())
+        })?;
+        Ok(all.into_iter().find(|milestone| milestone.title == title))
     }
 
     fn ruleset_endpoint(&self, id: u64) -> String {

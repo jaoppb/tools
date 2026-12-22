@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+pub mod milestone;
 pub mod pins;
 pub mod workflow;
 
