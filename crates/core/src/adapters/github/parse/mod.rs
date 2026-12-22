@@ -6,6 +6,7 @@ pub mod issues;
 pub mod items;
 pub mod pull_labels;
 pub mod pulls;
+pub mod release_issue;
 pub mod repo;
 pub mod settings;
 pub mod texts;
@@ -19,6 +20,10 @@ pub use crate::adapters::github::parse::issues::{IssuesPage, parse_issues, parse
 pub use crate::adapters::github::parse::items::{ItemsPage, parse_items, parse_subject};
 pub use crate::adapters::github::parse::pull_labels::{PullLabelsPage, parse_pull_labels};
 pub use crate::adapters::github::parse::pulls::{PullsPage, parse_pulls};
+pub use crate::adapters::github::parse::release_issue::{
+    CreatedIssue, IssueMilestone, OpenIssue, ParentIssue, parse_created, parse_open_issues,
+    parse_parent,
+};
 pub use crate::adapters::github::parse::repo::{
     OpenItem, OpenItems, OpenItemsPage, RepoLabelsPage, RepoMilestonesPage, parse_open_items,
     parse_repo_labels, parse_repo_milestones, parse_repo_ruleset, parse_repo_ruleset_ids,

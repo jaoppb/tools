@@ -1,0 +1,9 @@
+# Puts one issue (by node id) on a Project as a card, with no Status. Adding an issue that is
+# already on the Project returns its existing item.
+mutation($project: ID!, $content: ID!) {
+  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) {
+    item {
+      id
+    }
+  }
+}

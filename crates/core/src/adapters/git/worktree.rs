@@ -108,6 +108,21 @@ impl Worktree {
             .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned()))
     }
 
+    /// The text of the file `path` (relative to this directory) at `revision`, `None` when
+    /// that revision has no such file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git cannot run.
+    pub fn show(&self, revision: &str, path: &str) -> Result<Option<String>, GitError> {
+        let spec = format!("{revision}:./{path}");
+        let output = self.output(&["show", &spec])?;
+        Ok(output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned()))
+    }
+
     /// The commit the branch `branch` of `remote` is at, `None` when `remote` has no such branch.
     ///
     /// # Errors

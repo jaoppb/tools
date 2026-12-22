@@ -18,8 +18,12 @@ pub struct OpenItem {
 /// What a milestone still has open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenItems {
+    /// The milestone number.
+    pub number: u64,
     /// The milestone title.
     pub title: String,
+    /// Whether the milestone is closed.
+    pub closed: bool,
     /// The first open issues, then the first open pull requests.
     pub items: Vec<OpenItem>,
     /// How many open items there are beyond `items`.
@@ -48,7 +52,9 @@ struct MilestonesField {
 
 #[derive(Debug, Deserialize)]
 struct Node {
+    number: u64,
     title: String,
+    state: String,
     issues: Listed,
     #[serde(rename = "pullRequests")]
     pull_requests: Listed,
@@ -94,7 +100,9 @@ pub fn parse_open_items(json: &str) -> Result<OpenItemsPage, GhError> {
                 .collect();
             let more = total.saturating_sub(items.len() as u64);
             OpenItems {
+                number: node.number,
                 title: node.title,
+                closed: node.state.eq_ignore_ascii_case("closed"),
                 items,
                 more,
             }
@@ -121,6 +129,10 @@ mod tests {
         let (next, milestones) = parse_open_items(json).unwrap().into_parts();
         assert_eq!(next, None);
         assert_eq!(milestones[0].title, "v1.0.0");
+        assert_eq!(milestones[0].number, 1);
+        assert!(!milestones[0].closed);
+        assert!(milestones[1].closed);
+        assert_eq!(milestones[1].number, 2);
         assert_eq!(
             milestones[0].items,
             vec![

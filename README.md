@@ -189,6 +189,7 @@ tools release check                       # print the version, its tag and wheth
 tools release check --tag v1.2.3          # offline: exit 1 unless v1.2.3 is the version's release tag
 tools release tag push <before> <after>   # tag <after> when the push changed the version (never moves a tag)
 tools release tag dispatch <tag> [<ref>]  # recovery: create <tag> at <ref> (default HEAD), or release it as it is
+tools release issue minor                 # file (or reuse) the bump issue of a release; a release and its candidates share one (--rc, --base, --parent N, --dry-run)
 tools release bump minor --issue 90       # open the PR bumping the version (major|minor|patch [--rc]|rc|final|X.Y.Z[-rc.N])
 tools release notes v0.4.0                # the changelog section of a tag, links absolute at the tag
 tools release image tags v1.2.3           # container image tags: 1.2.3, 1.2, latest (a release candidate: only its own tag)
@@ -357,11 +358,17 @@ source = "builtin:cargo"             # or builtin:npm, builtin:pnpm, builtin:yar
 # format = "toml"                    # or "json"
 # key = "versions.app"
 
+[release.issue]                      # optional: the bump issue `tools release issue` files
+labels = ["type:chore", "area:tooling"]   # required, non-empty; each must be declared when [github.labels] is
+# title = "chore: bump version to {version}"
+# body = "..."                       # or body_file = ".github/release-issue.md" (relative to tools.toml), not both
+# parent = 12                        # file it as a sub-issue of this issue (--parent overrides)
+
 [release.bump]                       # optional; these are the defaults
 # base = "main"                      # the branch a bump starts from and its PR targets (--base overrides)
 # branch = "chore/{issue}"
 # title = "chore: bump version to {version} (#{issue})"   # commit and PR title
-# body = "Bumps the version from {previous} to {version}. Merging this PR tags {tag} and publishes the release.\n\nCloses #{issue}"
+# body = "Bumps the version from {previous} to {version}. Merging this PR tags {tag} and publishes the release.\n\n{closes} #{issue}"   # {closes}: Closes, or Refs for a release candidate
 # verify = []                        # shell commands run on the bump commit (this repository: ["just check", "just issues-check"])
 
 [release.changelog]                  # optional: rotate this Keep a Changelog file on a bump
@@ -412,6 +419,8 @@ Without `source`, `file`, `format` and `key` are required, so any manager whose 
 `tools release check` reads the manifest next to `tools.toml` and asks `origin` for the tag with `git ls-remote` (a local tag does not count); `--tag` compares offline. Inside GitHub Actions (`GITHUB_ACTIONS=true`) messages are `::notice::`/`::error::` workflow commands and the outputs `version`, `tag`, `tag-exists` and (for a release version) `prerelease` are appended to `$GITHUB_OUTPUT`; elsewhere they are `key=value` lines on standard output.
 
 `tools release tag` creates and pushes the annotated release tag (by `github-actions[bot]` inside GitHub Actions, by your git identity elsewhere), reading the version at each commit with `git show`, so the compared commits must be fetched. It outputs `tag` and `prerelease` only when a release should run, and nothing with `--dry-run`; it exits 1 when it refuses and 2 when it cannot complete. The `jaoppb/tools/actions/release-tag` action runs it in a workflow: see [Release tagging](docs/multi-repo-onboarding.md#release-tagging-jaoppbtoolsactionsrelease-tag).
+
+`tools release issue <target>` files the issue a bump is made for, so a release can start without one filed by hand. It fetches `origin/<base>` (`--base`, else `[release.bump] base`, else `main`) and reads the version from the manifest there, so it runs from any branch with any tree, and resolves `<target>` (and `--rc`) exactly as `release bump` does; it refuses when the tag already exists. There is one issue per release `X.Y.Z`, shared by its release candidates and the final release (`minor --rc`, `rc` and `final` all give `0.8.0`). It needs `[release.issue] labels` (required; checked against `[github.labels]` when that is declared) and files the issue with the `title` and the `body` or `body_file` (the built-in ones when neither is set; the built-in body reads differently on a `release/vX.Y` base), the labels, the `<tag_prefix>X.Y.Z` milestone and the optional `parent` (a native sub-issue); with `[github.project]` declared it adds the board card, with no Status (`tools project cards sync` derives it), else it says so. The templates take `{version}` (the release `X.Y.Z`), `{previous}` (the current version at the base), `{tag}`, `{milestone}` and `{base}`; `{issue}` and `{closes}` belong to `[release.bump]`. Every body ends with the marker `<!-- tools:release-issue version=X.Y.Z -->`. An open issue with that marker, or titled exactly as the rendered title (a hand-filed one), is reused instead of filed again: reuse only adds what is missing (labels, milestone, parent, card), never edits the title or body, and refuses when the issue is in another milestone or under another parent or when several match. The milestone must exist and be open, live and in `[github.milestones]` when declared; other open items of it are listed but do not refuse (the bump enforces that). Everything is read before the first write; a failure after the issue exists names it, and running the command again completes the rest. `--dry-run` does every read and prints the plan. Outputs: `issue`, `url`, `version`, `tag`, `milestone`, `created`. In the bump, `--issue`'s own number never counts as an open item of the milestone, and `{closes}` is `Closes` (final release) or `Refs` (candidate), so a candidate's pull request does not close the shared issue.
 
 `tools release bump <target>` opens the pull request that bumps the version; it never pushes to the base branch and never tags (merging the PR lets `tools release tag` do that). The target is `major`, `minor` or `patch` (from a final release; with `--rc` it starts that version's `-rc.1`), `rc` (the next release candidate), `final` (the release of the current candidate), or an explicit `X.Y.Z` / `X.Y.Z-rc.N` greater than the current version. It starts on the base branch at `origin/<base>` with a clean tree, an authenticated `gh`, and neither the tag nor the branch existing; it writes the version, runs `lock.command`, rotates the changelog, and commits the manifest, the lockfile (when tracked and changed) and the changelog on the new branch (anything else that changed fails the bump). It then runs `verify` on that commit, pushes (with `--no-verify` when `verify` is set, since it already ran the checks) and opens the PR. A failure before the push puts the tree back on the base branch; a failed push or PR creation prints the command to retry. `--issue <n>` fills `{issue}` and is required when a template uses it (the defaults do); `--date YYYY-MM-DD` sets the changelog date (default today in UTC); `--dry-run` checks everything, including the rotation, without running `lock` or `verify` or changing anything. It outputs `version`, `previous`, `tag`, `branch` and, once the PR is open, `pr`, and exits 2 when it fails.
 
@@ -518,6 +527,7 @@ Workspace recipes are managed with `just`:
 | `just project-cards-sync` | Writes the planned Project Status moves (`tools project cards sync`) | `just project-cards-sync` |
 | `just project-settings-check` | Prints the drift of the Project settings, writes nothing (`tools project settings check`) | `just project-settings-check` |
 | `just project-settings-sync` | Reconciles the Project settings with `[github.project]` (`tools project settings sync`) | `just project-settings-sync` |
+| `just release-issue` | Runs `tools release issue`: files (or reuses) the bump issue of a release with its milestone and board card (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just release-issue minor --rc` |
 | `just release-bump` | Runs `tools release bump`: opens a PR that bumps the version, `Cargo.lock` and `CHANGELOG.md` (see [Releasing](CONTRIBUTING.md#releasing)); `--dry-run` previews | `just release-bump patch --issue 90` |
 
 ---

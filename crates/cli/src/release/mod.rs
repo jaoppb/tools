@@ -3,6 +3,7 @@
 //! - [`check`]: report the version, its tag and whether `origin` has it; check a tag offline.
 //! - [`tag`]: create and push the release tag after a push, or as a manual recovery.
 //! - [`bump`]: open the pull request that bumps the version and rotates the changelog.
+//! - [`issue`]: file the issue a bump is made for.
 //! - [`arch`]: update and check the Arch PKGBUILDs of a release.
 //! - [`image`]: the container image tags of a release tag.
 //! - [`package`]: the release archive of one target, with its checksum.
@@ -17,6 +18,7 @@ pub mod changelog;
 pub mod check;
 pub mod cli;
 pub mod image;
+pub mod issue;
 pub mod notes;
 pub mod package;
 pub mod pins;
@@ -60,6 +62,7 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
         Arguments::Check(arguments) => check::run_with(arguments, reporter),
         Arguments::Tag(arguments) => tag::run_with(arguments, reporter),
         Arguments::Bump(arguments) => bump::run_with(arguments, reporter),
+        Arguments::Issue(arguments) => issue::run_with(arguments, reporter),
         Arguments::Changelog(arguments) => changelog::run_with(arguments, reporter),
         Arguments::Notes(arguments) => notes::run_with(arguments, reporter),
         Arguments::Arch(arguments) => arch::run_with(arguments, reporter),

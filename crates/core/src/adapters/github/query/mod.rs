@@ -50,6 +50,10 @@ pub const DELETE_PROJECT_FIELD: &str = include_str!("delete_project_field.graphq
 /// `project` and `title`.
 pub const UPDATE_PROJECT_TITLE: &str = include_str!("update_project_title.graphql");
 
+/// The mutation that adds an issue to a Project. It takes two variables: `project` and
+/// `content` (the issue's node id).
+pub const ADD_PROJECT_ITEM: &str = include_str!("add_project_item.graphql");
+
 /// The mutation that sets one single-select field. It takes four variables:
 /// `project`, `item`, `field` and `option`.
 pub const SET_STATUS: &str = include_str!("set_status.graphql");

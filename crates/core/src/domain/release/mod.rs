@@ -12,6 +12,7 @@ pub mod arch;
 pub mod bump;
 pub mod changelog;
 pub mod image;
+pub mod issue;
 mod lock;
 pub mod notes;
 pub mod package;
@@ -25,6 +26,7 @@ pub struct Release {
     tag_prefix: String,
     source: VersionSource,
     bump: bump::Bump,
+    issue: Option<issue::Issue>,
     changelog: Option<String>,
     required: Vec<required::Required>,
     arch: Option<arch::Arch>,
@@ -52,12 +54,28 @@ impl Release {
             tag_prefix,
             source,
             bump: bump::Bump::default(),
+            issue: None,
             changelog: None,
             required: Vec::new(),
             arch: None,
             image: image::Image::default(),
             package: None,
         })
+    }
+
+    /// These settings with `[release.issue]` set.
+    #[must_use]
+    pub fn with_issue(self, issue: issue::Issue) -> Self {
+        Self {
+            issue: Some(issue),
+            ..self
+        }
+    }
+
+    /// `[release.issue]`, `None` when the table is absent.
+    #[must_use]
+    pub const fn issue(&self) -> Option<&issue::Issue> {
+        self.issue.as_ref()
     }
 
     /// These settings with `[release.bump]` replaced.
@@ -849,15 +867,18 @@ pub enum ReleaseError {
     #[error("[release.package]: {0}")]
     Package(String),
     /// A template names an unknown placeholder.
-    #[error(
-        "`{setting}` uses the unknown placeholder {{{placeholder}}}; use {{version}}, {{previous}}, {{tag}} or {{issue}}"
-    )]
+    #[error("`{setting}` uses the unknown placeholder {{{placeholder}}}; use {allowed}")]
     Placeholder {
         /// The template setting.
         setting: &'static str,
         /// The unknown placeholder name.
         placeholder: String,
+        /// The placeholders that setting accepts, as a sentence part.
+        allowed: &'static str,
     },
+    /// `[release.issue]` is unusable.
+    #[error("[release.issue]: {0}")]
+    Issue(String),
 }
 
 #[cfg(test)]

@@ -126,3 +126,7 @@ project-settings-sync:
 # Open a PR bumping the version (major, minor, patch [--rc], rc, final, or X.Y.Z[-rc.N]) with `tools release bump`: `just release-bump minor --issue 90 [--dry-run]`
 release-bump target *args:
     cargo run -q -p tools -- release bump {{target}} {{args}}
+
+# File (or reuse) the version bump issue of a release with `tools release issue`: `just release-issue minor [--rc] [--base release/v0.3] [--parent N] [--dry-run]`
+release-issue target *args:
+    cargo run -q -p tools -- release issue {{target}} {{args}}

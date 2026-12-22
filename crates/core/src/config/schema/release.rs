@@ -11,6 +11,9 @@ use crate::domain::release::bump::{
     Bump, DEFAULT_BODY, DEFAULT_BRANCH, DEFAULT_TITLE, Template, WorkflowPin,
 };
 use crate::domain::release::image::Image;
+use crate::domain::release::issue::{
+    Body as IssueBody, DEFAULT_TITLE as ISSUE_DEFAULT_TITLE, Issue, Template as IssueTemplate,
+};
 use crate::domain::release::package::{Extra as PackageExtra, Package, StaticCheck};
 use crate::domain::release::required::Required;
 use crate::domain::release::{
@@ -29,6 +32,9 @@ pub struct ReleaseConfig {
     /// `[release.bump]`, its defaults when absent.
     #[serde(default)]
     bump: Option<BumpConfig>,
+    /// `[release.issue]`, no bump issue filing when absent.
+    #[serde(default)]
+    issue: Option<IssueConfig>,
     /// `[release.changelog]`, no rotation when absent.
     #[serde(default)]
     changelog: Option<ChangelogConfig>,
@@ -186,6 +192,43 @@ pub struct BumpConfig {
     pins: Vec<PinConfig>,
 }
 
+/// `[release.issue]`: the bump issue `tools release issue` files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IssueConfig {
+    /// The labels the issue gets (required, at least one).
+    #[serde(default)]
+    labels: Vec<String>,
+    /// The title template.
+    #[serde(default)]
+    title: Option<String>,
+    /// The body template.
+    #[serde(default)]
+    body: Option<String>,
+    /// A file with the body template, relative to `tools.toml`.
+    #[serde(default)]
+    body_file: Option<String>,
+    /// The issue it becomes a sub-issue of.
+    #[serde(default)]
+    parent: Option<u64>,
+}
+
+impl ReleaseConfig {
+    /// The `[release.issue]` table, when declared.
+    #[must_use]
+    pub const fn issue(&self) -> Option<&IssueConfig> {
+        self.issue.as_ref()
+    }
+}
+
+impl IssueConfig {
+    /// The labels the issue gets.
+    #[must_use]
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+}
+
 /// `[[release.bump.pins]]`: the steps of one workflow that run `uses` get the new release tag
 /// as their `with.version`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -329,6 +372,10 @@ impl TryFrom<ReleaseConfig> for Release {
 
     fn try_from(config: ReleaseConfig) -> Result<Self, Self::Error> {
         let release = Self::new(config.tag_prefix, VersionSource::try_from(config.version)?)?;
+        let release = match config.issue {
+            Some(issue) => release.with_issue(Issue::try_from(issue)?),
+            None => release,
+        };
         let release = match config.bump {
             Some(bump) => release.with_bump(Bump::try_from(bump)?),
             None => release,
@@ -434,6 +481,34 @@ impl TryFrom<ArchConfig> for Arch {
             None => ArchAur::default(),
         };
         Ok(Self::new(packages)?.with_aur(aur))
+    }
+}
+
+impl TryFrom<IssueConfig> for Issue {
+    type Error = ReleaseError;
+
+    fn try_from(config: IssueConfig) -> Result<Self, Self::Error> {
+        let body = match (config.body, config.body_file) {
+            (Some(_), Some(_)) => {
+                return Err(ReleaseError::Issue(
+                    "`body` and `body_file` are exclusive: declare one".to_owned(),
+                ));
+            }
+            (Some(text), None) => IssueBody::Inline(IssueTemplate::new("issue.body", text)?),
+            (None, Some(file)) => IssueBody::File(file),
+            (None, None) => IssueBody::Default,
+        };
+        Self::new(
+            config.labels,
+            IssueTemplate::new(
+                "issue.title",
+                config
+                    .title
+                    .unwrap_or_else(|| ISSUE_DEFAULT_TITLE.to_owned()),
+            )?,
+            body,
+            config.parent,
+        )
     }
 }
 
@@ -777,7 +852,8 @@ mod tests {
             ),
             Err(ReleaseError::Placeholder {
                 setting: "bump.title",
-                placeholder: "versoin".into()
+                placeholder: "versoin".into(),
+                allowed: crate::domain::release::bump::PLACEHOLDER_LIST,
             })
         );
         assert_eq!(
@@ -796,6 +872,79 @@ mod tests {
             toml::from_str::<ReleaseConfig>("[version]\nsource = \"builtin:cargo\"\n[changelog]\n")
                 .is_err(),
             "a changelog table names its file"
+        );
+    }
+
+    #[test]
+    fn the_issue_table_is_read_with_its_defaults() {
+        let release = release(
+            "[version]\nsource = \"builtin:cargo\"\n[issue]\nlabels = [\"type:chore\", \"area:tooling\"]\nbody_file = \".github/r.md\"\nparent = 12\n",
+        )
+        .unwrap();
+        let issue = release.issue().expect("declared");
+        assert_eq!(issue.labels(), ["type:chore", "area:tooling"]);
+        assert_eq!(issue.title().as_str(), "chore: bump version to {version}");
+        assert_eq!(issue.body(), &IssueBody::File(".github/r.md".into()));
+        assert_eq!(issue.parent(), Some(12));
+        let bare = super::tests::release(
+            "[version]\nsource = \"builtin:cargo\"\n[issue]\nlabels = [\"a\"]\n",
+        )
+        .unwrap();
+        assert_eq!(bare.issue().unwrap().body(), &IssueBody::Default);
+        assert!(
+            super::tests::release("[version]\nsource = \"builtin:cargo\"\n")
+                .unwrap()
+                .issue()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_bad_issue_table_is_refused() {
+        let load = |issue: &str| {
+            super::tests::release(&format!(
+                "[version]\nsource = \"builtin:cargo\"\n[issue]\n{issue}"
+            ))
+        };
+        for bad in [
+            "",
+            "labels = []\n",
+            "labels = [\"a\", \"a\"]\n",
+            "labels = [\" \"]\n",
+            "labels = [\"a\"]\nbody = \"x\"\nbody_file = \"y\"\n",
+            "labels = [\"a\"]\nbody_file = \" \"\n",
+            "labels = [\"a\"]\nparent = 0\n",
+        ] {
+            assert!(
+                matches!(
+                    load(bad),
+                    Err(ReleaseError::Issue(_) | ReleaseError::Blank(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            load("labels = [\"a\"]\ntitle = \"bump {issue}\"\n"),
+            Err(ReleaseError::Placeholder {
+                setting: "issue.title",
+                placeholder: "issue".into(),
+                allowed: crate::domain::release::issue::PLACEHOLDER_LIST,
+            })
+        );
+        assert_eq!(
+            load("labels = [\"a\"]\nbody = \"{closes}\"\n"),
+            Err(ReleaseError::Placeholder {
+                setting: "issue.body",
+                placeholder: "closes".into(),
+                allowed: crate::domain::release::issue::PLACEHOLDER_LIST,
+            })
+        );
+        assert!(
+            toml::from_str::<ReleaseConfig>(
+                "[version]\nsource = \"builtin:cargo\"\n[issue]\nlabels = [\"a\"]\nlabel = \"b\"\n"
+            )
+            .is_err(),
+            "unknown keys are refused"
         );
     }
 }
