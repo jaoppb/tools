@@ -8,7 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Changed
 
-- This repository declares `[release.issue]` in `tools.toml` (`body_file = ".github/release-issue.md"`, labels `type:chore` and `area:tooling`) now that the workflow pins install a `tools` that knows the key, and CONTRIBUTING notes that a stacked pins or bump pull request is merged through the `merge-async` REST endpoint, not `gh pr merge` (#273, #PR)
+- This repository declares `[release.issue]` in `tools.toml` (`body_file = ".github/release-issue.md"`, labels `type:chore` and `area:tooling`) now that the workflow pins install a `tools` that knows the key, and CONTRIBUTING notes that a stacked pins or bump pull request is merged through the `merge-async` REST endpoint, not `gh pr merge` (#273, #279)
 
 ### Added
 
