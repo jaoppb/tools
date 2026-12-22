@@ -3,15 +3,15 @@
 use crate::adapters::github::cursor_fields;
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{
-    OpenItems, parse_open_items, parse_repo_labels, parse_repo_milestones, parse_repo_ruleset,
-    parse_repo_ruleset_ids, parse_repo_settings,
+    OpenItems, parse_open_items, parse_repo_bypass_counts, parse_repo_labels,
+    parse_repo_milestones, parse_repo_ruleset, parse_repo_ruleset_ids, parse_repo_settings,
 };
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
 use crate::adapters::github::target::Target;
 use crate::application::repo::{RepoPort, RepoSyncError};
 use crate::domain::repo::{
-    LabelDiff, MilestoneDiff, MilestoneItem, MilestoneItems, RepoLabel, RepoMilestone,
+    BypassRead, LabelDiff, MilestoneDiff, MilestoneItem, MilestoneItems, RepoLabel, RepoMilestone,
     RepoMilestoneSpec, RepoRuleset, RepoRulesetSpec, RepoSettings, RepoSpec, RepoState,
     RulesetDiff, SettingDiff,
 };
@@ -66,8 +66,11 @@ impl GhRepo {
     }
 
     fn get_settings(&self) -> Result<RepoSettings, GhError> {
-        let endpoint = self.repo_endpoint("");
-        let output = self.runner.rest_get(&endpoint)?;
+        // GraphQL, not `GET /repos/{owner}/{repo}`: REST leaves the merge settings out for a
+        // caller without push access.
+        let output = self
+            .runner
+            .graphql(&query::repo_settings(&self.target), &[])?;
         parse_repo_settings(&output)
     }
 
@@ -111,10 +114,33 @@ impl GhRepo {
         let list = self
             .runner
             .rest_get_pages(&self.repo_endpoint("rulesets?includes_parents=false"))?;
-        parse_repo_ruleset_ids(&list)?
+        let mut rulesets: Vec<RepoRuleset> = parse_repo_ruleset_ids(&list)?
             .into_iter()
             .map(|id| parse_repo_ruleset(&self.runner.rest_get(&self.ruleset_endpoint(id))?))
-            .collect()
+            .collect::<Result<_, _>>()?;
+        if rulesets
+            .iter()
+            .any(|ruleset| ruleset.bypass_read == BypassRead::Unread)
+        {
+            self.count_hidden_bypass_actors(&mut rulesets)?;
+        }
+        Ok(rulesets)
+    }
+
+    /// REST leaves `bypass_actors` out for a caller who cannot write the ruleset; GraphQL still
+    /// says how many there are.
+    fn count_hidden_bypass_actors(&self, rulesets: &mut [RepoRuleset]) -> Result<(), GhError> {
+        let request = query::repo_bypass_counts(&self.target);
+        let counts = paginate(&self.runner, &request, parse_repo_bypass_counts)?;
+        for ruleset in rulesets
+            .iter_mut()
+            .filter(|ruleset| ruleset.bypass_read == BypassRead::Unread)
+        {
+            if let Some((_, count)) = counts.iter().find(|(id, _)| *id == ruleset.id) {
+                ruleset.bypass_read = BypassRead::Counted(*count);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -125,7 +151,9 @@ impl RepoPort for GhRepo {
             .as_ref()
             .map(|_| self.get_settings())
             .transpose()
-            .map_err(|err| RepoSyncError::Read(err.to_string()))?;
+            .map_err(|err| {
+                RepoSyncError::Read(format!("failed to read repository settings: {err}"))
+            })?;
 
         let labels = spec
             .labels

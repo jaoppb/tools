@@ -5,7 +5,9 @@
 //! milestone or ruleset counts when its `unmanaged` policy is `error`) and with 2 on configuration
 //! or runtime errors; `sync` reconciles GitHub to `tools.toml` and exits with 1 while such an item
 //! remains. `check` accepts the pending close of the release's milestone (see [`pending_close`]). A label that issues or pull requests (open or closed) still carry is never deleted by `sync`
-//! (it exits 1 naming it); `sync --no-delete` skips every deletion.
+//! (it exits 1 naming it); `sync --no-delete` skips every deletion. A setting or bypass actor list
+//! GitHub withholds from the token is never taken to match: the run exits 2 naming it, and
+//! `check --skip <entity>` leaves that part out.
 
 pub mod cli;
 pub mod consistency;
@@ -34,6 +36,13 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
     let is_multi = resolved.repos.len() > 1;
     let mut outputs = Vec::new();
     let mut drift_outputs = Vec::new();
+    let skipped: Vec<&str> = arguments
+        .skipped()
+        .into_iter()
+        .map(cli::Entity::noun)
+        .collect();
+    let notice =
+        (!skipped.is_empty()).then(|| format!("not audited (--skip): {}", skipped.join(", ")));
 
     for (repo, spec) in &resolved.repos {
         let single_target = Target::single(repo.owner(), repo.name(), resolved.target.project());
@@ -70,8 +79,10 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
     }
 
     if !drift_outputs.is_empty() {
+        drift_outputs.splice(0..0, notice.clone());
         return Err(Exit::new(drift_outputs.join("\n"), 1));
     }
 
+    outputs.splice(0..0, notice);
     Ok(Exit::new(outputs.join("\n"), 0))
 }

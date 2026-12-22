@@ -5,8 +5,8 @@ use serde::Deserialize;
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::bad_reply;
 use crate::domain::repo::{
-    BypassActor, Enforcement, MergeMethod, PullRequestRule, RepoRuleset, RepoRulesetSpec,
-    RulesetRules, RulesetTarget, StatusCheck, StatusChecksRule,
+    BypassActor, BypassRead, Enforcement, MergeMethod, PullRequestRule, RepoRuleset,
+    RepoRulesetSpec, RulesetRules, RulesetTarget, StatusCheck, StatusChecksRule,
 };
 
 /// One entry of `GET /repos/{owner}/{repo}/rulesets`.
@@ -209,8 +209,14 @@ pub fn parse_repo_ruleset(json: &str) -> Result<RepoRuleset, GhError> {
         || (Vec::new(), Vec::new()),
         |ref_name| (ref_name.include, ref_name.exclude),
     );
+    let bypass_read = if wire.bypass_actors.is_some() {
+        BypassRead::Listed
+    } else {
+        BypassRead::Unread
+    };
     Ok(RepoRuleset {
         id: wire.id,
+        bypass_read,
         spec: RepoRulesetSpec {
             name: wire.name,
             target: match wire.target {

@@ -161,15 +161,27 @@ pub fn parse_repo_milestones(json: &str) -> Result<RepoMilestonesPage, GhError> 
 }
 
 #[derive(Debug, Deserialize)]
+struct SettingsReply {
+    data: SettingsData,
+}
+
+#[derive(Debug, Deserialize)]
+struct SettingsData {
+    repository: RepoSettingsRaw,
+}
+
+/// The merge settings as GraphQL answers them; a value GitHub withholds is `None`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RepoSettingsRaw {
-    #[serde(default = "default_true")]
-    allow_merge_commit: bool,
     #[serde(default)]
-    allow_squash_merge: bool,
+    merge_commit_allowed: Option<bool>,
     #[serde(default)]
-    allow_rebase_merge: bool,
-    #[serde(default = "default_true")]
-    delete_branch_on_merge: bool,
+    squash_merge_allowed: Option<bool>,
+    #[serde(default)]
+    rebase_merge_allowed: Option<bool>,
+    #[serde(default)]
+    delete_branch_on_merge: Option<bool>,
     #[serde(default)]
     merge_commit_title: Option<WireMergeCommitTitle>,
     #[serde(default)]
@@ -212,47 +224,154 @@ impl From<WireMergeCommitMessage> for MergeCommitMessage {
     }
 }
 
-const fn default_true() -> bool {
-    true
+/// Parses the repository settings from the GraphQL reply.
+///
+/// # Errors
+///
+/// Returns [`GhError::BadReply`] when the reply cannot be parsed, and
+/// [`GhError::UnreadableSettings`] naming every setting the reply does not carry: an unread
+/// setting is never taken to hold its default.
+pub fn parse_repo_settings(json: &str) -> Result<RepoSettings, GhError> {
+    let reply: SettingsReply = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    let raw = reply.data.repository;
+    let mut unreadable = Vec::new();
+    let mut note = |read: bool, field: &'static str| {
+        if !read {
+            unreadable.push(field);
+        }
+    };
+    note(raw.merge_commit_allowed.is_some(), "allow_merge_commit");
+    note(raw.squash_merge_allowed.is_some(), "allow_squash_merge");
+    note(raw.rebase_merge_allowed.is_some(), "allow_rebase_merge");
+    note(
+        raw.delete_branch_on_merge.is_some(),
+        "delete_branch_on_merge",
+    );
+    note(raw.merge_commit_title.is_some(), "merge_commit_title");
+    note(raw.merge_commit_message.is_some(), "merge_commit_message");
+    match (
+        raw.merge_commit_allowed,
+        raw.squash_merge_allowed,
+        raw.rebase_merge_allowed,
+        raw.delete_branch_on_merge,
+        raw.merge_commit_title,
+        raw.merge_commit_message,
+    ) {
+        (
+            Some(allow_merge_commit),
+            Some(allow_squash_merge),
+            Some(allow_rebase_merge),
+            Some(delete_branch_on_merge),
+            Some(title),
+            Some(message),
+        ) => Ok(RepoSettings {
+            allow_merge_commit,
+            allow_squash_merge,
+            allow_rebase_merge,
+            delete_branch_on_merge,
+            merge_commit_title: title.into(),
+            merge_commit_message: message.into(),
+        }),
+        _ => Err(GhError::UnreadableSettings {
+            fields: unreadable.join(", "),
+        }),
+    }
 }
 
-/// Parses repository settings from GitHub REST API reply, coalescing null or omitted values.
+#[derive(Debug, Deserialize)]
+struct BypassReply {
+    data: BypassData,
+}
+
+#[derive(Debug, Deserialize)]
+struct BypassData {
+    repository: BypassRepository,
+}
+
+#[derive(Debug, Deserialize)]
+struct BypassRepository {
+    rulesets: BypassConnection,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BypassConnection {
+    page_info: PageCursor,
+    nodes: Vec<BypassNode>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BypassNode {
+    database_id: u64,
+    bypass_actors: BypassTotal,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BypassTotal {
+    total_count: usize,
+}
+
+/// The next cursor, and `(ruleset id, bypass actor count)` per ruleset of one page.
+pub type BypassCountsPage = (Option<String>, Vec<(u64, usize)>);
+
+/// Parses one page of the bypass actor counts.
 ///
 /// # Errors
 ///
 /// Returns [`GhError::BadReply`] when the reply cannot be parsed.
-pub fn parse_repo_settings(json: &str) -> Result<RepoSettings, GhError> {
-    let raw: RepoSettingsRaw = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
-    Ok(RepoSettings {
-        allow_merge_commit: raw.allow_merge_commit,
-        allow_squash_merge: raw.allow_squash_merge,
-        allow_rebase_merge: raw.allow_rebase_merge,
-        delete_branch_on_merge: raw.delete_branch_on_merge,
-        merge_commit_title: raw.merge_commit_title.map(Into::into).unwrap_or_default(),
-        merge_commit_message: raw.merge_commit_message.map(Into::into).unwrap_or_default(),
-    })
+pub fn parse_repo_bypass_counts(json: &str) -> Result<BypassCountsPage, GhError> {
+    let reply: BypassReply = serde_json::from_str(json).map_err(|error| bad_reply(&error))?;
+    let page = reply.data.repository.rulesets;
+    let next = page.page_info.next();
+    let counts = page
+        .nodes
+        .into_iter()
+        .map(|node| (node.database_id, node.bypass_actors.total_count))
+        .collect();
+    Ok((next, counts))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_repo_settings_with_null_and_omitted_commit_options() {
-        let json = r#"{
-            "allow_merge_commit": true,
-            "allow_squash_merge": false,
-            "allow_rebase_merge": false,
-            "delete_branch_on_merge": true,
-            "merge_commit_title": null,
-            "merge_commit_message": null
-        }"#;
+    fn settings_reply(repository: &str) -> Result<RepoSettings, GhError> {
+        parse_repo_settings(&format!(r#"{{"data":{{"repository":{repository}}}}}"#))
+    }
 
-        let settings = parse_repo_settings(json).expect("should parse settings with nulls");
-        assert!(settings.allow_merge_commit);
-        assert!(!settings.allow_squash_merge);
-        assert_eq!(settings.merge_commit_title, MergeCommitTitle::PrTitle);
-        assert_eq!(settings.merge_commit_message, MergeCommitMessage::PrBody);
+    #[test]
+    fn parses_repo_settings() {
+        let settings = settings_reply(
+            r#"{"mergeCommitAllowed":false,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
+                "deleteBranchOnMerge":false,"mergeCommitTitle":"MERGE_MESSAGE","mergeCommitMessage":"BLANK"}"#,
+        )
+        .expect("every setting is present");
+        assert!(!settings.allow_merge_commit);
+        assert!(settings.allow_squash_merge);
+        assert!(settings.allow_rebase_merge);
+        assert!(!settings.delete_branch_on_merge);
+        assert_eq!(settings.merge_commit_title, MergeCommitTitle::MergeMessage);
+        assert_eq!(settings.merge_commit_message, MergeCommitMessage::Blank);
+    }
+
+    #[test]
+    fn a_withheld_setting_is_an_error_naming_it_not_a_default() {
+        let text = settings_reply(r#"{"mergeCommitAllowed":true,"mergeCommitTitle":null}"#)
+            .expect_err("five settings are withheld")
+            .to_string();
+        for field in [
+            "allow_squash_merge",
+            "allow_rebase_merge",
+            "delete_branch_on_merge",
+            "merge_commit_title",
+            "merge_commit_message",
+        ] {
+            assert!(text.contains(field), "{text}");
+        }
+        assert!(!text.contains("allow_merge_commit"), "{text}");
+        assert!(text.contains("push access"), "{text}");
     }
 
     #[test]

@@ -47,6 +47,14 @@ pub enum RepoPlanError {
         "missing repository rulesets state: rulesets requested in desired specification but absent from snapshot"
     )]
     MissingRulesets,
+    /// A declared ruleset whose bypass actors GitHub withheld, so they cannot be compared.
+    #[error(
+        "cannot verify bypass_actors of ruleset '{ruleset}': GitHub withholds them from a token without write access to the ruleset. Use a token with admin write access, or leave the rulesets out with `tools repo check --skip rulesets`"
+    )]
+    HiddenBypassActors {
+        /// The ruleset's name on GitHub.
+        ruleset: String,
+    },
     /// Invalid repository configuration (e.g. cycle, duplicate, or missing reference).
     #[error("invalid repository configuration: {0}")]
     Validation(String),
