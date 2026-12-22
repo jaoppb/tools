@@ -1,0 +1,206 @@
+{
+  "data": {
+    "user": {
+      "projectV2": {
+        "items": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "e"
+          },
+          "nodes": [
+            {
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "name": "Ready",
+                    "field": {
+                      "name": "Status"
+                    }
+                  }
+                ]
+              },
+              "content": {
+                "number": 301,
+                "state": "OPEN",
+                "repository": {
+                  "nameWithOwner": "jaoppb/cosmo"
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "type:feat"
+                    },
+                    {
+                      "name": "area:tooling"
+                    }
+                  ]
+                },
+                "milestone": {
+                  "title": "v1"
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": []
+                },
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "ann"
+                    },
+                    {
+                      "login": "bob"
+                    }
+                  ]
+                },
+                "linkedBranches": {
+                  "nodes": []
+                }
+              }
+            },
+            {
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "name": "Ready",
+                    "field": {
+                      "name": "Status"
+                    }
+                  }
+                ]
+              },
+              "content": {
+                "number": 302,
+                "state": "OPEN",
+                "repository": {
+                  "nameWithOwner": "jaoppb/cosmo"
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "type:feat"
+                    },
+                    {
+                      "name": "area:tooling"
+                    }
+                  ]
+                },
+                "milestone": {
+                  "title": "v1"
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": []
+                },
+                "assignees": {
+                  "nodes": []
+                },
+                "linkedBranches": {
+                  "nodes": [
+                    {
+                      "ref": {
+                        "name": "feat/302"
+                      }
+                    },
+                    {
+                      "ref": {
+                        "name": "odd-name"
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "name": "Ready",
+                    "field": {
+                      "name": "Status"
+                    }
+                  }
+                ]
+              },
+              "content": {
+                "number": 303,
+                "state": "OPEN",
+                "repository": {
+                  "nameWithOwner": "jaoppb/cosmo"
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "type:feat"
+                    },
+                    {
+                      "name": "area:tooling"
+                    }
+                  ]
+                },
+                "milestone": {
+                  "title": "v1"
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": []
+                },
+                "assignees": {
+                  "nodes": []
+                },
+                "linkedBranches": {
+                  "nodes": [
+                    {
+                      "ref": null
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "fieldValues": {
+                "nodes": [
+                  {
+                    "name": "Ready",
+                    "field": {
+                      "name": "Status"
+                    }
+                  }
+                ]
+              },
+              "content": {
+                "number": 304,
+                "state": "OPEN",
+                "repository": {
+                  "nameWithOwner": "jaoppb/cosmo"
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "type:feat"
+                    },
+                    {
+                      "name": "area:tooling"
+                    }
+                  ]
+                },
+                "milestone": {
+                  "title": "v1"
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": []
+                },
+                "assignees": {
+                  "nodes": []
+                },
+                "linkedBranches": {
+                  "nodes": []
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

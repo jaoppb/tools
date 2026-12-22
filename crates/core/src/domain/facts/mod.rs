@@ -107,9 +107,46 @@ impl Effort {
     }
 }
 
-/// Everything triage sets on an issue.
+/// The logins of the users an issue is assigned to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Assignees(Vec<String>);
+
+impl Assignees {
+    /// These logins.
+    #[must_use]
+    pub const fn new(logins: Vec<String>) -> Self {
+        Self(logins)
+    }
+
+    /// The logins.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
+/// The names of the branches linked to an issue through GitHub's development
+/// links.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkedBranches(Vec<String>);
+
+impl LinkedBranches {
+    /// These branch names.
+    #[must_use]
+    pub const fn new(names: Vec<String>) -> Self {
+        Self(names)
+    }
+
+    /// The branch names.
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+}
+
+/// Everything triage sets on an issue, and who works on it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
+    assignees: Assignees,
+    linked_branches: LinkedBranches,
     labels: Labels,
     milestone: Option<Milestone>,
     priority: Option<Priority>,
@@ -121,6 +158,8 @@ impl Facts {
     #[must_use]
     pub const fn new(labels: Labels) -> Self {
         Self {
+            assignees: Assignees(Vec::new()),
+            linked_branches: LinkedBranches(Vec::new()),
             labels,
             milestone: None,
             priority: None,
@@ -153,6 +192,33 @@ impl Facts {
             effort: Some(effort),
             ..self
         }
+    }
+
+    /// These facts with these assignees.
+    #[must_use]
+    pub fn with_assignees(self, assignees: Assignees) -> Self {
+        Self { assignees, ..self }
+    }
+
+    /// These facts with these linked branches.
+    #[must_use]
+    pub fn with_linked_branches(self, linked_branches: LinkedBranches) -> Self {
+        Self {
+            linked_branches,
+            ..self
+        }
+    }
+
+    /// The assignees.
+    #[must_use]
+    pub const fn assignees(&self) -> &Assignees {
+        &self.assignees
+    }
+
+    /// The branches linked to the issue.
+    #[must_use]
+    pub const fn linked_branches(&self) -> &LinkedBranches {
+        &self.linked_branches
     }
 
     /// Whether the issue is an epic.

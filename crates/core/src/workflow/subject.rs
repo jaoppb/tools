@@ -37,6 +37,13 @@ pub struct Subject {
     pub parent: Option<IssueNumber>,
     /// The open pull requests that close the issue.
     pub prs: Vec<IssueNumber>,
+    /// The logins of the assigned users.
+    pub assignees: Vec<String>,
+    /// The branches linked to the issue through GitHub's development links.
+    pub linked_branches: Vec<String>,
+    /// Every branch name of the issue's own repository; empty when the run
+    /// did not read them.
+    pub branches: Vec<String>,
     /// Whether the issue is a Project card; `None` when the run has no Project
     /// to ask or the issue was read on its own.
     pub in_project: Option<bool>,
@@ -57,6 +64,12 @@ impl Subject {
                 snapshot.open_pulls_closing(card.number()),
             )
         }
+        .with_branches(
+            snapshot
+                .branches_of(card.number().repo())
+                .map(str::to_owned)
+                .collect(),
+        )
     }
 
     /// The subject of an issue from its facts and links: the one place that maps
@@ -92,8 +105,17 @@ impl Subject {
             blockers_unreadable: links.blockers().unreadable(),
             parent: links.parent_number().cloned(),
             prs,
+            assignees: facts.assignees().iter().map(str::to_owned).collect(),
+            linked_branches: facts.linked_branches().iter().map(str::to_owned).collect(),
+            branches: Vec::new(),
             in_project: None,
         }
+    }
+
+    /// This subject with the branch names of its own repository.
+    #[must_use]
+    pub fn with_branches(self, branches: Vec<String>) -> Self {
+        Self { branches, ..self }
     }
 }
 

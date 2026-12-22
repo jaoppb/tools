@@ -3,10 +3,10 @@
 mod shapes;
 
 use crate::adapters::github::error::GhError;
-use crate::adapters::github::parse::bad_reply;
 use crate::adapters::github::parse::items::shapes::{
     Blocking, Content, Detail, FieldValues, IssueReply, Item, Names, Parented, Reply,
 };
+use crate::adapters::github::parse::{AssigneeNodes, LinkedBranchNodes, bad_reply};
 use crate::adapters::github::target::Target;
 use crate::domain::{
     Blocker, Blockers, Card, Effort, Facts, IssueNumber, Label, Labels, Lifecycle, Links,
@@ -116,7 +116,9 @@ fn labels_of(names: Option<&Names>) -> Labels {
 }
 
 fn facts_of(values: &FieldValues, detail: &Detail) -> Facts {
-    let facts = Facts::new(labels_of(detail.labels.as_ref()));
+    let facts = Facts::new(labels_of(detail.labels.as_ref()))
+        .with_assignees(AssigneeNodes::read(detail.assignees.as_ref()))
+        .with_linked_branches(LinkedBranchNodes::read(detail.linked_branches.as_ref()));
     with_effort(with_priority(with_milestone(facts, detail), values), values)
 }
 

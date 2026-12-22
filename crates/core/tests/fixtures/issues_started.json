@@ -1,0 +1,103 @@
+{
+  "data": {
+    "repository": {
+      "issues": {
+        "totalCount": 3,
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "number": 401,
+            "title": "t",
+            "state": "OPEN",
+            "labels": {
+              "totalCount": 1,
+              "nodes": [
+                {
+                  "name": "type:feat"
+                }
+              ]
+            },
+            "milestone": {
+              "title": "v1"
+            },
+            "parent": null,
+            "blockedBy": {
+              "totalCount": 0,
+              "nodes": []
+            },
+            "assignees": {
+              "nodes": [
+                {
+                  "login": "ann"
+                }
+              ]
+            },
+            "linkedBranches": {
+              "nodes": [
+                {
+                  "ref": {
+                    "name": "feat/401"
+                  }
+                },
+                {
+                  "ref": null
+                }
+              ]
+            }
+          },
+          {
+            "number": 402,
+            "title": "t",
+            "state": "OPEN",
+            "labels": {
+              "totalCount": 1,
+              "nodes": [
+                {
+                  "name": "type:feat"
+                }
+              ]
+            },
+            "milestone": {
+              "title": "v1"
+            },
+            "parent": null,
+            "blockedBy": {
+              "totalCount": 0,
+              "nodes": []
+            },
+            "assignees": {
+              "nodes": []
+            },
+            "linkedBranches": {
+              "nodes": []
+            }
+          },
+          {
+            "number": 403,
+            "title": "t",
+            "state": "OPEN",
+            "labels": {
+              "totalCount": 1,
+              "nodes": [
+                {
+                  "name": "type:feat"
+                }
+              ]
+            },
+            "milestone": {
+              "title": "v1"
+            },
+            "parent": null,
+            "blockedBy": {
+              "totalCount": 0,
+              "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+}

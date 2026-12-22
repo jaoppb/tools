@@ -170,6 +170,9 @@ facts:
   unblocked = false
   waits_for_parent = false
   gate_holds = false
+  has_assignee = false
+  has_branch = false
+  work_started = false
   is_epic = false
 rules:
   [no         ] epic-is-untouched: is_epic => @current
@@ -178,12 +181,15 @@ rules:
   [no         ] started-keeps-going: issue.status in params.started => In progress
   [FIRED      ] gate-closed: !gate_holds => Backlog
   [not reached] pull-request-open: issue.prs.size() > 0 => In review
+  [not reached] started: work_started => In progress
   [not reached] gate-holds: true => Ready
 ```
 
+With an assignee on a card whose gate holds, the same trace reads `has_assignee = true`, `work_started = true`, `[FIRED      ] started: work_started => In progress` and `[not reached] gate-holds`.
+
 ### Hypothesis 3: `builtin:cosmo` parity (confirmed, three intentional differences)
 
-The preset is `crates/core/src/workflow/presets/cosmo.toml`: 7 facts, 7 rules, params `type_prefix`, `area_prefix`, `epic_label`, `effort_limit`, `started`. Differences from the old code, each pinned by a test:
+The preset is `crates/core/src/workflow/presets/cosmo.toml`: 10 facts, 8 rules, params `type_prefix`, `area_prefix`, `epic_label`, `effort_limit`, `started`, `start_signals` (and the milestone params). Differences from the old code, each pinned by a test:
 1. A readable parent outside the Project is fetched and applies (old: no card, no wait).
 2. A parent cycle or an unreadable parent freezes the issue (old: stack overflow on a story cycle; no handling for unreadable).
 3. The gate is the strict one (Priority and Effort required). The default `RulesConfig` toggles are gone.
@@ -209,9 +215,11 @@ Every expression sees `issue`, `params`, `repo`, the derived facts by name, and 
 | `issue.blocking` | list of `{number, ref, state, milestone}` | the issues of the evaluated set this one blocks, in issue order (#59) |
 | `issue.blocker_cycle` | list of string | the refs of the open blocked-by cycle the issue is on, lowest first; `[]` when none. A closed issue or one outside the set ends a chain (#59) |
 | `issue.prs` | list of `{number, repo}` | the open pull requests that close the issue; `closed_by_open_pr` is gone (#57) |
+| `issue.assignees` | list of string | the logins of the assigned users (bots assigned as actors are not counted); `[]` when the data was not read (#238) |
+| `issue.linked_branches` | list of string | the branches linked through GitHub's development links (`gh issue develop`, "Create a branch"); a link whose branch was deleted is dropped; `[]` when not read (#238) |
 | `issue.parent` | null or the parent's `issue` map | plus `next` and the parent's derived facts; recursive up the chain |
 | `params.*` | scalar or list | opaque |
-| `repo` | string | repository name |
+| `repo` | object | `repo.name` (the repository name) and `repo.branches` (every branch name of the issue's own repository, without `refs/heads/`; `[]` for a repository the run does not read and for `tools issues check` without a Project). A bare `repo` stays a shorthand for `repo.name`, so `repo == "app"` keeps working: the loader splices `.name` after each bare `repo` (not an operand of a selection, not a comprehension variable) while `--explain` prints the expression as written (#238) |
 | `fold(s)` | function | lowercase + ascii-fold |
 | `release(s)` | function | `[major, minor, patch]` of a title such as `v0.1.0` (`v1` is `[1, 0, 0]`), `null` otherwise (#59) |
 | `release_after(a, b)` | function | both are releases and `a` is later (#59) |
@@ -224,7 +232,7 @@ Every expression sees `issue`, `params`, `repo`, the derived facts by name, and 
 
 - Resolved: schema versioning (`schema = 1`), plan reasons (rule id), missing fields (absent key).
 - Resolved in #57: `issue.prs` is a list (PR numbers travel through `Snapshot` as `Closes`).
-- Re-stated: `repo` is only a name today, not a map; gaps; `extends` from file/URL.
+- Resolved in #238: `repo` is an object (`name`, `branches`), a bare `repo` is `repo.name`; still open: gaps; `extends` from file/URL.
 - Resolved in #56: a frozen parent freezes its whole subtree (see Decisions).
 
 ## Risks
@@ -253,3 +261,13 @@ Independent of the engine:
 9. #63 feat: action.yml `config-path` input, project-sync step, `REPO` input.
 10. #64 chore: single source of truth for issue templates and docs label/milestone lists against `tools.toml`.
 11. ~~#65~~ fix, done: story cycle overflows the stack in `domain/target` (the path was deleted by #57; the engine freezes cycles).
+
+### The `started` rule (#238)
+
+`builtin:cosmo` and `builtin:tools` move an open card to In progress when work starts, by the rule `started` (`work_started => In progress`), placed after `pull-request-open` and before `gate-holds`: the Ready gate is not bypassed (a blocked or untriaged card with an assignee stays in Backlog) and a card with an open pull request goes to In review. The facts:
+
+- `has_assignee`: `issue.assignees.size() > 0`.
+- `has_branch`: a development link (any name), or a branch of the issue's repository named exactly `<type>/<issue>`, `<type>` being the issue's own type label without `params.type_prefix` (`type:feat` on #238 matches `feat/238`, not `fix/238`, `feat/2380` or `feat/238-v0.3`).
+- `work_started`: each signal of `params.start_signals` (`["assignee", "branch"]` by default) that holds. `start_signals = ["branch"]` ignores assignees and `start_signals = []` switches the rule off.
+
+Nothing moves a card back: removing the assignee or deleting the branch leaves it In progress (`started-keeps-going`). The GitHub adapter reads `assignees(first: 10)` and `linkedBranches(first: 10)` in the three issue queries, and `repo.branches` with one paginated `refs` query per target repository.

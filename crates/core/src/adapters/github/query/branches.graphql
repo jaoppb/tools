@@ -1,0 +1,12 @@
+# One page of a repository's branch names.
+query($cursor: String) {
+  repository(owner: "@OWNER@", name: "@REPOSITORY@") {
+    refs(refPrefix: "refs/heads/", first: 100, after: $cursor) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes { name }
+    }
+  }
+}

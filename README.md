@@ -317,7 +317,7 @@ id      = "no-area"            # reusing a preset id shadows that rule; when = '
 when    = '!has_area'
 message = "no area label"      # text; {cel} holes are filled in, {{ and }} are literal braces
 ```
-`[workflow.facts]`, `[[workflow.status]]` and `[[workflow.audit]]` shadow a preset fact or rule by reusing its name or `id`. An audit rule with `each = '<list>'` runs once per element, bound as `it`, and reports each match (`blocks {it.ref}, …`). `builtin:cosmo` also reports the triage gaps of open cards (`no-priority`, `no-effort`, `effort-over-limit`). See [the workflow engine spec](docs/workflow-engine-spec.md) for the fact schema.
+`[workflow.facts]`, `[[workflow.status]]` and `[[workflow.audit]]` shadow a preset fact or rule by reusing its name or `id`. An audit rule with `each = '<list>'` runs once per element, bound as `it`, and reports each match (`blocks {it.ref}, …`). `builtin:cosmo` also reports the triage gaps of open cards (`no-priority`, `no-effort`, `effort-over-limit`). Both presets move an open card whose Ready gate holds to In progress when it has an assignee or a linked branch (or a branch named `<type>/<issue>`): the `started` rule, read from `issue.assignees`, `issue.linked_branches` and `repo.branches`; `start_signals = ["assignee", "branch"]` under `[workflow.params]` narrows it (`["branch"]`) or switches it off (`[]`). The token needs contents read to list branches. See [the workflow engine spec](docs/workflow-engine-spec.md) for the fact schema.
 
 `[github.project.status_mapping]` and `[github.issues.rules]` are removed and fail to load; `tools config migrate` converts both (a toggle that was off becomes a `when = 'false'` shadow of the preset rules it switched).
 

@@ -37,6 +37,7 @@ impl Expr {
             reads,
             functions,
             fields,
+            bare_repo,
         } = walk;
         if let Some(name) = reads.iter().find(|name| !known.contains(*name)) {
             return Err(unknown(origin, "identifier", name));
@@ -47,6 +48,12 @@ impl Expr {
         if let Some(name) = unknown_function {
             return Err(unknown(origin, "function", name));
         }
+        let program = if bare_repo.is_empty() {
+            program
+        } else {
+            let rewritten = name_bare_repo(source, &program, &bare_repo);
+            Program::compile(&rewritten).map_err(|errors| compile_error(origin, &errors))?
+        };
         Ok(Self {
             source: source.to_owned(),
             program,
@@ -78,6 +85,25 @@ impl Expr {
     pub(crate) const fn fields(&self) -> &BTreeSet<String> {
         &self.fields
     }
+}
+
+/// `source` with `.name` after every bare `repo` (`repo` stays a shorthand for
+/// `repo.name`, the root being an object). `bare` holds the node ids of those
+/// identifiers; the program tells where each was written (`stop` is the last
+/// character, inclusive).
+fn name_bare_repo(source: &str, program: &Program, bare: &[u64]) -> String {
+    let mut ends: Vec<usize> = bare
+        .iter()
+        .filter_map(|id| program.source_info().offset_for(*id))
+        .map(|(_, stop)| stop as usize + 1)
+        .collect();
+    ends.sort_unstable_by(|first, second| second.cmp(first));
+    let mut text: Vec<char> = source.chars().collect();
+    for end in ends {
+        let end = end.min(text.len());
+        text.splice(end..end, ".name".chars());
+    }
+    text.into_iter().collect()
 }
 
 fn unknown(origin: &str, kind: &'static str, name: &str) -> LoadError {
@@ -149,6 +175,8 @@ struct Walk {
     reads: BTreeSet<String>,
     functions: BTreeSet<String>,
     fields: BTreeSet<String>,
+    /// The ids of the `repo` identifiers that are not the operand of a selection.
+    bare_repo: Vec<u64>,
 }
 
 impl Walk {
@@ -158,13 +186,21 @@ impl Walk {
             Node::Ident(name) => {
                 if !scope.contains(name) {
                     self.reads.insert(name.clone());
+                    if name == "repo" {
+                        self.bare_repo.push(node.id);
+                    }
                 }
             }
             Node::Select(select) => {
                 if is_issue_fields(&select.operand, scope) {
                     self.fields.insert(select.field.clone());
                 }
-                self.visit(&select.operand, scope);
+                match &select.operand.expr {
+                    Node::Ident(name) if name == "repo" && !scope.contains(name) => {
+                        self.reads.insert(name.clone());
+                    }
+                    _ => self.visit(&select.operand, scope),
+                }
             }
             Node::Call(call) => {
                 self.functions.insert(call.func_name.clone());

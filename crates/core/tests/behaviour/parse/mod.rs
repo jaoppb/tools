@@ -1,7 +1,7 @@
 //! The reply parsers, read against recorded and hand-written replies.
 
 use tools_core::adapters::github::parse::{
-    parse_item_id, parse_items, parse_pulls, parse_status_field,
+    parse_branches, parse_item_id, parse_items, parse_pulls, parse_status_field, parse_subject,
 };
 use tools_core::adapters::github::{GhError, GhRunner, Target};
 use tools_core::domain::{Cards, Closes, Closing, IssueNumber, Repo, Snapshot};
@@ -15,6 +15,11 @@ const EDGE: &str = include_str!("../../fixtures/items_edge.json");
 const UNKNOWN_STATUS: &str = include_str!("../../fixtures/items_unknown_status.json");
 const NEXT_PAGE: &str = include_str!("../../fixtures/items_next_page.json");
 const PARENT_CYCLE: &str = include_str!("../../fixtures/items_parent_cycle.json");
+const STARTED: &str = include_str!("../../fixtures/items_started.json");
+const PARENT_STARTED: &str = include_str!("../../fixtures/parent_started.json");
+const BRANCHES_LIVE: &str = include_str!("../../fixtures/branches_live.json");
+const BRANCHES_FIRST: &str = include_str!("../../fixtures/branches_first_of_two.json");
+const BRANCHES_LAST: &str = include_str!("../../fixtures/branches_last_of_two.json");
 const PULLS_LIVE: &str = include_str!("../../fixtures/pulls_live.json");
 const PULLS_MANY: &str = include_str!("../../fixtures/pulls_many.json");
 const ITEM_OF_ISSUE: &str = include_str!("../../fixtures/item_of_issue.json");
@@ -422,4 +427,79 @@ fn a_card_in_an_aliased_column_has_the_workflow_status_and_is_written_to_the_col
         field.option(statuses.column_of(&working)),
         field.option("In progress")
     );
+}
+
+fn started_card(raw: u64) -> tools_core::domain::Card {
+    let page = parse_items(STARTED, &fixture_target(), &statuses()).expect("the fixture parses");
+    page.cards()
+        .iter()
+        .find(|card| *card.number() == IssueNumber::new(Repo::new("jaoppb", "cosmo"), raw))
+        .expect("the card is on the page")
+        .clone()
+}
+
+#[test]
+fn the_assignees_of_a_card_are_read_by_login() {
+    let card = started_card(301);
+    assert_eq!(
+        card.facts().assignees().iter().collect::<Vec<_>>(),
+        ["ann", "bob"]
+    );
+    assert_eq!(started_card(304).facts().assignees().iter().count(), 0);
+}
+
+#[test]
+fn the_linked_branches_of_a_card_drop_a_deleted_branch() {
+    assert_eq!(
+        started_card(302)
+            .facts()
+            .linked_branches()
+            .iter()
+            .collect::<Vec<_>>(),
+        ["feat/302", "odd-name"]
+    );
+    // `ref: null` is a link whose branch is gone.
+    assert_eq!(
+        started_card(303).facts().linked_branches().iter().count(),
+        0
+    );
+}
+
+#[test]
+fn a_recorded_reply_without_the_new_keys_still_parses_to_empty_lists() {
+    let page = parse_items(LIVE, &fixture_target(), &statuses()).expect("parses");
+    assert!(page.cards().iter().all(|card| {
+        card.facts().assignees().iter().count() == 0
+            && card.facts().linked_branches().iter().count() == 0
+    }));
+}
+
+#[test]
+fn a_parent_read_on_its_own_carries_assignees_and_links() {
+    let asked = IssueNumber::new(Repo::new("jaoppb", "cosmo"), 10);
+    let subject = parse_subject(PARENT_STARTED, &asked)
+        .expect("parses")
+        .expect("the issue exists");
+    assert_eq!(subject.assignees, ["ann"]);
+    assert_eq!(subject.linked_branches, ["feat/10"]);
+}
+
+#[test]
+fn the_branch_names_of_a_page_are_read_and_the_cursor_followed() {
+    let live = parse_branches(BRANCHES_LIVE).expect("parses");
+    assert_eq!(live.names(), ["main", "feat/301", "release/v0.3"]);
+    assert_eq!(live.next(), None);
+    let first = parse_branches(BRANCHES_FIRST).expect("parses");
+    assert_eq!(first.next(), Some("cursor-2"));
+    let last = parse_branches(BRANCHES_LAST).expect("parses");
+    assert_eq!(last.names(), ["feat/2", "fix/3"]);
+    assert_eq!(last.next(), None);
+}
+
+#[test]
+fn a_branches_reply_that_is_not_the_expected_shape_is_refused() {
+    assert!(matches!(
+        parse_branches("{\"data\": {}}"),
+        Err(GhError::BadReply { .. })
+    ));
 }

@@ -121,7 +121,7 @@ fn the_tools_preset_names_no_epic_and_no_effort_limit() {
     let workflow = tools();
     let ids = workflow.rule_ids();
     assert!(!ids.contains(&"epic-is-untouched"), "{ids:?}");
-    assert_eq!(ids.len(), 6);
+    assert_eq!(ids.len(), 7);
 }
 
 #[test]

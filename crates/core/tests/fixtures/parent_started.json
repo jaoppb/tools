@@ -1,0 +1,49 @@
+{
+  "data": {
+    "repository": {
+      "issue": {
+        "number": 10,
+        "state": "OPEN",
+        "repository": {
+          "nameWithOwner": "jaoppb/cosmo"
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "type:feat"
+            },
+            {
+              "name": "area:tooling"
+            }
+          ]
+        },
+        "milestone": {
+          "title": "v1"
+        },
+        "parent": null,
+        "blockedBy": {
+          "nodes": []
+        },
+        "assignees": {
+          "nodes": [
+            {
+              "login": "ann"
+            }
+          ]
+        },
+        "linkedBranches": {
+          "nodes": [
+            {
+              "ref": {
+                "name": "feat/10"
+              }
+            },
+            {
+              "ref": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

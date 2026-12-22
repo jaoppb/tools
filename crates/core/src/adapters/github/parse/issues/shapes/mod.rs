@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-use crate::adapters::github::parse::{PageCursor, RepositoryRef};
+use crate::adapters::github::parse::{AssigneeNodes, LinkedBranchNodes, PageCursor, RepositoryRef};
 use crate::domain::Repo;
 
 #[derive(Debug, Deserialize)]
@@ -50,10 +50,13 @@ pub(super) struct Head {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Placed {
     pub(super) labels: Names,
     pub(super) milestone: Option<Milestoned>,
     pub(super) parent: Option<Parented>,
+    pub(super) assignees: Option<AssigneeNodes>,
+    pub(super) linked_branches: Option<LinkedBranchNodes>,
 }
 
 #[derive(Debug, Deserialize)]

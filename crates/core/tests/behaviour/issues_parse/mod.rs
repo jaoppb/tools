@@ -21,6 +21,7 @@ const FIRST_OF_TWO: &str = include_str!("../../fixtures/issues_first_of_two.json
 const LAST_OF_TWO: &str = include_str!("../../fixtures/issues_last_of_two.json");
 const NEXT_PAGE: &str = include_str!("../../fixtures/issues_next_page.json");
 const UNKNOWN_STATE: &str = include_str!("../../fixtures/issues_unknown_state.json");
+const STARTED: &str = include_str!("../../fixtures/issues_started.json");
 const TRUNCATED: &str = include_str!("../../fixtures/issues_truncated_blockers.json");
 
 const RECORDED: &str = "the recorded reply parses";
@@ -186,4 +187,31 @@ fn reads_the_title_the_parent_repository_and_the_state_of_each_blocker() {
         vec![IssueNumber::new(Repo::new("jaoppb", "cosmo"), 8)]
     );
     assert_eq!(issue.blockers().count(), 2);
+}
+
+#[test]
+fn reads_the_assignees_and_the_linked_branches_of_an_issue() {
+    let issues = page(STARTED).expect(RECORDED);
+    let first = &issues.issues()[0];
+    assert_eq!(first.assignees().iter().collect::<Vec<_>>(), ["ann"]);
+    // The link whose branch was deleted (`ref: null`) is dropped.
+    assert_eq!(
+        first.linked_branches().iter().collect::<Vec<_>>(),
+        ["feat/401"]
+    );
+    assert_eq!(issues.issues()[1].assignees().iter().count(), 0);
+}
+
+#[test]
+fn a_reply_without_the_keys_has_empty_assignees_and_links() {
+    let issues = page(STARTED).expect(RECORDED);
+    assert_eq!(issues.issues()[2].assignees().iter().count(), 0);
+    assert_eq!(issues.issues()[2].linked_branches().iter().count(), 0);
+    let recorded = page(LIVE).expect(RECORDED);
+    assert!(
+        recorded
+            .issues()
+            .iter()
+            .all(|issue| issue.assignees().iter().count() == 0)
+    );
 }

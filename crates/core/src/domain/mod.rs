@@ -22,7 +22,9 @@ pub use crate::domain::audit::{
     BlockedBy, IssueTree, Placement, Surface, Text, TextItem, Texts, TreeIssue,
 };
 pub use crate::domain::card::{Card, Cards, Standing};
-pub use crate::domain::facts::{Effort, Facts, Label, Labels, Milestone, Priority};
+pub use crate::domain::facts::{
+    Assignees, Effort, Facts, Label, Labels, LinkedBranches, Milestone, Priority,
+};
 pub use crate::domain::issue::{
     IssueMigrationAction, IssueMigrationPlan, IssueNumber, Lifecycle, Role, StatusName, Statuses,
     StatusesError, UnknownStatus,
@@ -33,4 +35,4 @@ pub use crate::domain::repo::{
     RepoMilestone, RepoMilestoneSpec, RepoMilestonesSpec, RepoPlan, RepoPlanError, RepoSettings,
     RepoSpec, RepoState, SettingDiff,
 };
-pub use crate::domain::snapshot::{Closes, Closing, Snapshot};
+pub use crate::domain::snapshot::{Branches, Closes, Closing, Snapshot};

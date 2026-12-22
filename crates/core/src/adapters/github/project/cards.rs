@@ -3,14 +3,15 @@
 use crate::adapters::github::cursor_fields;
 use crate::adapters::github::error::GhError;
 use crate::adapters::github::parse::{
-    StatusField, parse_item_id, parse_items, parse_pulls, parse_status_field, parse_subject,
+    StatusField, parse_branches, parse_item_id, parse_items, parse_pulls, parse_status_field,
+    parse_subject,
 };
 use crate::adapters::github::query;
 use crate::adapters::github::runner::GhRunner;
 use crate::adapters::github::target::Target;
 use crate::application::{ProjectState, SyncError};
 use crate::domain::{
-    Card, Cards, Closes, Closing, IssueNumber, Repo, Snapshot, StatusName, Statuses,
+    Branches, Card, Cards, Closes, Closing, IssueNumber, Repo, Snapshot, StatusName, Statuses,
 };
 use crate::workflow::{ParentResolver, ResolveError, Subject};
 
@@ -51,7 +52,33 @@ impl GhProject {
         self.target.required_project()?;
         let cards = self.cards_from(None, Vec::new())?;
         let closing = self.closing()?;
-        Ok(Snapshot::new(Cards::new(cards), Closing::new(closing)))
+        let branches = self.branches()?;
+        Ok(Snapshot::new(Cards::new(cards), Closing::new(closing)).with_branches(branches))
+    }
+
+    fn branches(&self) -> Result<Branches, GhError> {
+        let mut all = Branches::new();
+        for repo in self.target.repos() {
+            let names = self.branches_for_repo(repo, None, Vec::new())?;
+            all = all.with_repo(repo.clone(), names);
+        }
+        Ok(all)
+    }
+
+    fn branches_for_repo(
+        &self,
+        repo: &Repo,
+        cursor: Option<&str>,
+        mut names: Vec<String>,
+    ) -> Result<Vec<String>, GhError> {
+        let request = query::branches_for_repo(&self.target, repo);
+        let reply = self.runner.graphql(&request, &cursor_fields(cursor))?;
+        let page = parse_branches(&reply)?;
+        names.extend_from_slice(page.names());
+        match page.next() {
+            Some(next) => self.branches_for_repo(repo, Some(next), names),
+            None => Ok(names),
+        }
     }
 
     fn cards_from(&self, cursor: Option<&str>, mut cards: Vec<Card>) -> Result<Vec<Card>, GhError> {
