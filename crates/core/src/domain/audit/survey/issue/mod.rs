@@ -1,6 +1,6 @@
 //! One issue of the repository, with what the audit reads of it.
 
-use crate::domain::facts::{Labels, Milestone};
+use crate::domain::facts::{Assignees, Labels, LinkedBranches, Milestone};
 use crate::domain::issue::{IssueNumber, Lifecycle};
 
 /// The issues that block an issue.
@@ -54,6 +54,8 @@ pub struct TreeIssue {
     lifecycle: Lifecycle,
     labels: Labels,
     placement: Placement,
+    assignees: Assignees,
+    linked_branches: LinkedBranches,
 }
 
 impl TreeIssue {
@@ -66,7 +68,36 @@ impl TreeIssue {
             lifecycle,
             labels: Labels::default(),
             placement: Placement::default(),
+            assignees: Assignees::default(),
+            linked_branches: LinkedBranches::default(),
         }
+    }
+
+    /// This issue assigned to these users.
+    #[must_use]
+    pub fn with_assignees(self, assignees: Assignees) -> Self {
+        Self { assignees, ..self }
+    }
+
+    /// This issue with these branches linked to it.
+    #[must_use]
+    pub fn with_linked_branches(self, linked_branches: LinkedBranches) -> Self {
+        Self {
+            linked_branches,
+            ..self
+        }
+    }
+
+    /// The users the issue is assigned to.
+    #[must_use]
+    pub const fn assignees(&self) -> &Assignees {
+        &self.assignees
+    }
+
+    /// The branches linked to the issue.
+    #[must_use]
+    pub const fn linked_branches(&self) -> &LinkedBranches {
+        &self.linked_branches
     }
 
     /// This issue with this title.

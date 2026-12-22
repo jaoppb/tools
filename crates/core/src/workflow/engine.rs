@@ -564,7 +564,7 @@ impl<'a> Run<'a> {
         let mut context = self.root.new_inner_scope();
         context.add_variable_from_value("issue", map.clone());
         context.add_variable_from_value("params", self.workflow.params.clone());
-        context.add_variable_from_value("repo", subject.number.repo().name());
+        context.add_variable_from_value("repo", repo_map(subject));
         let (facts, failure) = self.eval_facts(&mut context);
         if let Some(violation) = failure {
             let partial = Partial {
@@ -1063,7 +1063,24 @@ fn issue_map(subject: &Subject, status: &StatusName, graph: &Graph) -> HashMap<S
             Value::from(i64::try_from(subject.blockers_unreadable).unwrap_or(i64::MAX)),
         ),
         ("prs".to_owned(), Value::from(prs)),
+        (
+            "assignees".to_owned(),
+            Value::from(subject.assignees.clone()),
+        ),
+        (
+            "linked_branches".to_owned(),
+            Value::from(subject.linked_branches.clone()),
+        ),
     ])
+}
+
+/// The `repo` root: the repository's name and its branches. A bare `repo` in an
+/// expression is compiled as `repo.name`.
+fn repo_map(subject: &Subject) -> Value {
+    Value::from(HashMap::<String, Value>::from([
+        ("name".to_owned(), Value::from(subject.number.repo().name())),
+        ("branches".to_owned(), Value::from(subject.branches.clone())),
+    ]))
 }
 
 fn number_value(number: &IssueNumber) -> Value {

@@ -1,0 +1,23 @@
+{
+  "data": {
+    "repository": {
+      "refs": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "name": "main"
+          },
+          {
+            "name": "feat/301"
+          },
+          {
+            "name": "release/v0.3"
+          }
+        ]
+      }
+    }
+  }
+}

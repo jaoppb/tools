@@ -13,6 +13,7 @@ area_prefix = ["area:"]
 started     = ["In progress", "In review"]
 milestone_format = "semver"
 backlog_milestone = ""
+start_signals = ["assignee", "branch"]
 
 [workflow.facts]
 has_type   = 'issue.labels.filter(l, l.startsWith(params.type_prefix)).size() == 1'
@@ -20,6 +21,9 @@ has_area   = 'issue.labels.exists(l, params.area_prefix.exists(p, fold(l).starts
 triaged    = 'has_type && has_area && issue.milestone != null'
 unblocked  = 'issue.blockers_unreadable == 0 && issue.blockers.all(b, b.state == "closed")'
 gate_holds = 'triaged && unblocked'
+has_assignee = 'issue.assignees.size() > 0'
+has_branch   = 'issue.linked_branches.size() > 0 || issue.labels.filter(l, l.startsWith(params.type_prefix)).exists(l, repo.branches.exists(b, params.type_prefix + b == l + "/" + string(issue.number)))'
+work_started = '("assignee" in params.start_signals && has_assignee) || ("branch" in params.start_signals && has_branch)'
 
 [[workflow.status]]
 id   = "closed-is-done"
@@ -45,6 +49,11 @@ set  = "Backlog"
 id   = "pull-request-open"
 when = 'issue.prs.size() > 0'
 set  = "In review"
+
+[[workflow.status]]
+id   = "started"
+when = 'work_started'
+set  = "In progress"
 
 [[workflow.status]]
 id   = "gate-holds"

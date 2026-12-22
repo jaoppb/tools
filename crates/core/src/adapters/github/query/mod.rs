@@ -8,6 +8,7 @@ use crate::domain::Repo;
 
 const ITEMS: &str = include_str!("items.graphql");
 const ISSUES: &str = include_str!("issues.graphql");
+const BRANCHES: &str = include_str!("branches.graphql");
 const PULLS: &str = include_str!("pulls.graphql");
 const PULL_LABELS: &str = include_str!("pull_labels.graphql");
 const TEXTS_ISSUES: &str = include_str!("texts_issues.graphql");
@@ -80,6 +81,12 @@ fn fill(template: &str, target: &Target) -> String {
 #[must_use]
 pub fn items(target: &Target) -> String {
     fill(ITEMS, target)
+}
+
+/// One page of a specific repository's branch names.
+#[must_use]
+pub fn branches_for_repo(target: &Target, repo: &Repo) -> String {
+    fill_for_repo(BRANCHES, target, repo)
 }
 
 /// One page of the repository's issues, open and closed.

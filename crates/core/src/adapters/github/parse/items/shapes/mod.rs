@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-use crate::adapters::github::parse::{PageCursor, RepositoryRef};
+use crate::adapters::github::parse::{AssigneeNodes, LinkedBranchNodes, PageCursor, RepositoryRef};
 use crate::adapters::github::target::Target;
 use crate::domain::Repo;
 
@@ -91,6 +91,8 @@ pub(super) struct Detail {
     pub(super) milestone: Option<Milestoned>,
     pub(super) parent: Option<Parented>,
     pub(super) blocked_by: Option<BlockedBy>,
+    pub(super) assignees: Option<AssigneeNodes>,
+    pub(super) linked_branches: Option<LinkedBranchNodes>,
 }
 
 #[derive(Debug, Deserialize)]

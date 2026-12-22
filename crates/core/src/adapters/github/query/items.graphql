@@ -26,6 +26,8 @@ fragment ProjectItems on ProjectV2 {
           repository { nameWithOwner }
           labels(first: 30) { nodes { name } }
           milestone { title }
+          assignees(first: 10) { nodes { login } }
+          linkedBranches(first: 10) { nodes { ref { name } } }
           parent {
             number
             repository { nameWithOwner }

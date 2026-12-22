@@ -199,6 +199,8 @@ fn subject_of(
             .collect(),
         blockers_unreadable: issue.blockers_unreadable(),
         parent: issue.parent().cloned(),
+        assignees: issue.assignees().iter().map(str::to_owned).collect(),
+        linked_branches: issue.linked_branches().iter().map(str::to_owned).collect(),
         in_project,
         ..base
     }

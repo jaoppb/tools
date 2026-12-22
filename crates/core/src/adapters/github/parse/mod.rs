@@ -1,6 +1,7 @@
 //! Reading what `gh` printed. Every function here is pure: it takes text and
 //! returns domain values, so it is tested without `gh`.
 
+pub mod branches;
 pub mod issues;
 pub mod items;
 pub mod pull_labels;
@@ -11,8 +12,9 @@ pub mod texts;
 pub mod write;
 
 use crate::adapters::github::error::GhError;
-use crate::domain::Repo;
+use crate::domain::{Assignees, LinkedBranches, Repo};
 
+pub use crate::adapters::github::parse::branches::{BranchesPage, parse_branches};
 pub use crate::adapters::github::parse::issues::{IssuesPage, parse_issues, parse_issues_for};
 pub use crate::adapters::github::parse::items::{ItemsPage, parse_items, parse_subject};
 pub use crate::adapters::github::parse::pull_labels::{PullLabelsPage, parse_pull_labels};
@@ -74,5 +76,62 @@ impl RepositoryRef {
     /// Resolves the coordinate or falls back to `default`.
     pub(crate) fn resolve_or(&self, default: &Repo) -> Repo {
         self.to_repo().unwrap_or_else(|| default.clone())
+    }
+}
+
+/// GraphQL's `assignees { nodes { login } }`.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct AssigneeNodes {
+    nodes: Vec<Assignee>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct Assignee {
+    login: String,
+}
+
+impl AssigneeNodes {
+    /// The logins of an issue; none when the reply did not ask.
+    pub(crate) fn read(nodes: Option<&Self>) -> Assignees {
+        Assignees::new(
+            nodes
+                .into_iter()
+                .flat_map(|assignees| &assignees.nodes)
+                .map(|assignee| assignee.login.clone())
+                .collect(),
+        )
+    }
+}
+
+/// GraphQL's `linkedBranches { nodes { ref { name } } }`.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct LinkedBranchNodes {
+    nodes: Vec<LinkedBranch>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct LinkedBranch {
+    /// `null` for a link whose branch was deleted.
+    #[serde(rename = "ref")]
+    branch: Option<BranchRef>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct BranchRef {
+    name: String,
+}
+
+impl LinkedBranchNodes {
+    /// The branch names of an issue's development links, without the deleted
+    /// ones; none when the reply did not ask.
+    pub(crate) fn read(nodes: Option<&Self>) -> LinkedBranches {
+        LinkedBranches::new(
+            nodes
+                .into_iter()
+                .flat_map(|linked| &linked.nodes)
+                .filter_map(|link| link.branch.as_ref())
+                .map(|branch| branch.name.clone())
+                .collect(),
+        )
     }
 }

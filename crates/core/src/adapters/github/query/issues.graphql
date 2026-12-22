@@ -13,6 +13,8 @@ query($cursor: String) {
         state
         labels(first: 30) { totalCount nodes { name } }
         milestone { title }
+        assignees(first: 10) { nodes { login } }
+        linkedBranches(first: 10) { nodes { ref { name } } }
         parent { number repository { nameWithOwner } }
         blockedBy(first: 50) {
           totalCount

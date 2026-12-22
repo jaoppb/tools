@@ -7,5 +7,7 @@ mod labels;
 mod load;
 mod parity;
 mod rules;
+mod schema;
+mod started;
 pub mod support;
 mod tools;

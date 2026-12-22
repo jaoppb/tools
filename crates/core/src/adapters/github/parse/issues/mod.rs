@@ -3,8 +3,8 @@
 pub(crate) mod shapes;
 
 use crate::adapters::github::error::GhError;
-use crate::adapters::github::parse::bad_reply;
 use crate::adapters::github::parse::issues::shapes::{Node, Reply};
+use crate::adapters::github::parse::{AssigneeNodes, LinkedBranchNodes, bad_reply};
 use crate::adapters::github::target::Target;
 use crate::domain::{BlockedBy, IssueNumber, Label, Labels, Lifecycle, Milestone, Repo, TreeIssue};
 
@@ -79,7 +79,11 @@ fn issue_of(node: &Node, repo: &Repo) -> Result<TreeIssue, GhError> {
     let issue = TreeIssue::new(number, lifecycle_of(&node.head.state)?)
         .with_title(&node.head.title)
         .with_labels(labels)
-        .with_blocked_by(blockers_of(node, repo)?);
+        .with_blocked_by(blockers_of(node, repo)?)
+        .with_assignees(AssigneeNodes::read(node.placed.assignees.as_ref()))
+        .with_linked_branches(LinkedBranchNodes::read(
+            node.placed.linked_branches.as_ref(),
+        ));
     Ok(with_placement(issue, node, repo))
 }
 
