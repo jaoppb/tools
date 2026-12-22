@@ -274,7 +274,7 @@ jobs:
           before: ${{ github.event.pull_request.base.sha || github.event.before }}
           after: ${{ github.sha }}
           dry-run: 'true'
-          version: v0.7.0-rc.1
+          version: v0.7.0
 
       - name: Read the version's tag
         id: check
@@ -287,7 +287,7 @@ jobs:
           mode: dispatch
           tag: ${{ steps.check.outputs.tag }}
           dry-run: 'true'
-          version: v0.7.0-rc.1
+          version: v0.7.0
 
       - name: Assert a dry run writes no outputs
         env:
