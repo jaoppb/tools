@@ -1,7 +1,7 @@
 //! Marking a release's milestone closed in the `[github.milestones]` table of the config text,
 //! keeping comments and layout.
 
-use toml_edit::{DocumentMut, Item, value};
+use toml_edit::{DocumentMut, Item, Value};
 
 use super::ManifestError;
 use crate::domain::release::Format;
@@ -55,13 +55,13 @@ pub fn close_milestone(file: &str, text: &str, title: &str) -> Result<Closed, Ma
     }
     if let Some(old) = entry.get_mut("state") {
         let decor = old.decor().clone();
-        *old = value("closed").into_value().expect("a string value");
+        *old = Value::from("closed");
         *old.decor_mut() = decor;
     } else {
         if let Some((_, last)) = entry.iter_mut().last() {
             last.decor_mut().set_suffix("");
         }
-        let mut new = value("closed").into_value().expect("a string value");
+        let mut new = Value::from("closed");
         new.decor_mut().set_prefix(" ");
         new.decor_mut().set_suffix(" ");
         entry.insert("state", new);
