@@ -1,5 +1,5 @@
 //! The local repository operations of `tools release bump`: branch and tree state, fetching,
-//! committing on a new branch, rolling back and pushing.
+//! committing on a branch, rolling back and pushing.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -108,17 +108,18 @@ impl Worktree {
             .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned()))
     }
 
-    /// Whether `remote` has the branch `branch`.
+    /// The commit the branch `branch` of `remote` is at, `None` when `remote` has no such branch.
     ///
     /// # Errors
     ///
     /// Returns [`GitError`] when the remote cannot be queried.
-    pub fn remote_has_branch(&self, remote: &str, branch: &str) -> Result<bool, GitError> {
+    pub fn remote_branch(&self, remote: &str, branch: &str) -> Result<Option<String>, GitError> {
         let reference = format!("refs/heads/{branch}");
         let listing = self.run(&["ls-remote", "--heads", remote, &reference])?;
-        Ok(listing
-            .lines()
-            .any(|line| line.split('\t').nth(1) == Some(reference.as_str())))
+        Ok(listing.lines().find_map(|line| {
+            let (sha, name) = line.split_once('\t')?;
+            (name == reference).then(|| sha.to_owned())
+        }))
     }
 
     /// Creates `branch` at `HEAD` and switches to it, keeping the working tree.
@@ -152,13 +153,36 @@ impl Worktree {
             .map(drop)
     }
 
-    /// Puts the working tree back on `base` as it was: discards staged and unstaged changes to
-    /// tracked files, and when `branch` is checked out switches to `base` and deletes `branch`.
-    /// Each step is attempted even when an earlier one fails; untracked files are left alone.
-    pub fn roll_back(&self, base: &str, branch: &str) {
+    /// Switches to `commit` with a detached `HEAD`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git fails.
+    pub fn detach(&self, commit: &str) -> Result<(), GitError> {
+        self.run(&["switch", "--quiet", "--detach", commit])
+            .map(drop)
+    }
+
+    /// Discards staged and unstaged changes to tracked files; untracked files are left alone.
+    /// Failures are ignored: a roll back attempts every step.
+    pub fn discard_changes(&self) {
         let _ = self.output(&["restore", "--staged", "--worktree", "--", ":/"]);
+    }
+
+    /// Moves the checked-out branch and the working tree to `commit`, ignoring a failure.
+    pub fn reset_hard(&self, commit: &str) {
+        let _ = self.output(&["reset", "--quiet", "--hard", commit]);
+    }
+
+    /// Switches to `target` (a branch, or a commit when `detach`) and deletes `branch`, each
+    /// step attempted even when an earlier one fails, but only when `branch` is checked out.
+    pub fn leave_and_delete(&self, branch: &str, target: &str, detach: bool) {
         if self.current_branch().ok().flatten().as_deref() == Some(branch) {
-            let _ = self.output(&["switch", "--quiet", base]);
+            let _ = if detach {
+                self.output(&["switch", "--quiet", "--detach", target])
+            } else {
+                self.output(&["switch", "--quiet", target])
+            };
             let _ = self.output(&["branch", "--quiet", "-D", branch]);
         }
     }
