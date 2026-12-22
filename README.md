@@ -106,7 +106,7 @@ A value the token cannot read is never taken to match: the run exits 2 and names
 
 | Part | What it needs |
 |------|---------------|
-| Settings | Read through GraphQL, which answered a caller with read access to public repositories. REST leaves the merge settings out without push access. A value GitHub does not return exits 2. |
+| Settings | Read through GraphQL, which answered a caller with read access to public repositories, including the workflow `GITHUB_TOKEN` with `contents: read`. REST leaves the merge settings out without push access. A value GitHub does not return exits 2. |
 | Rulesets | Read access lists the rulesets. GitHub leaves `bypass_actors` out without write access to the ruleset, and then only their number is compared: `bypass_actors = []` against none is in sync, a different number is drift, and a declared actor list of the same length exits 2 because the identities cannot be compared. |
 | Labels, milestones | Read access; the workflow `GITHUB_TOKEN` with `contents: read` and `issues: read` is enough on a public repository. |
 
