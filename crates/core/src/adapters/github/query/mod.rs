@@ -23,6 +23,8 @@ const ITEM_OF_ISSUE: &str = include_str!("item_of_issue.graphql");
 const STATUS_FIELD: &str = include_str!("status_field.graphql");
 const REPO_LABELS: &str = include_str!("repo_labels.graphql");
 const REPO_MILESTONES: &str = include_str!("repo_milestones.graphql");
+const REPO_SETTINGS: &str = include_str!("repo_settings.graphql");
+const REPO_BYPASS_COUNTS: &str = include_str!("repo_bypass_counts.graphql");
 const PROJECT_SETTINGS: &str = include_str!("project_settings.graphql");
 const REPOSITORY_ID: &str = include_str!("repository_id.graphql");
 const OWNER_PROJECTS: &str = include_str!("owner_projects.graphql");
@@ -186,6 +188,18 @@ pub fn repo_labels(target: &Target) -> String {
 #[must_use]
 pub fn repo_milestones(target: &Target) -> String {
     fill(REPO_MILESTONES, target)
+}
+
+/// The merge and branch settings of the repository.
+#[must_use]
+pub fn repo_settings(target: &Target) -> String {
+    fill(REPO_SETTINGS, target)
+}
+
+/// One page of the repository rulesets with how many actors may bypass each.
+#[must_use]
+pub fn repo_bypass_counts(target: &Target) -> String {
+    fill(REPO_BYPASS_COUNTS, target)
 }
 
 /// The Project settings: title, fields, views, workflows and linked repositories.

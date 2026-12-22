@@ -30,6 +30,14 @@ pub enum GhError {
         /// What was cut off.
         what: String,
     },
+    /// The reply carries no value for some repository settings.
+    #[error(
+        "GitHub did not return {fields}; they are unread, not matching. Use a token with push access to the repository, or leave the settings out with `tools repo check --skip settings`"
+    )]
+    UnreadableSettings {
+        /// The settings, by their `tools.toml` keys.
+        fields: String,
+    },
     /// The Project has a Status this tool does not know.
     #[error(
         "the Project has a Status column named {name} that the workflow does not declare; list it in `statuses` under [workflow] (as a name, or as `{{ name = \"...\", column = \"{name}\" }}` for a status of another name) or rename the column"

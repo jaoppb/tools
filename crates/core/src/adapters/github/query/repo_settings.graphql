@@ -1,0 +1,10 @@
+query {
+  repository(owner: "@OWNER@", name: "@REPOSITORY@") {
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    deleteBranchOnMerge
+    mergeCommitTitle
+    mergeCommitMessage
+  }
+}

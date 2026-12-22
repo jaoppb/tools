@@ -860,6 +860,7 @@ mod tests {
 
     fn ruleset_state(deletion: bool, unmodeled: &[&str]) -> RepoState {
         RepoState::default().with_rulesets(Some(vec![crate::domain::repo::RepoRuleset {
+            bypass_read: crate::domain::repo::BypassRead::Listed,
             id: 9,
             spec: ruleset("main", deletion),
             unmodeled_rules: unmodeled.iter().map(|rule| (*rule).to_owned()).collect(),

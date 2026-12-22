@@ -23,8 +23,8 @@ pub use self::milestone::{
 pub use self::pending_close::{MilestoneItem, MilestoneItems, PendingClose};
 pub use self::plan::{DeleteReason, RepoPlan, RepoPlanError, RepoSpec, RepoState};
 pub use self::ruleset::{
-    BypassActor, Enforcement, GITHUB_ACTIONS_APP_ID, MergeMethod, PullRequestRule, RepoRuleset,
-    RepoRulesetSpec, RepoRulesetsOverlay, RepoRulesetsSpec, RulesetDiff, RulesetRules,
+    BypassActor, BypassRead, Enforcement, GITHUB_ACTIONS_APP_ID, MergeMethod, PullRequestRule,
+    RepoRuleset, RepoRulesetSpec, RepoRulesetsOverlay, RepoRulesetsSpec, RulesetDiff, RulesetRules,
     RulesetTarget, StatusCheck, StatusChecksRule,
 };
 pub use self::settings::{MergeCommitMessage, MergeCommitTitle, RepoSettings, SettingDiff};

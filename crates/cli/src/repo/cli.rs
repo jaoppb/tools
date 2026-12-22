@@ -18,6 +18,7 @@ pub const CHECK: &str = "check";
 /// The verb that reconciles GitHub to `tools.toml`.
 pub const SYNC: &str = "sync";
 const NO_DELETE: &str = "no-delete";
+const SKIP: &str = "skip";
 
 const NO_DELETE_HELP: &str = "Create and update only: skip every deletion (deprecated and pruned labels, milestones and rulesets) and report what was skipped. Use it to create the new labels before `tools issues migrate` rewrites the issues that still carry the deprecated ones";
 
@@ -27,6 +28,17 @@ requests still carry it: the label is listed with its count, everything else is 
 Migrating a label taxonomy therefore goes in this order: `tools repo labels sync --no-delete` creates the new
 labels, `tools issues migrate` rewrites the labels of every issue and pull request (open and closed), and a plain `tools repo labels sync` deletes the deprecated
 ones.";
+
+const SKIP_HELP: &str = "Leave this part of the configuration out of the audit (repeatable), for a token that cannot read it; the output names what was skipped";
+
+fn skip_arg() -> Arg {
+    Arg::new(SKIP)
+        .long(SKIP)
+        .value_name("ENTITY")
+        .action(ArgAction::Append)
+        .value_parser(Entity::ALL.map(Entity::noun))
+        .help(SKIP_HELP)
+}
 
 fn no_delete_arg() -> Arg {
     Arg::new(NO_DELETE)
@@ -96,6 +108,16 @@ impl Entity {
         Self::ALL.into_iter().find(|entity| entity.noun() == noun)
     }
 
+    /// Drops this entity from `spec`.
+    fn remove(self, spec: &mut RepoSpec) {
+        match self {
+            Self::Settings => spec.settings = None,
+            Self::Labels => spec.labels = None,
+            Self::Milestones => spec.milestones = None,
+            Self::Rulesets => spec.rulesets = None,
+        }
+    }
+
     /// Keeps only this entity of `spec`, failing when `tools.toml` does not declare it.
     fn select(self, spec: RepoSpec) -> Result<RepoSpec, RepoResolveError> {
         let missing = RepoResolveError::MissingEntity {
@@ -147,6 +169,9 @@ pub enum RepoResolveError {
     /// The release version that says which milestone close is pending cannot be read.
     #[error("cannot tell which milestone close is pending: {0}")]
     PendingClose(String),
+    /// `--skip` left nothing of the configuration to audit.
+    #[error("`--skip` leaves nothing to check")]
+    AllSkipped,
     /// Organization override provided without target repositories.
     #[error(
         "organization override provided via --org/--owner, but no target repositories specified (pass --repo or define repositories in tools.toml)"
@@ -160,6 +185,7 @@ pub struct Arguments {
     mode: RepoSyncMode,
     entity: Option<Entity>,
     no_delete: bool,
+    skip: Vec<Entity>,
     config_path: Option<PathBuf>,
     owner: Option<String>,
     repos: Vec<String>,
@@ -268,6 +294,14 @@ impl Arguments {
                 .flatten()
                 .copied()
                 .unwrap_or(false),
+            skip: matches
+                .try_get_many::<String>(SKIP)
+                .ok()
+                .flatten()
+                .into_iter()
+                .flatten()
+                .filter_map(|noun| Entity::of_noun(noun))
+                .collect(),
             config_path: matches.get_one::<String>(CONFIG).map(PathBuf::from),
             owner: matches.get_one::<String>(OWNER).cloned(),
             repos,
@@ -286,6 +320,15 @@ impl Arguments {
         self.no_delete
     }
 
+    /// The entities `check --skip` leaves out, in the order of [`Entity::ALL`].
+    #[must_use]
+    pub fn skipped(&self) -> Vec<Entity> {
+        Entity::ALL
+            .into_iter()
+            .filter(|entity| self.skip.contains(entity))
+            .collect()
+    }
+
     /// The entity the run is narrowed to; `None` covers all four.
     #[must_use]
     pub const fn entity(&self) -> Option<Entity> {
@@ -297,7 +340,9 @@ impl Arguments {
     /// covers labels (no entity, or `labels`). The files belong to the checkout holding
     /// `tools.toml`, which is that repository and no other.
     fn checks_local_files(&self, cfg: &Config) -> bool {
-        self.checks_the_checkout(cfg) && self.entity.is_none_or(|entity| entity == Entity::Labels)
+        self.checks_the_checkout(cfg)
+            && self.entity.is_none_or(|entity| entity == Entity::Labels)
+            && !self.skip.contains(&Entity::Labels)
     }
 
     /// Whether this is a `check` of the configured repository alone, the one the files next to
@@ -403,7 +448,15 @@ impl Arguments {
             None if spec.is_empty() => return Err(RepoResolveError::EmptyConfig),
             None => spec,
         };
+        // Validated whole, before `--skip` drops what the other parts are validated against.
         spec.validate()?;
+        let mut spec = spec;
+        for entity in &self.skip {
+            entity.remove(&mut spec);
+        }
+        if spec.is_empty() {
+            return Err(RepoResolveError::AllSkipped);
+        }
         Ok(spec)
     }
 }
@@ -419,6 +472,7 @@ pub fn command() -> Command {
         .subcommand(removed_flags(
             Command::new(CHECK)
                 .about("Audit the drift of the settings, labels, milestones and rulesets without modifying state")
+                .arg(skip_arg())
                 .after_help(LOCAL_FILES_HELP),
         ))
         .subcommand(

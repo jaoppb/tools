@@ -100,6 +100,27 @@ tools repo sync --no-delete       # create and update only: skip every deletion 
 tools repo labels sync           # one resource: settings, labels, milestones or rulesets, with check or sync
 ```
 
+#### Token permissions for `repo check`
+
+A value the token cannot read is never taken to match: the run exits 2 and names it.
+
+| Part | What it needs |
+|------|---------------|
+| Settings | Read through GraphQL, which answered a caller with read access to public repositories. REST leaves the merge settings out without push access. A value GitHub does not return exits 2. |
+| Rulesets | Read access lists the rulesets. GitHub leaves `bypass_actors` out without write access to the ruleset, and then only their number is compared: `bypass_actors = []` against none is in sync, a different number is drift, and a declared actor list of the same length exits 2 because the identities cannot be compared. |
+| Labels, milestones | Read access; the workflow `GITHUB_TOKEN` with `contents: read` and `issues: read` is enough on a public repository. |
+
+Fine-grained personal access tokens and private repositories have not been verified for the settings read.
+
+A job that accepts the gap can leave a part out, and the output says which:
+
+```bash
+tools repo check --skip settings                    # repeatable: settings, labels, milestones, rulesets
+tools repo check --skip settings --skip rulesets
+```
+
+`--skip` exists on bare `check` only. With the GitHub Action, pass it as `repo-args: '--skip settings'`.
+
 A final release bump declares its milestone closed before GitHub does. `repo check` accepts that, with a `pending close` notice, for the `<tag_prefix>X.Y.Z` milestone of the checkout's `[release]` version while nothing but its bump issue is open in it; `repo sync` closes it.
 
 **`tools config`**: `tools.toml` itself.
@@ -259,7 +280,7 @@ items = [
 ```
 
 ### Rulesets (`[github.rulesets]`)
-Declares the repository's branch and tag rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `--rulesets` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole (`deprecated` and `renames` below also go in the overlay: `deprecated` is added to the shared list, `renames` entries are merged and win):
+Declares the repository's branch and tag rulesets, matched by `name`. `tools repo check` reports drift and `tools repo sync` creates, updates and (under `unmanaged = "prune"`) deletes them; `tools repo rulesets check|sync` limits a run to them. `[github.overrides.<repo>.rulesets]` takes `unmanaged` and `items`, an item replacing the shared one of the same name whole (`deprecated` and `renames` below also go in the overlay: `deprecated` is added to the shared list, `renames` entries are merged and win):
 ```toml
 [github.rulesets]
 unmanaged = "warn"             # ignore | warn (default) | error | prune

@@ -217,6 +217,18 @@ pub struct RepoRulesetSpec {
     pub rules: RulesetRules,
 }
 
+/// What the read of a ruleset says about who may bypass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BypassRead {
+    /// The actors are listed in the spec.
+    #[default]
+    Listed,
+    /// GitHub withheld the actors and reported only how many there are.
+    Counted(usize),
+    /// GitHub withheld the actors and no count was read.
+    Unread,
+}
+
 /// A repository ruleset read from GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoRuleset {
@@ -226,6 +238,8 @@ pub struct RepoRuleset {
     pub spec: RepoRulesetSpec,
     /// Rule types present on GitHub that `tools.toml` does not model, kept on update.
     pub unmodeled_rules: Vec<String>,
+    /// Whether `spec.bypass_actors` is what GitHub has.
+    pub bypass_read: BypassRead,
 }
 
 /// The `[github.rulesets]` table resolved for one repository.
@@ -377,7 +391,9 @@ impl RepoRuleset {
     ///
     /// # Errors
     ///
-    /// Returns [`RepoPlanError::Validation`] on a duplicate declared name.
+    /// Returns [`RepoPlanError::Validation`] on a duplicate declared name, and
+    /// [`RepoPlanError::HiddenBypassActors`] when a declared ruleset's bypass actors were
+    /// withheld and their count does not settle the comparison.
     pub fn diff(
         current: &[Self],
         desired: &RepoRulesetsSpec,
@@ -399,11 +415,27 @@ impl RepoRuleset {
                         to.eq_ignore_ascii_case(&item.name) && name.eq_ignore_ascii_case(from)
                     })
             };
-            if let Some(existing) = current
+            let Some(existing) = current
                 .iter()
                 .find(|ruleset| matches_item(&ruleset.spec.name))
-                && !existing.unmodeled_rules.is_empty()
-            {
+            else {
+                continue;
+            };
+            // A count that differs from the declared one is drift (see `changes`) and no
+            // actors on either side agree; anything else cannot be told apart.
+            let unverifiable = match existing.bypass_read {
+                BypassRead::Listed => false,
+                BypassRead::Counted(count) => {
+                    count > 0 && count == distinct(&item.bypass_actors).len()
+                }
+                BypassRead::Unread => true,
+            };
+            if unverifiable {
+                return Err(RepoPlanError::HiddenBypassActors {
+                    ruleset: existing.spec.name.clone(),
+                });
+            }
+            if !existing.unmodeled_rules.is_empty() {
                 diffs.push(RulesetDiff::UnmodeledRules {
                     name: existing.spec.name.clone(),
                     rules: existing.unmodeled_rules.clone(),
@@ -426,7 +458,7 @@ impl ReconcileHandler<RepoRuleset, RepoRulesetSpec, RulesetDiff> for RulesetReco
     }
 
     fn diff(&self, current: &RepoRuleset, desired: &RepoRulesetSpec) -> Option<RulesetDiff> {
-        let changes = changes(&current.spec, desired);
+        let changes = changes(current, desired);
         (!changes.is_empty()).then(|| RulesetDiff::Update {
             id: current.id,
             desired: desired.clone(),
@@ -461,8 +493,12 @@ fn set<T: std::fmt::Display + Ord>(items: &[T]) -> String {
     format!("[{}]", words.join(", "))
 }
 
+fn distinct<T: Ord>(items: &[T]) -> BTreeSet<&T> {
+    items.iter().collect()
+}
+
 fn same_set<T: Ord>(left: &[T], right: &[T]) -> bool {
-    left.iter().collect::<BTreeSet<_>>() == right.iter().collect::<BTreeSet<_>>()
+    distinct(left) == distinct(right)
 }
 
 fn shown<T: std::fmt::Display>(value: Option<&T>) -> String {
@@ -507,7 +543,8 @@ fn flag_rule(changes: &mut Vec<String>, rule: &str, current: bool, desired: bool
 }
 
 /// Human-readable changes from `current` to `desired`, empty when they agree.
-fn changes(current: &RepoRulesetSpec, desired: &RepoRulesetSpec) -> Vec<String> {
+fn changes(live: &RepoRuleset, desired: &RepoRulesetSpec) -> Vec<String> {
+    let current = &live.spec;
     let mut changes = Vec::new();
     if current.name != desired.name {
         changes.push(format!("name '{}' -> '{}'", current.name, desired.name));
@@ -529,12 +566,21 @@ fn changes(current: &RepoRulesetSpec, desired: &RepoRulesetSpec) -> Vec<String> 
             changes.push(format!("{field} {} -> {}", set(current), set(desired)));
         }
     }
-    if !same_set(&current.bypass_actors, &desired.bypass_actors) {
-        changes.push(format!(
-            "bypass_actors {} -> {}",
-            set(&current.bypass_actors),
-            set(&desired.bypass_actors)
-        ));
+    match live.bypass_read {
+        BypassRead::Counted(count) if count != distinct(&desired.bypass_actors).len() => {
+            changes.push(format!(
+                "bypass_actors {count} hidden actor(s) -> {}",
+                set(&desired.bypass_actors)
+            ));
+        }
+        BypassRead::Listed if !same_set(&current.bypass_actors, &desired.bypass_actors) => {
+            changes.push(format!(
+                "bypass_actors {} -> {}",
+                set(&current.bypass_actors),
+                set(&desired.bypass_actors)
+            ));
+        }
+        _ => {}
     }
 
     let (now, want) = (&current.rules, &desired.rules);
@@ -762,6 +808,7 @@ mod tests {
     /// GitHub's view: every parameter present, plus some the config does not declare.
     fn live(spec: RepoRulesetSpec) -> RepoRuleset {
         RepoRuleset {
+            bypass_read: BypassRead::Listed,
             id: 7,
             spec,
             unmodeled_rules: Vec::new(),
@@ -1148,5 +1195,35 @@ mod tests {
         let mut branch = main_spec();
         branch.rules.creation = true;
         assert!(rulesets(vec![branch]).validate(None).is_ok());
+    }
+
+    #[test]
+    fn hidden_bypass_actors_are_never_read_as_none() {
+        let plan = |read: BypassRead, declared: usize| {
+            let mut desired = main_spec();
+            desired.bypass_actors = (0..declared)
+                .map(|id| BypassActor {
+                    actor_type: "Team".into(),
+                    actor_id: Some(id as u64),
+                    bypass_mode: "always".into(),
+                })
+                .collect();
+            let mut current = live(desired.clone());
+            current.spec.bypass_actors = Vec::new();
+            current.bypass_read = read;
+            RepoRuleset::diff(&[current], &rulesets(vec![desired]))
+        };
+
+        assert_eq!(plan(BypassRead::Counted(0), 0).unwrap(), Vec::new());
+        for (count, declared) in [(1, 0), (0, 1), (2, 1)] {
+            let diffs = plan(BypassRead::Counted(count), declared).unwrap();
+            assert_eq!(diffs.len(), 1, "{count} hidden, {declared} declared");
+            let text = diffs[0].to_string();
+            assert!(text.contains("hidden actor"), "{text}");
+        }
+        for read in [BypassRead::Counted(1), BypassRead::Unread] {
+            let error = plan(read, 1).expect_err("identities cannot be compared");
+            assert!(matches!(error, RepoPlanError::HiddenBypassActors { .. }));
+        }
     }
 }
