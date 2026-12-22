@@ -138,11 +138,6 @@ backlog_milestone = "Backlog"
 [release.version]
 source = "builtin:cargo"
 
-# The version bump issue `just release-issue` files, from the body in .github/release-issue.md (#239).
-[release.issue]
-labels = ["type:chore", "area:tooling"]
-body_file = ".github/release-issue.md"
-
 [release.bump]
 verify = ["just check", "just issues-check"]
 
