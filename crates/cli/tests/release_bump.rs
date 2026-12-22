@@ -68,6 +68,10 @@ case "$1 $2" in
     echo "https://github.com/o/n/pull/7" ;;
   "stack --help") exit "${GH_STACK_EXIT:-0}" ;;
   "pr view") echo "https://github.com/o/n/pull/8" ;;
+  "api graphql")
+    if [ -n "$GH_GRAPHQL_FAIL" ]; then echo "graphql refused" >&2; exit 1; fi
+    if [ -n "$GH_MILESTONES" ]; then printf '%s' "$GH_MILESTONES"
+    else printf '%s' '{"data":{"repository":{"milestones":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}'; fi ;;
 esac
 "#;
 
@@ -165,6 +169,7 @@ impl Case {
             .env_remove("GIT_WORK_TREE")
             .env("PATH", search)
             .env("GH_LOG", self.root.join("gh.log"))
+            .env("GITHUB_REPOSITORY", "o/n")
             .env("GITHUB_ACTIONS", "true")
             .env("GITHUB_OUTPUT", &output_file)
             .envs(env.iter().copied());
@@ -562,6 +567,7 @@ fn bump_in(case: &Case, dir: &Path, words: &[&str]) -> Run {
         .env_remove("GIT_WORK_TREE")
         .env("PATH", search)
         .env("GH_LOG", case.root.join("gh.log"))
+        .env("GITHUB_REPOSITORY", "o/n")
         .env("GITHUB_ACTIONS", "true")
         .env("GITHUB_OUTPUT", &output_file)
         .output()
@@ -1216,4 +1222,157 @@ fn a_bump_passes_when_unreleased_holds_the_section_or_the_rule_has_ended() {
     let case = Case::new("required-ended", &release, "0.3.0", CHANGELOG);
     let run = case.run(&["major", "--issue", "9", "--dry-run"]);
     assert_eq!(run.code, 0, "{run:?}");
+}
+
+const MILESTONES: &str = "\n[github.milestones]\nitems = [\n    { title = \"v0.3.0\", description = \"three\", state = \"closed\" }, # shipped\n    { title = \"v0.4.0\", description = \"four\" },\n]\n";
+
+/// A live milestone reply: `title` with one open issue and one open pull request.
+fn open_milestone(title: &str) -> String {
+    format!(
+        "{{\"data\":{{\"repository\":{{\"milestones\":{{\"pageInfo\":{{\"hasNextPage\":false,\"endCursor\":null}},\"nodes\":[{{\"number\":3,\"title\":\"{title}\",\"description\":\"\",\"state\":\"OPEN\",\"issues\":{{\"totalCount\":1,\"nodes\":[{{\"number\":12,\"title\":\"Fix it\"}}]}},\"pullRequests\":{{\"totalCount\":1,\"nodes\":[{{\"number\":13,\"title\":\"Fixes it\"}}]}}}}]}}}}}}}}"
+    )
+}
+
+fn milestone_case(name: &str, milestones: &str) -> Case {
+    Case::new(name, &format!("{RELEASE}{milestones}"), "0.3.0", CHANGELOG)
+}
+
+#[test]
+fn a_final_bump_closes_the_milestone_in_the_bump_commit() {
+    let case = milestone_case("close", MILESTONES);
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(run.stderr.contains("closing milestone v0.4.0"), "{run:?}");
+    assert!(
+        case.read("tools.toml")
+            .contains("{ title = \"v0.4.0\", description = \"four\", state = \"closed\" },"),
+        "{}",
+        case.read("tools.toml")
+    );
+    assert!(case.read("tools.toml").contains("state = \"closed\" }"));
+    assert!(case.read("tools.toml").contains("# shipped"));
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json\ntools.toml");
+    assert_eq!(case.status(), "");
+}
+
+#[test]
+fn a_bump_is_refused_while_the_milestone_has_open_items() {
+    let case = milestone_case("open", MILESTONES);
+    let before = case.head();
+    let reply = open_milestone("v0.4.0");
+    let run = case.run_with(
+        &["minor", "--issue", "90"],
+        &[("GH_MILESTONES", reply.as_str())],
+    );
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("milestone v0.4.0 still has open items")
+            && run.stderr.contains("#12 Fix it")
+            && run.stderr.contains("#13 Fixes it"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.head(), before);
+    assert_eq!(case.status(), "");
+    assert!(!case.origin_has_branch("chore/90"));
+    let dry = case.run_with(
+        &["minor", "--issue", "90", "--dry-run"],
+        &[("GH_MILESTONES", reply.as_str())],
+    );
+    assert_eq!(dry.code, 2, "a dry run refuses the same: {dry:?}");
+}
+
+#[test]
+fn a_dry_run_names_the_milestone_it_would_close() {
+    let case = milestone_case("dry", MILESTONES);
+    let run = case.run(&["minor", "--issue", "90", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(run.stderr.contains("Milestone: "), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("closing milestone v0.4.0"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.read("tools.toml").matches("closed").count(), 1);
+}
+
+#[test]
+fn a_release_candidate_changes_no_milestone_and_only_warns() {
+    let case = milestone_case("rc-milestone", MILESTONES);
+    let reply = open_milestone("v0.4.0");
+    let run = case.run_with(
+        &["minor", "--rc", "--issue", "90", "--date", "2026-12-05"],
+        &[("GH_MILESTONES", reply.as_str())],
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr.contains("still has open items"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stderr.contains("#12 Fix it"), "{}", run.stderr);
+    assert_eq!(case.read("tools.toml").matches("closed").count(), 1);
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json");
+}
+
+#[test]
+fn a_missing_entry_is_an_error_but_a_missing_table_is_a_notice() {
+    let case = milestone_case(
+        "no-entry",
+        "\n[github.milestones]\nitems = [\n    { title = \"v0.3.0\", state = \"closed\" },\n]\n",
+    );
+    let run = case.run(&["minor", "--issue", "90"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("no item titled 'v0.4.0'"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.status(), "");
+
+    let case = Case::new("no-table", RELEASE, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr.contains("no milestone is closed"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_failing_milestone_lookup_refuses_the_bump() {
+    let case = milestone_case("lookup", MILESTONES);
+    let run = case.run_with(&["minor", "--issue", "90"], &[("GH_GRAPHQL_FAIL", "1")]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("cannot check the milestone v0.4.0"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.status(), "");
+}
+
+#[test]
+fn an_already_closed_entry_is_left_as_it_is() {
+    let case = milestone_case(
+        "closed",
+        "\n[github.milestones]\nitems = [\n    { title = \"v0.4.0\", state = \"closed\" },\n]\n",
+    );
+    let run = case.run(&["minor", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(run.stderr.contains("already closed"), "{}", run.stderr);
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json");
 }

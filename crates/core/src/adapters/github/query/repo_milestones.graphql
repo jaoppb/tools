@@ -1,4 +1,5 @@
-# One page of the repository's milestones, open and closed.
+# One page of the repository's milestones, open and closed, with the first open issues and
+# pull requests of each (the release bump refuses to close a milestone that still has any).
 query($cursor: String) {
   repository(owner: "@OWNER@", name: "@REPOSITORY@") {
     milestones(first: 100, states: [OPEN, CLOSED], after: $cursor) {
@@ -11,6 +12,20 @@ query($cursor: String) {
         title
         description
         state
+        issues(states: OPEN, first: 20) {
+          totalCount
+          nodes {
+            number
+            title
+          }
+        }
+        pullRequests(states: OPEN, first: 20) {
+          totalCount
+          nodes {
+            number
+            title
+          }
+        }
       }
     }
   }
