@@ -13,6 +13,10 @@ pub struct OpenItem {
     pub number: u64,
     /// Its title.
     pub title: String,
+    /// Its body; empty for a pull request, whose body is not read.
+    pub body: String,
+    /// Whether it is a pull request.
+    pub pull_request: bool,
 }
 
 /// What a milestone still has open.
@@ -71,6 +75,8 @@ struct Listed {
 struct Entry {
     number: u64,
     title: String,
+    #[serde(default)]
+    body: Option<String>,
 }
 
 /// Reads one page of milestones with their open issues and pull requests.
@@ -92,10 +98,18 @@ pub fn parse_open_items(json: &str) -> Result<OpenItemsPage, GhError> {
                 .issues
                 .nodes
                 .into_iter()
-                .chain(node.pull_requests.nodes)
-                .map(|entry| OpenItem {
+                .map(|entry| (entry, false))
+                .chain(
+                    node.pull_requests
+                        .nodes
+                        .into_iter()
+                        .map(|entry| (entry, true)),
+                )
+                .map(|(entry, pull_request)| OpenItem {
                     number: entry.number,
                     title: entry.title,
+                    body: entry.body.unwrap_or_default(),
+                    pull_request,
                 })
                 .collect();
             let more = total.saturating_sub(items.len() as u64);
@@ -121,7 +135,7 @@ mod tests {
             "pageInfo":{"hasNextPage":false,"endCursor":null},
             "nodes":[
               {"number":1,"title":"v1.0.0","description":"","state":"OPEN",
-               "issues":{"totalCount":22,"nodes":[{"number":5,"title":"a"}]},
+               "issues":{"totalCount":22,"nodes":[{"number":5,"title":"a","body":"text"}]},
                "pullRequests":{"totalCount":1,"nodes":[{"number":9,"title":"b"}]}},
               {"number":2,"title":"v2","description":null,"state":"CLOSED",
                "issues":{"totalCount":0,"nodes":[]},
@@ -138,11 +152,15 @@ mod tests {
             vec![
                 OpenItem {
                     number: 5,
-                    title: "a".into()
+                    title: "a".into(),
+                    body: "text".into(),
+                    pull_request: false,
                 },
                 OpenItem {
                     number: 9,
-                    title: "b".into()
+                    title: "b".into(),
+                    body: String::new(),
+                    pull_request: true,
                 }
             ]
         );

@@ -3,7 +3,8 @@
 use std::fmt;
 
 use crate::domain::repo::{
-    LabelDiff, MilestoneDiff, RepoPlan, RepoSpec, RepoState, RulesetDiff, SettingDiff,
+    LabelDiff, MilestoneDiff, MilestoneItems, PendingClose, RepoPlan, RepoSpec, RepoState,
+    RulesetDiff, SettingDiff,
 };
 
 /// Port for querying and modifying repository configuration on GitHub.
@@ -35,6 +36,13 @@ pub trait RepoPort {
     ///
     /// Returns [`RepoSyncError::Read`] if the lookup fails.
     fn label_usage(&self, name: &str) -> Result<usize, RepoSyncError>;
+
+    /// Reads what the milestone titled `title` still has open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RepoSyncError::Read`] if the lookup fails or no milestone has that title.
+    fn milestone_items(&self, title: &str) -> Result<MilestoneItems, RepoSyncError>;
 
     /// Applies a repository milestone difference (create, update, or delete).
     ///
@@ -83,6 +91,7 @@ pub struct RepoSyncOutcome {
     mode: RepoSyncMode,
     blocked: Vec<BlockedDeletion>,
     skipped: Vec<String>,
+    pending_close: Option<String>,
 }
 
 /// A deletion held back because issues or pull requests (open or closed) still carry the item.
@@ -103,6 +112,7 @@ impl RepoSyncOutcome {
             mode,
             blocked: Vec::new(),
             skipped: Vec::new(),
+            pending_close: None,
         }
     }
 
@@ -118,6 +128,12 @@ impl RepoSyncOutcome {
     pub fn with_skipped(mut self, skipped: Vec<String>) -> Self {
         self.skipped = skipped;
         self
+    }
+
+    /// The release milestone `check` accepted as waiting for `sync` to close it.
+    #[must_use]
+    pub fn pending_close(&self) -> Option<&str> {
+        self.pending_close.as_deref()
     }
 
     /// Deletions held back because issues or pull requests (open or closed) still carry the item.
@@ -147,6 +163,12 @@ impl RepoSyncOutcome {
 
 impl fmt::Display for RepoSyncOutcome {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(title) = &self.pending_close {
+            writeln!(
+                formatter,
+                "milestone '{title}': pending close, declared closed and still open on GitHub; run `tools repo milestones sync` after tagging"
+            )?;
+        }
         if !self.plan.has_diffs() {
             return writeln!(formatter, "repository configuration is in sync");
         }
@@ -210,6 +232,7 @@ pub struct RepoSync<P> {
     port: P,
     desired: RepoSpec,
     no_delete: bool,
+    pending_close: Option<PendingClose>,
 }
 
 impl<P: RepoPort> RepoSync<P> {
@@ -220,6 +243,7 @@ impl<P: RepoPort> RepoSync<P> {
             port,
             desired,
             no_delete: false,
+            pending_close: None,
         }
     }
 
@@ -231,6 +255,14 @@ impl<P: RepoPort> RepoSync<P> {
         self
     }
 
+    /// Lets [`RepoSyncMode::Check`] accept `pending_close` while nothing but the release's
+    /// bump issue is open in that milestone.
+    #[must_use]
+    pub fn with_pending_close(mut self, pending_close: Option<PendingClose>) -> Self {
+        self.pending_close = pending_close;
+        self
+    }
+
     /// Runs repository sync under `mode`.
     ///
     /// # Errors
@@ -239,11 +271,17 @@ impl<P: RepoPort> RepoSync<P> {
     /// or if an undeclared item whose policy is `error` remains (after applying, in [`RepoSyncMode::Apply`]).
     pub fn run(&self, mode: RepoSyncMode) -> Result<RepoSyncOutcome, RepoSyncError> {
         let current_state = self.port.get_state(&self.desired)?;
-        let plan = current_state
+        let mut plan = current_state
             .plan(&self.desired)
             .map_err(|err| RepoSyncError::Read(err.to_string()))?;
+        let accepted = if mode == RepoSyncMode::Check {
+            self.accept_pending_close(&mut plan)?
+        } else {
+            None
+        };
 
         let mut outcome = RepoSyncOutcome::new(plan, mode);
+        outcome.pending_close = accepted;
         if !outcome.plan().has_diffs() {
             return Ok(outcome);
         }
@@ -275,6 +313,24 @@ impl<P: RepoPort> RepoSync<P> {
                 }
             }
         }
+    }
+
+    /// Takes the pending close out of `plan` when what is open in the milestone allows it,
+    /// returning its title. The milestone is only queried when `plan` holds that difference.
+    fn accept_pending_close(&self, plan: &mut RepoPlan) -> Result<Option<String>, RepoSyncError> {
+        let Some(pending) = &self.pending_close else {
+            return Ok(None);
+        };
+        if !plan
+            .milestone_diffs()
+            .iter()
+            .any(|diff| pending.matches(diff))
+            || !pending.allows(&self.port.milestone_items(&pending.milestone)?)
+        {
+            return Ok(None);
+        }
+        plan.take_milestone_diff(|diff| pending.matches(diff));
+        Ok(Some(pending.milestone.clone()))
     }
 
     /// The label deletions issues or pull requests (open or closed) still depend on. One lookup per label
@@ -377,6 +433,8 @@ mod tests {
         applied_rulesets: Mutex<Vec<RulesetDiff>>,
         usage: std::collections::BTreeMap<String, usize>,
         fail_usage: bool,
+        items: Option<MilestoneItems>,
+        items_queried: Mutex<Vec<String>>,
     }
 
     impl MockRepoPort {
@@ -389,6 +447,8 @@ mod tests {
                 applied_rulesets: Mutex::new(Vec::new()),
                 usage: std::collections::BTreeMap::new(),
                 fail_usage: false,
+                items: None,
+                items_queried: Mutex::new(Vec::new()),
             }
         }
 
@@ -421,6 +481,13 @@ mod tests {
                 return Err(RepoSyncError::Read("search failed".into()));
             }
             Ok(self.usage.get(name).copied().unwrap_or(0))
+        }
+
+        fn milestone_items(&self, title: &str) -> Result<MilestoneItems, RepoSyncError> {
+            self.items_queried.lock().unwrap().push(title.to_owned());
+            self.items
+                .clone()
+                .ok_or_else(|| RepoSyncError::Read("no items".into()))
         }
 
         fn apply_milestone(&self, diff: &MilestoneDiff) -> Result<(), RepoSyncError> {
@@ -883,5 +950,57 @@ mod tests {
         assert!(
             matches!(&applied[0], RulesetDiff::Update { desired, .. } if desired.name == "main")
         );
+    }
+
+    fn pending_setup() -> (MockRepoPort, RepoSpec, PendingClose) {
+        use crate::domain::repo::{
+            MilestoneState, RepoMilestone, RepoMilestoneSpec, RepoMilestonesSpec,
+        };
+        let state = RepoState {
+            milestones: Some(vec![RepoMilestone {
+                number: 1,
+                title: "v1.0.0".into(),
+                description: String::new(),
+                state: MilestoneState::Open,
+            }]),
+            ..RepoState::default()
+        };
+        let spec = RepoSpec {
+            milestones: Some(RepoMilestonesSpec {
+                items: vec![RepoMilestoneSpec {
+                    title: "v1.0.0".into(),
+                    description: String::new(),
+                    state: MilestoneState::Closed,
+                }],
+                ..RepoMilestonesSpec::default()
+            }),
+            ..RepoSpec::default()
+        };
+        let pending = PendingClose {
+            milestone: "v1.0.0".into(),
+            version: crate::domain::release::Version::new("1.0.0"),
+            issue_title: "bump".into(),
+        };
+        (MockRepoPort::new(state), spec, pending)
+    }
+
+    #[test]
+    fn a_pending_close_whose_open_items_cannot_be_read_fails_the_check() {
+        let (port, spec, pending) = pending_setup();
+        let sync = RepoSync::new(port, spec).with_pending_close(Some(pending));
+        assert!(matches!(
+            sync.run(RepoSyncMode::Check),
+            Err(RepoSyncError::Read(_))
+        ));
+    }
+
+    #[test]
+    fn sync_closes_the_milestone_without_reading_its_open_items() {
+        let (port, spec, pending) = pending_setup();
+        let sync = RepoSync::new(port, spec).with_pending_close(Some(pending));
+        let outcome = sync.run(RepoSyncMode::Apply).unwrap();
+        assert_eq!(outcome.pending_close(), None);
+        assert_eq!(sync.port.applied_milestones.lock().unwrap().len(), 1);
+        assert!(sync.port.items_queried.lock().unwrap().is_empty());
     }
 }

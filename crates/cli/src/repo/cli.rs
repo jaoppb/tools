@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use tools_core::adapters::github::Target;
 use tools_core::application::RepoSyncMode;
 use tools_core::config::{Config, ConfigError, load_or_find};
-use tools_core::domain::repo::{Repo, RepoPlanError, RepoSpec};
+use tools_core::domain::repo::{PendingClose, Repo, RepoPlanError, RepoSpec};
 
 use super::consistency::LocalFiles;
+use super::pending_close;
 use crate::cli::{CONFIG, OWNER, UsageError, config_root, repos_of};
 
 /// The verb that audits drift without writing.
@@ -143,6 +144,9 @@ pub enum RepoResolveError {
         /// The tools.toml section (e.g. `[github.labels]`).
         section: &'static str,
     },
+    /// The release version that says which milestone close is pending cannot be read.
+    #[error("cannot tell which milestone close is pending: {0}")]
+    PendingClose(String),
     /// Organization override provided without target repositories.
     #[error(
         "organization override provided via --org/--owner, but no target repositories specified (pass --repo or define repositories in tools.toml)"
@@ -171,6 +175,9 @@ pub struct ResolvedRepo {
     /// What the offline step compares with the local files; `None` when this run skips the step,
     /// as `tools repo check --help` states.
     pub local_files: Option<LocalFiles>,
+    /// The release milestone `check` accepts as closed in `tools.toml` and still open on
+    /// GitHub; only a `check` of the configured repository alone has one.
+    pub pending_close: Option<PendingClose>,
 }
 
 /// When the offline step runs, as `tools repo check --help` states it.
@@ -290,11 +297,16 @@ impl Arguments {
     /// covers labels (no entity, or `labels`). The files belong to the checkout holding
     /// `tools.toml`, which is that repository and no other.
     fn checks_local_files(&self, cfg: &Config) -> bool {
+        self.checks_the_checkout(cfg) && self.entity.is_none_or(|entity| entity == Entity::Labels)
+    }
+
+    /// Whether this is a `check` of the configured repository alone, the one the files next to
+    /// `tools.toml` belong to.
+    fn checks_the_checkout(&self, cfg: &Config) -> bool {
         self.mode == RepoSyncMode::Check
             && self.owner.is_none()
             && self.repos.is_empty()
             && cfg.repositories().is_empty()
-            && self.entity.is_none_or(|entity| entity == Entity::Labels)
     }
 
     /// The directory holding `tools.toml` (see [`config_root`]), where the templates and docs live.
@@ -369,10 +381,18 @@ impl Arguments {
             }),
             _ => None,
         };
+        let pending_close = match repos.as_slice() {
+            [(_, spec)] if self.checks_the_checkout(&cfg) => {
+                pending_close::resolve(&cfg, spec, &self.root())
+                    .map_err(RepoResolveError::PendingClose)?
+            }
+            _ => None,
+        };
         Ok(ResolvedRepo {
             target,
             repos,
             local_files,
+            pending_close,
         })
     }
 
