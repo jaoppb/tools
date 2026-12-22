@@ -58,7 +58,7 @@ jobs:
           mode: push
           before: ${{ github.event.before }}
           after: ${{ github.sha }}
-          version: v0.7.0
+          version: v0.7.1
 
       - name: Tag or verify the requested release
         id: dispatch
@@ -68,7 +68,7 @@ jobs:
           mode: dispatch
           tag: ${{ inputs.tag }}
           ref: ${{ inputs.ref }}
-          version: v0.7.0
+          version: v0.7.1
 
   release:
     name: Release
