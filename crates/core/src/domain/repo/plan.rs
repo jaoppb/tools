@@ -159,6 +159,15 @@ impl RepoPlan {
         self
     }
 
+    /// Removes and returns the first milestone difference `found` accepts.
+    pub fn take_milestone_diff(
+        &mut self,
+        found: impl Fn(&MilestoneDiff) -> bool,
+    ) -> Option<MilestoneDiff> {
+        let index = self.milestone_diffs.iter().position(found)?;
+        Some(self.milestone_diffs.remove(index))
+    }
+
     /// Whether any differences were detected across any entity.
     #[must_use]
     pub fn has_diffs(&self) -> bool {

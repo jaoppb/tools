@@ -3,6 +3,7 @@
 mod coord;
 mod label;
 mod milestone;
+mod pending_close;
 mod plan;
 mod reconcile;
 mod ruleset;
@@ -19,6 +20,7 @@ pub use self::milestone::{
     MilestoneDiff, MilestoneState, RepoMilestone, RepoMilestoneSpec, RepoMilestonesOverlay,
     RepoMilestonesSpec,
 };
+pub use self::pending_close::{MilestoneItem, MilestoneItems, PendingClose};
 pub use self::plan::{DeleteReason, RepoPlan, RepoPlanError, RepoSpec, RepoState};
 pub use self::ruleset::{
     BypassActor, Enforcement, GITHUB_ACTIONS_APP_ID, MergeMethod, PullRequestRule, RepoRuleset,

@@ -2,7 +2,7 @@
 
 Release `{tag}` from `{base}` (currently `{previous}`). Follow [Releasing](../blob/main/CONTRIBUTING.md#releasing): from this issue's worktree, run `just release-bump {version} --issue <this issue>` (add `--base {base}` on a maintenance branch), with `docs/migrations/{tag}.md` completed on the bump branch.
 
-After the release is published, merge the stacked workflow pins pull request and run `just repo-milestones-sync` from `main`.
+After the release is published, run `just repo-milestones-sync` from `main`, then merge the stacked workflow pins pull request (base `main`) last: it closes this issue.
 
 ### Dependencies
 

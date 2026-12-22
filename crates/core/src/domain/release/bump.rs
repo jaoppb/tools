@@ -336,13 +336,28 @@ pub struct Values {
     pub tag: String,
     /// `{issue}`: the bump issue, when given.
     pub issue: Option<u64>,
+    /// Whether a workflow pins pull request follows the bump.
+    pub pins_follow: bool,
 }
 
 impl Values {
-    /// `{closes}`: `Refs` for a release candidate, which must not close the bump issue it
-    /// shares with the final release, and `Closes` for any other version.
+    /// `{closes}`: the keyword of the bump's own commit and pull request. It is
+    /// [`Values::release_keyword`], except that with a pins pull request to follow it is `Refs`:
+    /// that one is merged last, so it closes the issue.
     #[must_use]
     pub fn closes(&self) -> &'static str {
+        if self.pins_follow {
+            "Refs"
+        } else {
+            self.release_keyword()
+        }
+    }
+
+    /// The keyword of the last pull request of the release: `Refs` for a release candidate,
+    /// which must not close the bump issue it shares with the final release, and `Closes` for
+    /// any other version.
+    #[must_use]
+    pub fn release_keyword(&self) -> &'static str {
         if self
             .version
             .release()
@@ -734,6 +749,7 @@ mod tests {
             previous: Version::new("1.0.0"),
             tag: "v1.1.0".into(),
             issue: Some(9),
+            pins_follow: false,
         };
         assert_eq!(
             template.render(&values),
@@ -778,6 +794,7 @@ mod tests {
             previous: Version::new("0.3.0"),
             tag: "v0.4.0".into(),
             issue: Some(90),
+            pins_follow: false,
         };
         assert_eq!(bump.branch().render(&values), "chore/90");
         assert_eq!(

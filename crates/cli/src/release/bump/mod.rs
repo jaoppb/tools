@@ -17,7 +17,8 @@
 //! With `[[release.bump.pins]]` declared, a second branch stacked on the bump branch (`gh stack`)
 //! moves the release workflow version pins to the new release tag and opens its own pull request
 //! (output `pins-pr`); merge it once the new tag is released. The bump pull request never touches
-//! the workflows.
+//! the workflows. The pins pull request is the release's last step, so it carries the closing
+//! keyword (`Closes #<issue>` for a final release) and the bump's `{closes}` renders `Refs`.
 //!
 //! A final release also closes its milestone: it sets `state = "closed"` on the `<tag prefix>X.Y.Z`
 //! item of `[github.milestones]` in the config file, in the same commit, after checking that the
@@ -197,6 +198,7 @@ impl<'a> Plan<'a> {
             version,
             previous: current,
             issue,
+            pins_follow: !bump.pins().is_empty(),
         };
         let base = arguments.base().unwrap_or(bump.base()).to_owned();
         let mut branch = bump.branch().render(&values);
@@ -733,9 +735,9 @@ impl Plan<'_> {
         let title = format!("chore: pin release workflows to {tag}{issue}");
         let body = format!(
             "Moves the release workflow version pins to {tag}. Stacked on the bump PR {bump_url}: merge it once {tag} is released, because the workflows install that binary.{}",
-            self.values
-                .issue
-                .map_or_else(String::new, |n| format!("\n\nRefs #{n}"))
+            self.values.issue.map_or_else(String::new, |n| {
+                format!("\n\n{} #{n}", self.values.release_keyword())
+            })
         );
         say(reporter.notice(&format!(
             "Pinning the release workflows to {tag} on {branch}"

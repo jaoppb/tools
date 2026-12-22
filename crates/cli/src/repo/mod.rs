@@ -4,11 +4,12 @@
 //! `check` exits with 0 when everything is in sync, with 1 on drift (an undeclared label,
 //! milestone or ruleset counts when its `unmanaged` policy is `error`) and with 2 on configuration
 //! or runtime errors; `sync` reconciles GitHub to `tools.toml` and exits with 1 while such an item
-//! remains. A label that issues or pull requests (open or closed) still carry is never deleted by `sync`
+//! remains. `check` accepts the pending close of the release's milestone (see [`pending_close`]). A label that issues or pull requests (open or closed) still carry is never deleted by `sync`
 //! (it exits 1 naming it); `sync --no-delete` skips every deletion.
 
 pub mod cli;
 pub mod consistency;
+mod pending_close;
 
 use tools_core::adapters::github::{GhRepo, Target};
 use tools_core::application::{RepoSync, RepoSyncError};
@@ -37,7 +38,8 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
     for (repo, spec) in &resolved.repos {
         let single_target = Target::single(repo.owner(), repo.name(), resolved.target.project());
         let repo_sync = RepoSync::new(GhRepo::new(single_target), spec.clone())
-            .with_no_delete(arguments.no_delete());
+            .with_no_delete(arguments.no_delete())
+            .with_pending_close(resolved.pending_close.clone());
         match repo_sync.run(arguments.mode()) {
             Ok(outcome) => {
                 let text = outcome.to_string();

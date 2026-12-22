@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Fixed
+
+- `tools repo check` (and `repo milestones check`) no longer fails on a final bump pull request: the `<tag prefix>X.Y.Z` milestone of the checkout's version, declared closed and still open on GitHub, passes with a notice while nothing but the release's bump issue is open in it; with `[[release.bump.pins]]`, the pins pull request now carries `Closes #<issue>` and the bump says `Refs`, so the issue no longer closes before the release's last step (#284, #287)
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

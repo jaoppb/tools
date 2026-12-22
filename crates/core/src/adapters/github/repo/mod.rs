@@ -11,8 +11,9 @@ use crate::adapters::github::runner::GhRunner;
 use crate::adapters::github::target::Target;
 use crate::application::repo::{RepoPort, RepoSyncError};
 use crate::domain::repo::{
-    LabelDiff, MilestoneDiff, RepoLabel, RepoMilestone, RepoMilestoneSpec, RepoRuleset,
-    RepoRulesetSpec, RepoSettings, RepoSpec, RepoState, RulesetDiff, SettingDiff,
+    LabelDiff, MilestoneDiff, MilestoneItem, MilestoneItems, RepoLabel, RepoMilestone,
+    RepoMilestoneSpec, RepoRuleset, RepoRulesetSpec, RepoSettings, RepoSpec, RepoState,
+    RulesetDiff, SettingDiff,
 };
 use serde::Serialize;
 
@@ -189,6 +190,29 @@ impl RepoPort for GhRepo {
             LabelDiff::Delete { name, .. } => self.delete_label(name),
             LabelDiff::Unmanaged { .. } => Ok(()),
         }
+    }
+
+    fn milestone_items(&self, title: &str) -> Result<MilestoneItems, RepoSyncError> {
+        let found = self.open_items(title).map_err(|err| {
+            RepoSyncError::Read(format!(
+                "failed to read what is open in milestone '{title}': {err}"
+            ))
+        })?;
+        let milestone = found.ok_or_else(|| {
+            RepoSyncError::Read(format!("milestone '{title}' is not on GitHub any more"))
+        })?;
+        Ok(MilestoneItems {
+            items: milestone
+                .items
+                .into_iter()
+                .map(|item| MilestoneItem {
+                    title: item.title,
+                    body: item.body,
+                    pull_request: item.pull_request,
+                })
+                .collect(),
+            more: milestone.more,
+        })
     }
 
     fn apply_milestone(&self, diff: &MilestoneDiff) -> Result<(), RepoSyncError> {

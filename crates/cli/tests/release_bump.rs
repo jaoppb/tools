@@ -1137,6 +1137,28 @@ fn the_workflow_pins_move_on_a_second_pull_request_stacked_on_the_bump() {
 }
 
 #[test]
+fn the_pins_pull_request_not_the_bump_closes_the_issue() {
+    // The last step of a release is merging the pins, so only that one may close the issue.
+    for (name, words, on_pins) in [
+        ("closes-final", &["minor"][..], "Closes #90"),
+        ("closes-rc", &["minor", "--rc"], "Refs #90"),
+    ] {
+        let case = pins_case(name, WORKFLOW);
+        let mut words = words.to_vec();
+        words.extend(["--issue", "90", "--date", "2026-12-05"]);
+        let run = case.run(&words);
+        assert_eq!(run.code, 0, "{run:?}");
+        let message = |branch| capture(&case.work(), &["log", "-1", "--format=%B", branch]);
+        let bump = message("chore/90");
+        assert!(bump.ends_with("\n\nRefs #90"), "{bump}");
+        let pins = message("chore/90-pins");
+        assert!(pins.ends_with(&format!("\n\n{on_pins}")), "{pins}");
+        let log = case.gh_log();
+        assert!(log.contains(&format!("\n\n{on_pins}\n--end--")), "{log}");
+    }
+}
+
+#[test]
 fn declared_pins_need_gh_stack_and_a_workflow_with_a_site() {
     let case = pins_case("nostack", WORKFLOW);
     let start = case.head();
