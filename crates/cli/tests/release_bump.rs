@@ -1376,3 +1376,86 @@ fn an_already_closed_entry_is_left_as_it_is() {
     );
     assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json");
 }
+
+/// A live milestone reply whose open issues are `numbers`, no pull request.
+fn milestone_with_issues(title: &str, numbers: &[u64]) -> String {
+    let nodes: Vec<String> = numbers
+        .iter()
+        .map(|number| format!("{{\"number\":{number},\"title\":\"Issue {number}\"}}"))
+        .collect();
+    format!(
+        "{{\"data\":{{\"repository\":{{\"milestones\":{{\"pageInfo\":{{\"hasNextPage\":false,\"endCursor\":null}},\"nodes\":[{{\"number\":3,\"title\":\"{title}\",\"description\":\"\",\"state\":\"OPEN\",\"issues\":{{\"totalCount\":{},\"nodes\":[{}]}},\"pullRequests\":{{\"totalCount\":0,\"nodes\":[]}}}}]}}}}}}}}",
+        numbers.len(),
+        nodes.join(",")
+    )
+}
+
+#[test]
+fn the_bumps_own_issue_does_not_count_as_an_open_item_of_the_milestone() {
+    let case = milestone_case("own-issue", MILESTONES);
+    let alone = milestone_with_issues("v0.4.0", &[90]);
+    let run = case.run_with(
+        &["minor", "--issue", "90", "--date", "2026-12-05"],
+        &[("GH_MILESTONES", alone.as_str())],
+    );
+    assert_eq!(run.code, 0, "the only open item is the bump issue: {run:?}");
+
+    let case = milestone_case("own-and-other", MILESTONES);
+    let before = case.head();
+    let both = milestone_with_issues("v0.4.0", &[90, 12]);
+    let run = case.run_with(
+        &["minor", "--issue", "90"],
+        &[("GH_MILESTONES", both.as_str())],
+    );
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(
+        run.stderr.contains("#12 Issue 12") && !run.stderr.contains("#90 Issue 90"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(case.head(), before);
+}
+
+#[test]
+fn a_candidate_does_not_warn_about_its_own_issue() {
+    let case = milestone_case("own-rc", MILESTONES);
+    let alone = milestone_with_issues("v0.4.0", &[90]);
+    let run = case.run_with(
+        &["minor", "--rc", "--issue", "90", "--date", "2026-12-05"],
+        &[("GH_MILESTONES", alone.as_str())],
+    );
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        !run.stderr.contains("still has open items"),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_candidates_default_body_refers_to_the_shared_issue_and_a_final_closes_it() {
+    let case = Case::new("refs", RELEASE, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--rc", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let message = capture(&case.work(), &["log", "-1", "--format=%B"]);
+    assert!(message.ends_with("\n\nRefs #90"), "{message}");
+    assert!(case.gh_log().contains("\n\nRefs #90\n--end--"));
+
+    let case = Case::new("closes", RELEASE, "0.4.0-rc.1", CHANGELOG);
+    let run = case.run(&["final", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let message = capture(&case.work(), &["log", "-1", "--format=%B"]);
+    assert!(message.ends_with("\n\nCloses #90"), "{message}");
+}
+
+#[test]
+fn a_custom_body_can_adopt_the_closes_placeholder() {
+    let release =
+        format!("{RELEASE}\n[release.bump]\nbody = \"Bump {{version}}. {{closes}} #{{issue}}\"\n");
+    let case = Case::new("closes-custom", &release, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--rc", "--issue", "90", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        capture(&case.work(), &["log", "-1", "--format=%B"]).ends_with("Bump 0.4.0-rc.1. Refs #90"),
+    );
+}

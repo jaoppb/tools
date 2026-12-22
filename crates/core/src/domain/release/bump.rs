@@ -253,9 +253,12 @@ fn compare_pre(left: &str, right: &str) -> Ordering {
 }
 
 /// The placeholders a bump template may use.
-pub const PLACEHOLDERS: [&str; 4] = ["version", "previous", "tag", "issue"];
+pub const PLACEHOLDERS: [&str; 5] = ["version", "previous", "tag", "issue", "closes"];
 
-/// A text with `{version}`, `{previous}`, `{tag}` and `{issue}` placeholders.
+/// The placeholders a bump template may use, as the error lists them.
+pub const PLACEHOLDER_LIST: &str = "{version}, {previous}, {tag}, {issue} or {closes}";
+
+/// A text with `{version}`, `{previous}`, `{tag}`, `{issue}` and `{closes}` placeholders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template(String);
 
@@ -275,6 +278,7 @@ impl Template {
             return Err(ReleaseError::Placeholder {
                 setting: name,
                 placeholder: unknown.to_owned(),
+                allowed: PLACEHOLDER_LIST,
             });
         }
         Ok(Self(text))
@@ -300,7 +304,8 @@ impl Template {
             .0
             .replace("{version}", values.version.as_str())
             .replace("{previous}", values.previous.as_str())
-            .replace("{tag}", &values.tag);
+            .replace("{tag}", &values.tag)
+            .replace("{closes}", values.closes());
         if let Some(issue) = issue {
             text = text.replace("{issue}", &issue);
         }
@@ -331,6 +336,23 @@ pub struct Values {
     pub tag: String,
     /// `{issue}`: the bump issue, when given.
     pub issue: Option<u64>,
+}
+
+impl Values {
+    /// `{closes}`: `Refs` for a release candidate, which must not close the bump issue it
+    /// shares with the final release, and `Closes` for any other version.
+    #[must_use]
+    pub fn closes(&self) -> &'static str {
+        if self
+            .version
+            .release()
+            .is_some_and(|release| release.is_prerelease())
+        {
+            "Refs"
+        } else {
+            "Closes"
+        }
+    }
 }
 
 /// `[release.bump]`: where the bump pull request goes, its text, and what runs on its commit.
@@ -394,7 +416,7 @@ pub const DEFAULT_BRANCH: &str = "chore/{issue}";
 /// The default bump commit and pull request title.
 pub const DEFAULT_TITLE: &str = "chore: bump version to {version} (#{issue})";
 /// The default bump pull request body (also the bump commit's body).
-pub const DEFAULT_BODY: &str = "Bumps the version from {previous} to {version}. Merging this PR tags {tag} and publishes the release.\n\nCloses #{issue}";
+pub const DEFAULT_BODY: &str = "Bumps the version from {previous} to {version}. Merging this PR tags {tag} and publishes the release.\n\n{closes} #{issue}";
 
 impl Default for Bump {
     fn default() -> Self {
@@ -700,10 +722,10 @@ mod tests {
     }
 
     #[test]
-    fn templates_know_four_placeholders() {
+    fn templates_know_five_placeholders() {
         let template = Template::new(
             "bump.title",
-            "v{version} from {previous} as {tag} (#{issue})",
+            "v{version} from {previous} as {tag} (#{issue}) {closes}",
         )
         .unwrap();
         assert!(template.uses_issue());
@@ -713,12 +735,29 @@ mod tests {
             tag: "v1.1.0".into(),
             issue: Some(9),
         };
-        assert_eq!(template.render(&values), "v1.1.0 from 1.0.0 as v1.1.0 (#9)");
+        assert_eq!(
+            template.render(&values),
+            "v1.1.0 from 1.0.0 as v1.1.0 (#9) Closes"
+        );
+        let candidate = Values {
+            version: Version::new("1.1.0-rc.1"),
+            ..values.clone()
+        };
+        assert_eq!(
+            template.render(&candidate),
+            "v1.1.0-rc.1 from 1.0.0 as v1.1.0 (#9) Refs"
+        );
+        let other = Values {
+            version: Version::new("next"),
+            ..values.clone()
+        };
+        assert!(template.render(&other).ends_with("Closes"));
         assert_eq!(
             Template::new("bump.branch", "release/{verison}"),
             Err(ReleaseError::Placeholder {
                 setting: "bump.branch",
-                placeholder: "verison".into()
+                placeholder: "verison".into(),
+                allowed: PLACEHOLDER_LIST,
             })
         );
         assert!(Template::new("bump.body", "json {\"a\": 1} and {} stay").is_ok());

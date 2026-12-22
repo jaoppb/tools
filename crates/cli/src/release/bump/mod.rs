@@ -45,6 +45,7 @@ use tools_core::adapters::shell;
 use tools_core::domain::release::Release;
 use tools_core::domain::release::bump::{DEFAULT_BRANCH, ReleaseDate, Target, Values};
 use tools_core::domain::release::changelog::rotate;
+use tools_core::domain::release::issue::maintenance_line;
 
 use super::report::Reporter;
 use super::{REMOTE, load, pins, targets};
@@ -683,14 +684,6 @@ impl Plan<'_> {
     }
 }
 
-/// `X.Y` of a maintenance base `release/vX.Y`, `None` for any other branch.
-fn maintenance_line(base: &str) -> Option<&str> {
-    let line = base.strip_prefix("release/v")?;
-    let (major, minor) = line.split_once('.')?;
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    (digits(major) && digits(minor)).then_some(line)
-}
-
 /// A file the bump rewrites besides the version manifest.
 #[derive(Debug)]
 struct Edit {
@@ -723,22 +716,7 @@ fn quote(word: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{maintenance_line, quote};
-
-    #[test]
-    fn a_maintenance_base_names_its_line() {
-        assert_eq!(maintenance_line("release/v0.3"), Some("0.3"));
-        assert_eq!(maintenance_line("release/v10.12"), Some("10.12"));
-        for other in [
-            "main",
-            "release/0.3",
-            "release/v0",
-            "release/v0.x",
-            "release/v0.3.1",
-        ] {
-            assert_eq!(maintenance_line(other), None, "{other}");
-        }
-    }
+    use super::quote;
 
     #[test]
     fn quoting_leaves_plain_words_and_wraps_the_rest() {

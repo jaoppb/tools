@@ -1,6 +1,7 @@
 //! The release's milestone: a final release closes its entry in `[github.milestones]` of the
 //! config file in the bump commit, after checking that the live milestone has nothing open; a
-//! release candidate changes nothing and only warns about open items.
+//! release candidate changes nothing and only warns about open items. The bump's own `--issue`
+//! never counts as an open item.
 
 use std::path::Path;
 
@@ -51,7 +52,7 @@ impl Milestone {
             return Ok(Self::default());
         };
         let mut found = Self::default();
-        let live = live_items(root, &title);
+        let live = live_items(root, &title, values.issue);
         if !is_final {
             match live {
                 Ok(Some(items)) if !items.is_empty() => found.notes.push(reporter.warning(&format!(
@@ -106,9 +107,10 @@ impl Milestone {
     }
 }
 
-/// The open items of the live milestone `title` as `  #n title` lines, `None` when the
-/// repository has no such milestone.
-fn live_items(root: &Path, title: &str) -> Result<Option<Vec<String>>, String> {
+/// The open items of the live milestone `title` as `  #n title` lines, without the bump's own
+/// issue `own` (a bump issue filed into its release's milestone must not block that release),
+/// `None` when the repository has no such milestone.
+fn live_items(root: &Path, title: &str, own: Option<u64>) -> Result<Option<Vec<String>>, String> {
     let repository = repository_of_checkout(root)?;
     let (owner, name) = repository
         .split_once('/')
@@ -120,6 +122,7 @@ fn live_items(root: &Path, title: &str) -> Result<Option<Vec<String>>, String> {
         let mut lines: Vec<String> = milestone
             .items
             .iter()
+            .filter(|item| Some(item.number) != own)
             .map(|item| format!("  #{} {}", item.number, item.title))
             .collect();
         if milestone.more > 0 {

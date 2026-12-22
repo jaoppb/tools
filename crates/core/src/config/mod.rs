@@ -100,6 +100,26 @@ impl Config {
         )
     }
 
+    /// Refuses a `[release.issue]` label that a declared `[github.labels]` does not declare.
+    fn check_release_issue_labels(&self) -> Result<(), ReleaseError> {
+        let Some(declared) = self.github.labels.as_ref().map(|_| self.declared_labels()) else {
+            return Ok(());
+        };
+        let Some(issue) = self.release.as_ref().and_then(ReleaseConfig::issue) else {
+            return Ok(());
+        };
+        match issue
+            .labels()
+            .iter()
+            .find(|label| !declared.contains(*label))
+        {
+            Some(label) => Err(ReleaseError::Issue(format!(
+                "the label `{label}` is not declared in [github.labels]"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The names of `[github.labels].items`.
     fn declared_labels(&self) -> BTreeSet<String> {
         self.github
@@ -506,10 +526,13 @@ fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
     {
         check_project(&spec, workflow.as_ref()).map_err(project)?;
     }
-    config.release().map_err(|source| ConfigError::Release {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    config
+        .release()
+        .and_then(|_| config.check_release_issue_labels())
+        .map_err(|source| ConfigError::Release {
+            path: path.to_path_buf(),
+            source,
+        })?;
     config.design().map_err(|source| ConfigError::Design {
         path: path.to_path_buf(),
         source,
@@ -767,6 +790,20 @@ mod tests {
         assert!(
             matches!(invalid, Err(ConfigError::Release { .. })),
             "{invalid:?}"
+        );
+    }
+
+    #[test]
+    fn a_release_issue_label_must_be_declared_when_labels_are() {
+        let base = "[github.repository]\nowner = \"o\"\nname = \"n\"\n[release.version]\nsource = \"builtin:cargo\"\n";
+        let issue = |label: &str| format!("[release.issue]\nlabels = [\"{label}\"]\n");
+        let labels = "[github.labels]\nitems = [{ name = \"type:chore\", color = \"ffffff\", description = \"c\" }]\n";
+        assert!(load_from_str(&format!("{base}{}", issue("anything"))).is_ok());
+        assert!(load_from_str(&format!("{labels}{base}{}", issue("type:chore"))).is_ok());
+        let refused = load_from_str(&format!("{labels}{base}{}", issue("area:tooling")));
+        assert!(
+            matches!(&refused, Err(ConfigError::Release { source, .. }) if source.to_string().contains("area:tooling")),
+            "{refused:?}"
         );
     }
 

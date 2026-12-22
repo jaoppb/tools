@@ -26,6 +26,8 @@ pub enum Arguments {
     Tag(TagArguments),
     /// `tools release bump`.
     Bump(super::bump::cli::Arguments),
+    /// `tools release issue`.
+    Issue(super::issue::cli::Arguments),
     /// `tools release changelog check`.
     Changelog(super::changelog::cli::Arguments),
     /// `tools release notes`.
@@ -52,6 +54,8 @@ impl Arguments {
             Self::Changelog(super::changelog::cli::Arguments::from_matches(matches))
         } else if verb == super::notes::cli::NOTES {
             Self::Notes(super::notes::cli::Arguments::from_matches(matches))
+        } else if verb == super::issue::cli::ISSUE {
+            Self::Issue(super::issue::cli::Arguments::from_matches(matches))
         } else if verb == super::bump::cli::BUMP {
             Self::Bump(super::bump::cli::Arguments::from_matches(matches))
         } else if verb == TAG {
@@ -70,6 +74,15 @@ impl Arguments {
         }
     }
 
+    /// The arguments of `tools release issue`, when that is the verb.
+    #[must_use]
+    pub const fn issue(&self) -> Option<&super::issue::cli::Arguments> {
+        match self {
+            Self::Issue(arguments) => Some(arguments),
+            _ => None,
+        }
+    }
+
     /// The `--config` path, when given.
     #[must_use]
     pub fn config(&self) -> Option<&Path> {
@@ -77,6 +90,7 @@ impl Arguments {
             Self::Check(arguments) => arguments.config(),
             Self::Tag(arguments) => arguments.config(),
             Self::Bump(arguments) => arguments.config(),
+            Self::Issue(arguments) => arguments.config(),
             Self::Changelog(arguments) => arguments.config(),
             Self::Notes(arguments) => arguments.config(),
             Self::Arch(arguments) => arguments.config(),
@@ -198,7 +212,7 @@ fn dry_run() -> Arg {
         .help("Decide and report what would happen without creating or pushing a tag or writing outputs")
 }
 
-/// The `release` noun with its `check`, `tag` and `bump` verbs.
+/// The `release` noun with its verbs.
 pub fn command() -> Command {
     Command::new("release")
         .about("Reports, checks, tags and bumps the release version declared under [release]")
@@ -249,6 +263,7 @@ pub fn command() -> Command {
                 ),
         )
         .subcommand(super::bump::cli::command())
+        .subcommand(super::issue::cli::command())
         .subcommand(super::changelog::cli::command())
         .subcommand(super::notes::cli::command())
         .subcommand(super::arch::cli::command())
