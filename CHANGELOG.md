@@ -6,6 +6,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Added
+
+- `tools release bump` points the declared `kind = "release"` PKGBUILDs (`[[release.arch.packages]]`) at the new version in the bump commit (`pkgver`, `pkgrel=1`; checksums stay with `arch update`; a release candidate and `-git` packages change nothing), and `tools release arch check --manifest` compares them with the version of the `[release.version]` manifest, so a gate can pin to it after a bump (#237, #276)
+
 ## [0.7.0-rc.1] - 2026-12-22
 
 ### Added

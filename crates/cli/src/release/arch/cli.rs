@@ -12,6 +12,7 @@ const CHECK: &str = "check";
 const PUBLISH: &str = "publish";
 const VERSION: &str = "version";
 const DRY_RUN: &str = "dry-run";
+const MANIFEST: &str = "manifest";
 
 /// What `tools release arch` is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub enum Verb {
     Check {
         /// The version every release package must be at, when given.
         version: Option<String>,
+        /// Take that version from the `[release.version]` manifest instead.
+        manifest: bool,
     },
 }
 
@@ -61,8 +64,12 @@ impl Arguments {
             },
             Some((_, m)) => Verb::Check {
                 version: version(m),
+                manifest: m.get_flag(MANIFEST),
             },
-            None => Verb::Check { version: None },
+            None => Verb::Check {
+                version: None,
+                manifest: false,
+            },
         };
         Self { config, verb }
     }
@@ -131,6 +138,13 @@ pub fn command() -> Command {
                     Arg::new(VERSION)
                         .value_name("X.Y.Z")
                         .help("Also require every release package to be at this pkgver"),
+                )
+                .arg(
+                    Arg::new(MANIFEST)
+                        .long(MANIFEST)
+                        .action(ArgAction::SetTrue)
+                        .conflicts_with(VERSION)
+                        .help("Require every release package to be at the version of the [release.version] manifest (skipped at a release candidate, which has no PKGBUILD)"),
                 ),
         )
 }

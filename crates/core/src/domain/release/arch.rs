@@ -255,6 +255,17 @@ impl Package {
         Ok(out)
     }
 
+    /// `text` with `pkgver=version` and `pkgrel=1` and nothing else changed: what a version bump
+    /// writes, before there is a release to checksum.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming the assignment when `text` has none, or more than one, of the
+    /// lines to rewrite.
+    pub fn retarget(&self, text: &str, version: &str) -> Result<String, String> {
+        self.rewrite(text, version, &[])
+    }
+
     /// What is wrong with the PKGBUILD `text`, offline: a missing `pkgver`, `pkgrel` or declared
     /// checksum array, and (for a release package given a `version`) a `pkgver` that differs.
     #[must_use]
@@ -571,6 +582,24 @@ mod tests {
                 &format!("sha256sums_x86_64=('{b}')"),
             );
         assert_eq!(out, want);
+    }
+
+    #[test]
+    fn retarget_writes_pkgver_and_pkgrel_and_keeps_the_checksums() {
+        let out = package().retarget(PKGBUILD, "1.2.3").unwrap();
+        assert_eq!(
+            out,
+            PKGBUILD
+                .replace("pkgver=1.0.0", "pkgver=1.2.3")
+                .replace("pkgrel=3", "pkgrel=1")
+        );
+        let missing = PKGBUILD.replace("pkgver=1.0.0\n", "");
+        assert!(
+            package()
+                .retarget(&missing, "1.2.3")
+                .unwrap_err()
+                .contains("no `pkgver=`")
+        );
     }
 
     #[test]

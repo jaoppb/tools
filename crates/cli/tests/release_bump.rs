@@ -1459,3 +1459,120 @@ fn a_custom_body_can_adopt_the_closes_placeholder() {
         capture(&case.work(), &["log", "-1", "--format=%B"]).ends_with("Bump 0.4.0-rc.1. Refs #90"),
     );
 }
+
+const ARCH_RELEASE: &str = "\n[[release.arch.packages]]\nfile = \"arch/app/PKGBUILD\"\n[release.arch.packages.sums]\nsha256sums = { url = \"https://h/{tag}.tar.gz\" }\n\n[[release.arch.packages]]\nfile = \"arch/app-git/PKGBUILD\"\nkind = \"git\"\n";
+
+const PKGBUILD: &str = "pkgname=app\npkgver=0.3.0\npkgrel=4\nsha256sums=('abc')\n";
+const PKGBUILD_GIT: &str = "pkgname=app-git\npkgver=r1\npkgrel=2\n";
+
+fn arch_case(name: &str, pkgbuild: &str, version: &str, changelog: &str) -> Case {
+    let case = Case::new(
+        name,
+        &format!("{RELEASE}{ARCH_RELEASE}"),
+        version,
+        changelog,
+    );
+    for (dir, text) in [("app", pkgbuild), ("app-git", PKGBUILD_GIT)] {
+        std::fs::create_dir_all(case.work().join("arch").join(dir)).expect("dir");
+        case.put(&format!("arch/{dir}/PKGBUILD"), text);
+    }
+    git(&case.work(), &["add", "."]);
+    git(&case.work(), &["commit", "--quiet", "-m", "arch"]);
+    git(&case.work(), &["push", "--quiet", "origin", "main"]);
+    case
+}
+
+#[test]
+fn a_final_bump_points_the_release_pkgbuilds_at_the_new_version_in_the_same_commit() {
+    let case = arch_case("arch", PKGBUILD, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        case.read("arch/app/PKGBUILD"),
+        "pkgname=app\npkgver=0.4.0\npkgrel=1\nsha256sums=('abc')\n",
+        "pkgver and pkgrel change, the checksums stay for `arch update`"
+    );
+    assert_eq!(case.read("arch/app-git/PKGBUILD"), PKGBUILD_GIT);
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(
+        files,
+        "CHANGELOG.md\napp.lock\narch/app/PKGBUILD\npackage.json"
+    );
+    assert_eq!(case.status(), "");
+}
+
+#[test]
+fn a_release_candidate_bump_leaves_the_pkgbuilds_alone() {
+    let case = arch_case("arch-rc", PKGBUILD, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--rc", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(case.read("arch/app/PKGBUILD"), PKGBUILD);
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json");
+}
+
+#[test]
+fn an_unchanged_pkgbuild_is_not_committed_and_a_lagging_one_is_rewritten() {
+    let at_target = "pkgname=app\npkgver=0.4.0\npkgrel=1\n";
+    let case = arch_case("arch-same", at_target, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    let files = capture(
+        &case.work(),
+        &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+    );
+    assert_eq!(files, "CHANGELOG.md\napp.lock\npackage.json");
+    let lagging = "pkgname=app\npkgver=0.1.0\npkgrel=3\n";
+    let case = arch_case("arch-lag", lagging, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert_eq!(
+        case.read("arch/app/PKGBUILD"),
+        "pkgname=app\npkgver=0.4.0\npkgrel=1\n"
+    );
+}
+
+#[test]
+fn a_pkgbuild_the_bump_cannot_rewrite_refuses_it_before_anything_changes() {
+    let case = arch_case(
+        "arch-bad",
+        "pkgname=app\npkgver=0.3.0\n",
+        "0.3.0",
+        CHANGELOG,
+    );
+    let start = case.head();
+    let run = case.run(&["minor", "--issue", "5", "--date", "2026-12-05"]);
+    assert_eq!(run.code, 2, "{run:?}");
+    assert!(run.stderr.contains("arch/app/PKGBUILD"), "{}", run.stderr);
+    assert!(run.stderr.contains("pkgrel"), "{}", run.stderr);
+    assert_eq!(case.head(), start);
+    assert_eq!(case.status(), "");
+    assert!(case.read("package.json").contains("\"version\": \"0.3.0\""));
+}
+
+#[test]
+fn the_dry_run_lists_the_pkgbuilds_and_writes_nothing() {
+    let case = arch_case("arch-dry", PKGBUILD, "0.3.0", CHANGELOG);
+    let run = case.run(&["minor", "--issue", "5", "--dry-run"]);
+    assert_eq!(run.code, 0, "{run:?}");
+    assert!(
+        run.stderr
+            .contains("Arch:    arch/app/PKGBUILD -> pkgver 0.4.0, pkgrel 1"),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("app-git"), "{}", run.stderr);
+    assert_eq!(case.read("arch/app/PKGBUILD"), PKGBUILD);
+    let rc = case.run(&["minor", "--rc", "--issue", "5", "--dry-run"]);
+    assert!(
+        rc.stderr.contains("unchanged (a release candidate"),
+        "{}",
+        rc.stderr
+    );
+}
