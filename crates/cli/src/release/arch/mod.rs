@@ -6,8 +6,9 @@
 //!   all of it worked, and not with `--dry-run`. `kind = "git"` packages are never touched.
 //! - `publish <X.Y.Z> [--dry-run]` pushes the packages that declare `aur` to the AUR: see
 //!   [`publish`].
-//! - `check [<X.Y.Z>]` reads the PKGBUILDs offline: the lines to maintain are present, the
-//!   version matches when given, and `bash -n` and `makepkg --printsrcinfo` accept them
+//! - `check [<X.Y.Z> | --manifest]` reads the PKGBUILDs offline: the lines to maintain are
+//!   present, the version matches when given (`--manifest`: the one of the `[release.version]`
+//!   manifest, not compared at a release candidate), and `bash -n` and `makepkg --printsrcinfo` accept them
 //!   (`makepkg` is skipped with a notice where it is not installed).
 //!
 //! Exit 1 is a refusal (a version that is not `X.Y.Z`, a fetch or digest that fails, a PKGBUILD
@@ -21,6 +22,7 @@ use std::path::Path;
 use std::process::Command;
 
 use tools_core::adapters::download::{Curl, Download, sha256_hex};
+use tools_core::adapters::manifest::read_version;
 use tools_core::domain::release::arch::{Arch, Kind, Package, Source, is_digest, parse_digest};
 use tools_core::domain::release::{Release, Version};
 
@@ -65,7 +67,14 @@ pub fn run_with(arguments: &Arguments, reporter: &Reporter) -> Result<Exit, Exit
                 reporter,
             )
         }
-        Verb::Check { version } => check(arch, &root, version.as_deref(), reporter),
+        Verb::Check { version, manifest } => {
+            if *manifest {
+                let (version, notes) = manifest_version(&release, &root, reporter)?;
+                check_with(arch, &root, version.as_deref(), &notes, reporter)
+            } else {
+                check(arch, &root, version.as_deref(), reporter)
+            }
+        }
     }
 }
 
@@ -154,14 +163,57 @@ pub fn update(
     Ok(Exit::new(lines.join("\n"), 0))
 }
 
+/// The version `check --manifest` compares with: the manifest's, `None` (with a notice) while it
+/// is a release candidate, which has no PKGBUILD.
+fn manifest_version(
+    release: &Release,
+    root: &Path,
+    reporter: &Reporter,
+) -> Result<(Option<String>, Vec<String>), Exit> {
+    let path = root.join(release.source().file());
+    let text = std::fs::read_to_string(&path).map_err(|error| {
+        Exit::failed(reporter.error(&format!("cannot read {}: {error}", path.display())))
+    })?;
+    let found = read_version(release.source(), &text)
+        .map_err(|error| Exit::failed(reporter.error(&error.to_string())))?;
+    match found.version.release() {
+        Some(r) if r.is_prerelease() => Ok((
+            None,
+            vec![reporter.notice(&format!(
+                "{} is a release candidate, which has no PKGBUILD: the pkgver comparison is skipped",
+                found.version
+            ))],
+        )),
+        Some(_) => Ok((Some(found.version.to_string()), Vec::new())),
+        None => Err(Exit::new(
+            reporter.error(&format!(
+                "{} is '{}', which is not a release version (X.Y.Z)",
+                release.source().file(),
+                found.version
+            )),
+            1,
+        )),
+    }
+}
+
 fn check(
     arch: &Arch,
     root: &Path,
     version: Option<&str>,
     reporter: &Reporter,
 ) -> Result<Exit, Exit> {
+    check_with(arch, root, version, &[], reporter)
+}
+
+fn check_with(
+    arch: &Arch,
+    root: &Path,
+    version: Option<&str>,
+    notes: &[String],
+    reporter: &Reporter,
+) -> Result<Exit, Exit> {
     let mut problems = Vec::new();
-    let mut lines = Vec::new();
+    let mut lines = notes.to_vec();
     let makepkg = on_path("makepkg");
     for package in arch.packages() {
         let path = root.join(package.file());

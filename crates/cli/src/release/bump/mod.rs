@@ -24,6 +24,12 @@
 //! live milestone has no open issue or pull request (see [`milestone`]). A release candidate
 //! changes nothing and only warns.
 //!
+//! A final release also points the declared `kind = "release"` Arch packages
+//! (`[[release.arch.packages]]`) at the new version in the same commit: `pkgver` and `pkgrel=1`,
+//! never the checksums, which `tools release arch update` writes once the release is published. A
+//! PKGBUILD without exactly one of those lines refuses the bump. A release candidate and the
+//! `-git` packages change nothing.
+//!
 //! `--dry-run` checks every precondition, including the rotation, and prints the plan without
 //! running the lock or verify commands. Outputs (see [`super::report`]): `version`, `previous`,
 //! `tag`, `branch`, and `pr` once the pull request is open. Exits 0 on success and 2 otherwise.
@@ -43,6 +49,7 @@ use tools_core::adapters::manifest::pins::{rewrite_pins, workspace_members};
 use tools_core::adapters::manifest::{read_version, write_version};
 use tools_core::adapters::shell;
 use tools_core::domain::release::Release;
+use tools_core::domain::release::arch::Kind;
 use tools_core::domain::release::bump::{DEFAULT_BRANCH, ReleaseDate, Target, Values};
 use tools_core::domain::release::changelog::rotate;
 use tools_core::domain::release::issue::maintenance_line;
@@ -262,6 +269,7 @@ impl<'a> Plan<'a> {
                 ));
             }
         }
+        self.arch_edits()?;
         if source.mirrors().is_empty() && source.version_code().is_none() {
             return Ok(());
         }
@@ -276,6 +284,41 @@ impl<'a> Plan<'a> {
             targets::code(&self.values.version)?;
         }
         Ok(())
+    }
+
+    /// The PKGBUILDs a final release points at the new version (`pkgver`, `pkgrel=1`), with their
+    /// new text; empty for a candidate (a candidate has no PKGBUILD) and for a `-git` package. An
+    /// unchanged file is not listed.
+    fn arch_edits(&self) -> Result<Vec<Edit>, String> {
+        let Some(arch) = self.release.arch() else {
+            return Ok(Vec::new());
+        };
+        let finale = self
+            .values
+            .version
+            .release()
+            .is_some_and(|release| !release.is_prerelease());
+        let mut edits = Vec::new();
+        for package in arch.packages().iter().filter(|p| p.kind() == Kind::Release) {
+            if !finale {
+                break;
+            }
+            let path = self.root.join(package.file());
+            let text = std::fs::read_to_string(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            let new = package
+                .retarget(&text, self.values.version.as_str())
+                .map_err(|error| {
+                    format!("not bumping over a PKGBUILD it cannot rewrite: {error}")
+                })?;
+            if new != text {
+                edits.push(Edit {
+                    file: package.file().to_owned(),
+                    text: new,
+                });
+            }
+        }
+        Ok(edits)
     }
 
     /// The milestone this bump closes (final release) or warns about (candidate).
@@ -345,6 +388,35 @@ impl<'a> Plan<'a> {
                 self.pins_branch()
             ));
         }
+        if let Some(arch) = self.release.arch() {
+            for package in arch.packages().iter().filter(|p| p.kind() == Kind::Release) {
+                lines.push(match self.arch_edits() {
+                    Ok(edits) if edits.iter().any(|edit| edit.file == package.file()) => format!(
+                        "Arch:    {} -> pkgver {}, pkgrel 1",
+                        package.file(),
+                        self.values.version
+                    ),
+                    Ok(_)
+                        if self
+                            .values
+                            .version
+                            .release()
+                            .is_some_and(|r| r.is_prerelease()) =>
+                    {
+                        format!(
+                            "Arch:    {} unchanged (a release candidate has no PKGBUILD)",
+                            package.file()
+                        )
+                    }
+                    Ok(_) => format!(
+                        "Arch:    {} already at {}",
+                        package.file(),
+                        self.values.version
+                    ),
+                    Err(error) => format!("Arch:    {error}"),
+                });
+            }
+        }
         for note in &milestone.notes {
             lines.push(format!("Milestone: {note}"));
         }
@@ -376,6 +448,14 @@ impl<'a> Plan<'a> {
             write(&self.root.join(&edit.file), &edit.text)?;
         }
         self.check_rewritten(&extra)?;
+        let arch = self.arch_edits()?;
+        for edit in &arch {
+            write(&self.root.join(&edit.file), &edit.text)?;
+            say(reporter.notice(&format!(
+                "{}: pkgver {}, pkgrel 1",
+                edit.file, self.values.version
+            )));
+        }
         let mirrored = targets::write_all(self.release, &self.root, &self.values.version)?;
         for file in &mirrored {
             say(reporter.notice(&format!("{file}: now at {}", self.values.version)));
@@ -390,7 +470,8 @@ impl<'a> Plan<'a> {
         if let Some(edit) = closed {
             write(&self.root.join(&edit.file), &edit.text)?;
         }
-        let paths = self.release_paths(&extra, &mirrored, closed)?;
+        let touched: Vec<&Edit> = extra.iter().chain(&arch).collect();
+        let paths = self.release_paths(&touched, &mirrored, closed)?;
         if start.creates_branch() {
             self.git
                 .create_branch(&self.branch)
@@ -521,7 +602,7 @@ impl<'a> Plan<'a> {
     /// changed, and the changelog. Fails when anything else changed.
     fn release_paths(
         &self,
-        extra: &[Edit],
+        extra: &[&Edit],
         mirrored: &[String],
         closed: Option<&Edit>,
     ) -> Result<Vec<String>, String> {
