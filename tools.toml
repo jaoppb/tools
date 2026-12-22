@@ -138,6 +138,10 @@ backlog_milestone = "Backlog"
 [release.version]
 source = "builtin:cargo"
 
+[release.issue]
+body_file = ".github/release-issue.md"
+labels = ["type:chore", "area:tooling"]
+
 [release.bump]
 verify = ["just check", "just issues-check"]
 
