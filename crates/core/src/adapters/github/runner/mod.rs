@@ -257,9 +257,148 @@ impl GhRunner {
             "--limit",
             "1",
             "--json",
-            "url,state,headRefOid,statusCheckRollup",
+            "url,state,headRefOid,statusCheckRollup,isDraft,mergeable,reviewDecision,baseRefName,closingIssuesReferences",
         ]);
         run(&mut command)
+    }
+
+    /// The merged pull requests from `branch` into `base`, as the JSON array `gh pr list` prints.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn pr_merged(&self, directory: &Path, branch: &str, base: &str) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command.current_dir(directory).args([
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--base",
+            base,
+            "--state",
+            "merged",
+            "--limit",
+            "100",
+            "--json",
+            "headRefOid",
+        ]);
+        run(&mut command)
+    }
+
+    /// How many commits `sha` has that `base` lacks, as `gh api` prints it.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn commits_ahead(
+        &self,
+        directory: &Path,
+        base: &str,
+        sha: &str,
+    ) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(directory)
+            .arg("api")
+            .arg(format!("repos/{{owner}}/{{repo}}/compare/{base}...{sha}"))
+            .args(["-q", ".ahead_by"]);
+        run(&mut command)
+    }
+
+    /// The merge methods the repository allows, as the JSON object `gh repo view` prints.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn merge_settings(&self, directory: &Path) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command.current_dir(directory).args([
+            "repo",
+            "view",
+            "--json",
+            "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed",
+        ]);
+        run(&mut command)
+    }
+
+    /// Merges the pull request at `url` by `method` (`merge`, `squash` or `rebase`), only while
+    /// its head is `head`. Never passes `--admin`.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn pr_merge(
+        &self,
+        directory: &Path,
+        url: &str,
+        method: &str,
+        head: &str,
+    ) -> Result<(), GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(directory)
+            .args(["pr", "merge", url])
+            .arg(format!("--{method}"))
+            .args(["--match-head-commit", head]);
+        run(&mut command).map(drop)
+    }
+
+    /// The state of an issue, `OPEN` or `CLOSED`.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn issue_state(&self, directory: &Path, issue: u64) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(directory)
+            .args(["issue", "view"])
+            .arg(issue.to_string())
+            .args(["--json", "state", "-q", ".state"]);
+        run(&mut command).map(|printed| printed.trim().to_owned())
+    }
+
+    /// Opens a pull request from `head` into `base` for the repository in `directory`.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn pr_open(
+        &self,
+        directory: &Path,
+        base: &str,
+        head: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command.current_dir(directory).args([
+            "pr", "create", "--base", base, "--head", head, "--title", title, "--body", body,
+        ]);
+        run(&mut command).map(|printed| printed.trim().to_owned())
+    }
+
+    /// Sets the body, and the title when given, of the pull request of `branch`.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn pr_rewrite(
+        &self,
+        directory: &Path,
+        branch: &str,
+        title: Option<&str>,
+        body: &str,
+    ) -> Result<(), GhError> {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(directory)
+            .args(["pr", "edit", branch, "--body", body]);
+        if let Some(title) = title {
+            command.args(["--title", title]);
+        }
+        run(&mut command).map(drop)
     }
 
     /// Runs a REST API DELETE request against GitHub.

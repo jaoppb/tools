@@ -68,7 +68,7 @@ fn failure(stderr: &str, status: &str) -> HerdrError {
         .unwrap_or_else(|| stderr.trim());
     let said = if said.is_empty() { status } else { said }.to_owned();
     match code {
-        "agent_not_found" => HerdrError::NotFound(said),
+        "agent_not_found" | "workspace_not_found" => HerdrError::NotFound(said),
         "agent_blocked" => HerdrError::Blocked(said),
         "agent_not_ready" => HerdrError::NotReady(said),
         "agent_pane_busy" => HerdrError::PaneBusy(said),
@@ -136,6 +136,11 @@ impl HerdrPort for HerdrCli {
             &timeout,
         ])
         .map(|_| ())
+    }
+
+    fn remove_worktree(&self, workspace: &str) -> Result<(), HerdrError> {
+        self.run(&["worktree", "remove", "--workspace", workspace])
+            .map(drop)
     }
 
     fn create_worktree(

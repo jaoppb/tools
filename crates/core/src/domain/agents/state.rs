@@ -62,4 +62,8 @@ pub struct Task {
     pub pr_url: Option<String>,
     /// The verified head commit the worker reported.
     pub head_sha: Option<String>,
+    /// The scratch directory `cleanup` deletes.
+    pub scratch: Option<String>,
+    /// Whether `cleanup` removed its worktree.
+    pub cleaned: bool,
 }

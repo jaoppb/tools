@@ -136,7 +136,12 @@ severity = "error"
 
 [[restrict-use]]
 name = "agents-isolation"
-files = ["crates/cli/src/agents/**", "crates/cli/tests/agents.rs"]
+files = [
+  "crates/cli/src/agents/**",
+  "crates/cli/tests/agents.rs",
+  "crates/cli/tests/agents_land.rs",
+  "crates/cli/tests/agents_support/**",
+]
 deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "crate::release::**", "crate::design::**", "crate::review::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**", "tools::release::**", "tools::design::**", "tools::review::**"]
 message = "the agents group must not depend on the other groups"
 severity = "error"
