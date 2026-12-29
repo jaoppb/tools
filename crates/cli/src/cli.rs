@@ -106,6 +106,9 @@ pub enum Invocation {
     /// `tools review plan snapshot|diff`.
     #[cfg(feature = "review")]
     Review(crate::review::cli::Arguments),
+    /// `tools agents report|go|hold|status|spawn`.
+    #[cfg(feature = "agents")]
+    Agents(crate::agents::cli::Arguments),
 }
 
 /// The whole command tree: the shared flags and one subcommand per enabled group.
@@ -143,6 +146,8 @@ pub fn command() -> Command {
     let root = root.subcommand(crate::config::cli::command());
     #[cfg(feature = "actions")]
     let root = root.subcommand(crate::actions::cli::command());
+    #[cfg(feature = "agents")]
+    let root = root.subcommand(crate::agents::cli::command());
     #[cfg(feature = "architecture")]
     let root = root.subcommand(crate::architecture::cli::command());
     #[cfg(feature = "changelog")]
@@ -237,6 +242,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Invocation, 
                 ))
             },
         ),
+        #[cfg(feature = "agents")]
+        Some(("agents", group)) => crate::agents::cli::parse(group).map(Invocation::Agents),
         #[cfg(feature = "review")]
         Some(("review", group)) => crate::review::cli::parse(group).map(Invocation::Review),
         _ => Err(missing_verb()),

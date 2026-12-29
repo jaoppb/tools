@@ -84,7 +84,7 @@ Shared foundation library providing domain models, adapters, and configuration p
 #### [crates/cli](crates/cli) (`tools`)
 One binary, `tools <group> <verb>`. Read-only verbs are always `check`; verbs that write are `sync` or `migrate`. `--config`, `--owner` (alias `--org`) and `--repo` are global flags accepted on every verb.
 
-Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`), all on by default, so a build can carry only what it needs:
+Each group is a cargo feature (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`, `agents`), all on by default, so a build can carry only what it needs:
 
 ```bash
 cargo build -p tools --no-default-features --features repo
@@ -159,6 +159,25 @@ tools actions check --workflows <DIR>     # other directories than .github/workf
 ```bash
 tools architecture check                  # exit 1 and list file:line [rule] message for every violation
 ```
+
+**`tools agents`**: coordinates coding agents running in [Herdr](https://herdr.dev) (any agent kind). A worker sends tagged reports to the coordinator, the coordinator sends `go` and `hold`, `spawn` starts a worker in its own worktree and `status` shows the whole run.
+
+```bash
+tools agents spawn 305 --type feat --kind claude --brief brief.md -- --model sonnet   # worktree and branch feat/305, agent w305, then the brief
+tools agents report done-read 305 --decisions "..." --files "..."   # [DONE-READ 305] to the coordinator
+tools agents report question 305 --question "..." --option A --option B --recommend A
+tools agents report done 305 --pr <url> --branch feat/305 --sha <sha> --checks "just check ok"
+tools agents report tree 305 --change "..."            # also: report blocked 305 --on "..."
+tools agents go 305 --case standard --base origin/main --overlap clear --context "issue #305" --stop "open the PR"
+tools agents hold 305 --holds push --behind "task 304, feat/304, PR url"
+tools agents status [--json]                           # state file, Herdr and the pull requests in one call
+```
+
+- Every field of a tag is mandatory: a missing or blank one is named, nothing is sent. Reports go to the coordinator pane the run records, `go` and `hold` to the task's pane; `--to <agent|pane>` overrides.
+- A message is never typed into an open dialog, and `report`, `go` and `hold` never press a key. A `blocked` target is waited on for `--timeout` seconds (default 360), then refused. A `working` target is waited on for 120 seconds, then the message is queued behind its turn.
+- `spawn` confirms a workspace trust prompt with one Enter, only when the screen is a recognised one that shows the new worktree's path with the trusting option highlighted; `--no-confirm-trust` never presses it. Any other startup dialog leaves the pane for the person and names it. Run it from a Herdr pane; that pane becomes the coordinator. `--issue N` (repeatable), `--blocked-by N`, `--base`, `--name` and `--pr-policy` record the rest of the task.
+- The run is kept in `<git-common-dir>/tools-agents/state.json` (`agents-state/v1`, shared by every worktree of the repository, one run at a time); `--state <file>` uses another. A failed `spawn` leaves its worktree and entry in place: remove both before spawning the task again.
+- Short text goes to standard error, `--json` to standard output. Exit codes: `0` ok, `1` refused (nothing sent, a message not confirmed received, or a dialog left to the person), `2` could not run (bad usage, no target, Herdr, `gh` or the state file unusable).
 
 **`tools review`**: the deterministic review engine behind plan-review and diff-review, offline (no GitHub calls). Today it has the plan, diff, findings and ledger pillars; the design is `docs/spikes/review-engine.md` (spike #150). Exit codes: `0` ok, `1` a change, violation or `reject`, `2` bad input.
 
@@ -533,7 +552,7 @@ Workspace recipes are managed with `just`:
 | `just lint` | Runs Clippy on the workspace, denying warnings; part of `just check` and the pre-commit hook | `just lint` |
 | `just workflows-check` | Lints `.github/workflows` with `actionlint` and checks and tests the release scripts; part of `just check` | `just workflows-check` |
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
-| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`) alone, and none, with Clippy; part of `just check` | `just check-features` |
+| `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`, `agents`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
 | `just repo-check` | Verifies GitHub repository settings, labels, milestones and rulesets against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |

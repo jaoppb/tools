@@ -14,7 +14,8 @@ name = "tools"
 path = "src/main.rs"
 
 [features]
-default = ["issues", "repo", "project", "changelog", "actions", "release", "design", "architecture", "review"]
+default = ["agents", "issues", "repo", "project", "changelog", "actions", "release", "design", "architecture", "review"]
+agents = ["tools-core/agents", "dep:serde_json"]
 issues = []
 repo = []
 project = []
@@ -29,6 +30,7 @@ review = ["tools-core/review"]
 clap.workspace = true
 flate2.workspace = true
 object.workspace = true
+serde_json = { workspace = true, optional = true }
 tar.workspace = true
 thiserror.workspace = true
 tools-core.workspace = true

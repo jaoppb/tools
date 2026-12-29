@@ -6,6 +6,12 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+> **Migration guide:** [v0.7.1 → v0.8.0](docs/migrations/v0.8.0.md).
+
+### Added
+
+- `tools agents` (cargo feature `agents`, on by default) coordinates agents running in Herdr: `report`, `go` and `hold` send tagged messages that are never typed into an open dialog, `spawn` creates a worktree, starts an agent, confirms a recognised trust prompt unless `--no-confirm-trust`, and sends the brief, and `status` shows the run from the state file, Herdr and GitHub (#305, #PRNUM)
+
 ## [0.7.1] - 2026-12-22
 
 > **Migration guide:** [v0.7.0 → v0.7.1](docs/migrations/v0.7.1.md).

@@ -16,6 +16,7 @@ fn parse(words: &[&str]) -> Result<Arguments, UsageError> {
     match parse_command_line(command_line)? {
         Invocation::Config(arguments) => Ok(arguments),
         #[cfg(any(
+            feature = "agents",
             feature = "issues",
             feature = "repo",
             feature = "project",

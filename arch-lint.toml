@@ -133,3 +133,17 @@ files = ["crates/core/src/domain/review/**"]
 deny = ["serde::**", "serde_json::**", "toml::**", "pulldown_cmark::**"]
 message = "the review domain must not know Markdown or JSON; those live in adapters/review"
 severity = "error"
+
+[[restrict-use]]
+name = "agents-isolation"
+files = ["crates/cli/src/agents/**", "crates/cli/tests/agents.rs"]
+deny = ["crate::project::**", "crate::issues::**", "crate::repo::**", "crate::actions::**", "crate::changelog::**", "crate::release::**", "crate::design::**", "crate::review::**", "tools::project::**", "tools::issues::**", "tools::repo::**", "tools::actions::**", "tools::changelog::**", "tools::release::**", "tools::design::**", "tools::review::**"]
+message = "the agents group must not depend on the other groups"
+severity = "error"
+
+[[restrict-use]]
+name = "agents-domain-is-serde-free"
+files = ["crates/core/src/domain/agents/**"]
+deny = ["serde::**", "serde_json::**", "toml::**"]
+message = "the agents domain must not know the shape of the state file or of the Herdr and GitHub wire formats; those live in adapters"
+severity = "error"
