@@ -160,7 +160,7 @@ tools actions check --workflows <DIR>     # other directories than .github/workf
 tools architecture check                  # exit 1 and list file:line [rule] message for every violation
 ```
 
-**`tools agents`**: coordinates coding agents running in [Herdr](https://herdr.dev) (any agent kind). A worker sends tagged reports to the coordinator, the coordinator sends `go` and `hold`, `spawn` starts a worker in its own worktree and `status` shows the whole run.
+**`tools agents`**: coordinates coding agents running in [Herdr](https://herdr.dev) (any agent kind). A worker sends tagged reports to the coordinator, the coordinator sends `go` and `hold`, `spawn` starts a worker in its own worktree and `status` shows the whole run. A worker ends with `finish`; the coordinator goes on with `pr check`, `pr merge` and `cleanup`, and `overlap` shows where running tasks collide.
 
 ```bash
 tools agents spawn 305 --type feat --kind claude --brief brief.md -- --model sonnet   # worktree and branch feat/305, agent w305, then the brief
@@ -171,13 +171,22 @@ tools agents report tree 305 --change "..."            # also: report blocked 30
 tools agents go 305 --case standard --base origin/main --overlap clear --context "issue #305" --stop "open the PR"
 tools agents hold 305 --holds push --behind "task 304, feat/304, PR url"
 tools agents status [--json]                           # state file, Herdr and the pull requests in one call
+tools agents finish 305 --title "feat: ... (#305)" --body-file pr.md --checks "just check ok"   # push, open or update the PR, send [DONE]
+tools agents pr check 305 [--wait] [--timeout 600]     # may it be merged? every reason why not
+tools agents pr merge 305                              # merge it, then confirm its issues closed
+tools agents cleanup 305 [--keep-branches] [--unused]  # worktree, branches and scratch directory
+tools agents overlap                                   # files that more than one running task changes
 ```
 
 - Every field of a tag is mandatory: a missing or blank one is named, nothing is sent. Reports go to the coordinator pane the run records, `go` and `hold` to the task's pane; `--to <agent|pane>` overrides.
 - A message is never typed into an open dialog, and `report`, `go` and `hold` never press a key. A `blocked` target is waited on for `--timeout` seconds (default 360), then refused. A `working` target is waited on for 120 seconds, then the message is queued behind its turn.
 - `spawn` confirms a workspace trust prompt with one Enter, only when the screen is a recognised one that shows the new worktree's path with the trusting option highlighted; `--no-confirm-trust` never presses it. Any other startup dialog leaves the pane for the person and names it. Run it from a Herdr pane; that pane becomes the coordinator. `--issue N` (repeatable), `--blocked-by N`, `--base`, `--name` and `--pr-policy` record the rest of the task.
 - The run is kept in `<git-common-dir>/tools-agents/state.json` (`agents-state/v1`, shared by every worktree of the repository, one run at a time); `--state <file>` uses another. A failed `spawn` leaves its worktree and entry in place: remove both before spawning the task again.
-- Short text goes to standard error, `--json` to standard output. Exit codes: `0` ok, `1` refused (nothing sent, a message not confirmed received, or a dialog left to the person), `2` could not run (bad usage, no target, Herdr, `gh` or the state file unusable).
+- `finish` runs in the task's worktree. It fetches, and pushes nothing when the worktree is dirty or on another branch, the branch is behind `origin/<base>`, a field is missing (`--title` is only needed to open a pull request) or the body lacks a closing keyword for an issue of the task. It never force-pushes. When `[DONE]` is not delivered the pull request stays; run it again.
+- `pr check` refuses a pull request that is not open, is a draft, has changes requested, conflicts or has unknown mergeability, merges into another branch than the run's, does not close every issue of the task, has a head other than the verified one (the `[DONE]` SHA in the state, or `--sha`), or has any check that did not succeed, was not skipped or is not finished. A pull request without checks needs `--allow-no-checks`. `pr merge` runs the same check, never uses `--admin`, pins the merge to that head, takes the repository's merge commit, else squash, else rebase, and confirms the issues closed. Pull request policy (reviewers, waiting for a person) stays with the caller.
+- `cleanup` needs a merged pull request and an agent that is not `working` or `blocked`, and removes nothing when the worktree has uncommitted files; run it from outside that worktree. A local or remote branch is deleted only when its tip is on the base or is the head of a pull request merged into it; otherwise it is kept and named. `--unused` removes a worktree with no pull request and no commit the base lacks. `spawn --scratch <dir>` records a directory under the system's temporary directory that `cleanup` deletes.
+- `overlap` compares, for tasks neither merged nor cleaned up, each branch's changes since it left `origin/<base>` plus the uncommitted files of its worktree.
+- Short text goes to standard error, `--json` to standard output. Exit codes: `0` ok (`overlap` also when files overlap), `1` refused (nothing sent, a message not confirmed received, a dialog left to the person, a pull request that may not be merged or an issue it left open, `finish` or `cleanup` with a reason not to act, or `cleanup` keeping something unproven), `2` could not run (bad usage, no target, an unknown task, Herdr, git, `gh` or the state file unusable).
 
 **`tools review`**: the deterministic review engine behind plan-review and diff-review, offline (no GitHub calls). Today it has the plan, diff, findings and ledger pillars; the design is `docs/spikes/review-engine.md` (spike #150). Exit codes: `0` ok, `1` a change, violation or `reject`, `2` bad input.
 
