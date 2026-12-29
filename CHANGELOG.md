@@ -11,7 +11,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 ### Added
 
 - `tools agents` (cargo feature `agents`, on by default) coordinates agents running in Herdr: `report`, `go` and `hold` send tagged messages that are never typed into an open dialog, `spawn` creates a worktree, starts an agent, confirms a recognised trust prompt unless `--no-confirm-trust`, and sends the brief, and `status` shows the run from the state file, Herdr and GitHub (#305, #307)
-- `tools agents finish`, `pr check`, `pr merge`, `cleanup` and `overlap` take a task's work from a pushed branch to a removed worktree: `finish` pushes, opens or updates the pull request and sends `[DONE]`; `pr merge` merges only a clean pull request at its verified head; `cleanup` deletes only what is proven on the base or merged; `spawn --scratch` records a directory for `cleanup` to delete (#306, #PR)
+- `tools agents finish`, `pr check`, `pr merge`, `cleanup` and `overlap` take a task's work from a pushed branch to a removed worktree: `finish` pushes, opens or updates the pull request and sends `[DONE]`; `pr merge` merges only a clean pull request at its verified head; `cleanup` deletes only what is proven on the base or merged; `spawn --scratch` records a directory for `cleanup` to delete (#306, #308)
 
 ## [0.7.1] - 2026-12-22
 
