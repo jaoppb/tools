@@ -50,6 +50,7 @@ lint:
 # Build every cargo feature group alone, and with none, to keep partial builds compiling
 check-features:
     cargo clippy -p tools --no-default-features --all-targets -- -D warnings
+    cargo clippy -p tools --no-default-features --features agents --all-targets -- -D warnings
     cargo clippy -p tools --no-default-features --features issues --all-targets -- -D warnings
     cargo clippy -p tools --no-default-features --features repo --all-targets -- -D warnings
     cargo clippy -p tools --no-default-features --features project --all-targets -- -D warnings

@@ -3,6 +3,8 @@
 use std::fmt;
 
 pub mod actions;
+#[cfg(feature = "agents")]
+pub mod agents;
 pub mod audit;
 pub mod migration;
 pub mod repo;

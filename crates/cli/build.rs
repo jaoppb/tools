@@ -4,7 +4,8 @@
 
 use std::process::Command;
 
-const FEATURES: [&str; 8] = [
+const FEATURES: [&str; 9] = [
+    "agents",
     "issues",
     "repo",
     "project",

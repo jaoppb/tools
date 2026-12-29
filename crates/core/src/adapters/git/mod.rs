@@ -67,6 +67,16 @@ impl Git {
         Ok(peel(&listing, &reference))
     }
 
+    /// The repository's common `.git` directory, the same from every worktree.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitError`] when git is missing or the directory is in no repository.
+    pub fn common_dir(&self) -> Result<PathBuf, GitError> {
+        let printed = self.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        Ok(PathBuf::from(printed.trim()))
+    }
+
     /// The URL of `remote`.
     ///
     /// # Errors

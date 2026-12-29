@@ -240,6 +240,28 @@ impl GhRunner {
         run(&mut command).map(|printed| printed.trim().to_owned())
     }
 
+    /// The newest pull request from `branch`, as the JSON array `gh pr list` prints.
+    ///
+    /// # Errors
+    ///
+    /// As [`GhRunner::pr_url`].
+    pub fn pr_of_branch(&self, directory: &Path, branch: &str) -> Result<String, GhError> {
+        let mut command = Command::new(&self.program);
+        command.current_dir(directory).args([
+            "pr",
+            "list",
+            "--head",
+            branch,
+            "--state",
+            "all",
+            "--limit",
+            "1",
+            "--json",
+            "url,state,headRefOid,statusCheckRollup",
+        ]);
+        run(&mut command)
+    }
+
     /// Runs a REST API DELETE request against GitHub.
     ///
     /// # Errors
