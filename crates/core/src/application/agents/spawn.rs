@@ -32,6 +32,8 @@ pub struct SpawnRequest {
     pub coordinator: String,
     /// The agent's start arguments.
     pub args: Vec<String>,
+    /// The scratch directory `cleanup` deletes.
+    pub scratch: Option<String>,
     /// Whether the workspace trust prompt may be confirmed.
     pub confirm_trust: bool,
     /// How long to pause between tries while the new shell loads.
@@ -142,6 +144,7 @@ fn record(
             worktree: Some(worktree.path.clone()),
             branch: branch.to_owned(),
             start_args: request.args.clone(),
+            scratch: request.scratch.clone(),
             ..Task::default()
         });
     })

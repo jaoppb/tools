@@ -2,195 +2,18 @@
 
 #![cfg(feature = "agents")]
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::path::PathBuf;
+mod agents_support;
+
 use std::time::Duration;
 
-use tools::agents::{Ports, run_with};
-use tools::cli::{Invocation, parse as parse_command_line};
+use agents_support::{
+    FakeForge, FakeHerdr, WORKTREE, agents, pull_request, recorded, scratch, task,
+};
 use tools_core::adapters::agents::StateFile;
 use tools_core::adapters::herdr::HerdrCli;
-use tools_core::application::agents::{
-    AgentInfo, AgentStatus, Checks, ForgeError, ForgePort, HerdrError, HerdrPort, PullRequest,
-    PullRequestState, StatePort, Worktree,
-};
-use tools_core::domain::agents::{Run, Task};
+use tools_core::application::agents::{AgentStatus, Checks, HerdrError, HerdrPort};
 
 const TRUST: &str = "Yes, I trust this folder";
-const WORKTREE: &str = "/work/feat-7";
-
-/// A Herdr that answers from a script and writes down what it was asked to type.
-#[derive(Default)]
-struct FakeHerdr {
-    /// The states `agent` reports, in turn; the last one repeats. Empty means no agent.
-    states: RefCell<VecDeque<AgentStatus>>,
-    /// Whether `start` finds a startup dialog.
-    start_blocked: bool,
-    screen: String,
-    /// Whether every wait times out.
-    never_ready: bool,
-    prompts: RefCell<Vec<(String, String)>>,
-    waits: RefCell<Vec<Duration>>,
-    enters: RefCell<u32>,
-}
-
-impl FakeHerdr {
-    fn in_states(states: &[AgentStatus]) -> Self {
-        Self {
-            states: RefCell::new(states.iter().copied().collect()),
-            ..Self::default()
-        }
-    }
-
-    fn typed_nothing(&self) -> bool {
-        self.prompts.borrow().is_empty() && *self.enters.borrow() == 0
-    }
-}
-
-impl HerdrPort for FakeHerdr {
-    fn agent(&self, target: &str) -> Result<AgentInfo, HerdrError> {
-        let mut states = self.states.borrow_mut();
-        let status = if states.len() > 1 {
-            states.pop_front()
-        } else {
-            states.front().copied()
-        };
-        status
-            .map(|status| AgentInfo {
-                status,
-                pane: "w9:p1".to_owned(),
-            })
-            .ok_or_else(|| HerdrError::NotFound(format!("no agent {target}")))
-    }
-
-    fn wait(
-        &self,
-        _target: &str,
-        until: &[AgentStatus],
-        timeout: Duration,
-    ) -> Result<(), HerdrError> {
-        self.waits.borrow_mut().push(timeout);
-        let now = self.states.borrow().front().copied();
-        if now.is_some_and(|now| until.contains(&now)) && !self.never_ready {
-            return Ok(());
-        }
-        Err(HerdrError::Timeout("timed out".to_owned()))
-    }
-
-    fn prompt(&self, target: &str, text: &str) -> Result<(), HerdrError> {
-        self.prompts
-            .borrow_mut()
-            .push((target.to_owned(), text.to_owned()));
-        Ok(())
-    }
-
-    fn create_worktree(
-        &self,
-        _branch: &str,
-        _base: &str,
-        _label: &str,
-    ) -> Result<Worktree, HerdrError> {
-        Ok(Worktree {
-            workspace: "w9".to_owned(),
-            pane: "w9:p1".to_owned(),
-            path: WORKTREE.to_owned(),
-        })
-    }
-
-    fn start(
-        &self,
-        _name: &str,
-        _kind: &str,
-        _pane: &str,
-        _args: &[String],
-    ) -> Result<(), HerdrError> {
-        if self.start_blocked {
-            return Err(HerdrError::NotReady("blocked at startup".to_owned()));
-        }
-        Ok(())
-    }
-
-    fn screen(&self, _target: &str) -> Result<String, HerdrError> {
-        Ok(self.screen.clone())
-    }
-
-    fn press_enter(&self, _target: &str) -> Result<(), HerdrError> {
-        *self.enters.borrow_mut() += 1;
-        Ok(())
-    }
-}
-
-/// A code host with at most one pull request.
-#[derive(Default)]
-struct FakeForge(Option<PullRequest>);
-
-impl ForgePort for FakeForge {
-    fn pull_request(&self, _branch: &str) -> Result<Option<PullRequest>, ForgeError> {
-        Ok(self.0.clone())
-    }
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("tools-agents-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    dir
-}
-
-/// A state file recording task 7 of a run coordinated from `w1:p1`.
-fn recorded(name: &str) -> StateFile {
-    let path = scratch(name).join("state.json");
-    let _ = std::fs::remove_file(&path);
-    let store = StateFile::new(path);
-    store
-        .update(&mut |run: &mut Run| {
-            run.coordinator = Some("w1:p1".to_owned());
-            run.tasks = vec![Task {
-                id: 7,
-                issues: vec![7],
-                agent: "w7".to_owned(),
-                pane: Some("w9:p1".to_owned()),
-                branch: "feat/7".to_owned(),
-                ..Task::default()
-            }];
-        })
-        .expect("state written");
-    store
-}
-
-/// Runs `tools agents <words>`; the text, the exit code and the JSON output.
-fn agents(
-    words: &[&str],
-    herdr: &FakeHerdr,
-    store: &StateFile,
-    forge: &FakeForge,
-) -> (String, u8, String) {
-    let line = ["tools", "agents"]
-        .into_iter()
-        .chain(words.iter().copied())
-        .map(str::to_owned);
-    let arguments = match parse_command_line(line) {
-        Ok(Invocation::Agents(arguments)) => arguments,
-        other => panic!("not an agents command line: {other:?}"),
-    };
-    let ports = Ports {
-        herdr,
-        store,
-        forge,
-        pane: Some("w1:p1".to_owned()),
-        state_path: store.path().to_path_buf(),
-        shell_pause: Duration::ZERO,
-    };
-    let mut out = Vec::new();
-    let exit = run_with(&arguments, &ports, &mut out).unwrap_or_else(|exit| exit);
-    let out = String::from_utf8(out).expect("utf-8");
-    (exit.text.clone(), exit.code, out)
-}
-
-fn task(store: &StateFile) -> Task {
-    let run = store.load().expect("readable").expect("a run");
-    run.task(7).expect("task 7").clone()
-}
 
 const DONE: [&str; 11] = [
     "report",
@@ -389,12 +212,11 @@ fn spawn_refuses_a_task_already_in_the_run() {
 fn status_joins_the_state_file_herdr_and_the_code_host() {
     let store = recorded("status");
     let herdr = FakeHerdr::in_states(&[AgentStatus::Done]);
-    let forge = FakeForge(Some(PullRequest {
-        url: "https://x/pull/1".to_owned(),
-        state: PullRequestState::Open,
+    let forge = FakeForge::with(tools_core::application::agents::PullRequest {
         head: "abc".to_owned(),
         checks: Checks::Failed,
-    }));
+        ..pull_request()
+    });
     let (text, code, json) = agents(&["status", "--json"], &herdr, &store, &forge);
     assert_eq!(code, 0, "{text}");
     for shown in ["w7", "done", "feat/7", "https://x/pull/1", "failed"] {
@@ -447,4 +269,12 @@ fn herdr_error_codes_are_told_apart() {
     }
     let missing = HerdrCli::new("tools-no-such-herdr", &dir);
     assert_eq!(missing.press_enter("w1"), Err(HerdrError::Missing));
+}
+
+#[test]
+fn spawn_records_the_scratch_directory() {
+    let screen = format!("{WORKTREE}\n❯ {TRUST}\n  No, exit");
+    let (_, store, text, code) = spawn("scratch-dir", &screen, &["--scratch", "/tmp/run/7"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(task(&store).scratch.as_deref(), Some("/tmp/run/7"));
 }

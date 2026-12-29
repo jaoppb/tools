@@ -98,6 +98,10 @@ fn compare(
     pull_request: Option<&PullRequest>,
     differences: &mut Vec<String>,
 ) {
+    if task.cleaned {
+        // Its agent and worktree are gone on purpose.
+        return;
+    }
     let mut differs = |what: String| differences.push(format!("task {}: {what}", task.id));
     match agent {
         None => differs(format!("agent {} is not running", task.agent)),

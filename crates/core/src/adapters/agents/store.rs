@@ -148,6 +148,10 @@ struct WireTask {
     open_question: Option<String>,
     pr_url: Option<String>,
     head_sha: Option<String>,
+    #[serde(default)]
+    scratch: Option<String>,
+    #[serde(default)]
+    cleaned: bool,
 }
 
 impl From<Wire> for Run {
@@ -192,6 +196,8 @@ impl From<WireTask> for Task {
             open_question: wire.open_question,
             pr_url: wire.pr_url,
             head_sha: wire.head_sha,
+            scratch: wire.scratch,
+            cleaned: wire.cleaned,
         }
     }
 }
@@ -215,6 +221,8 @@ impl From<Task> for WireTask {
             open_question: task.open_question,
             pr_url: task.pr_url,
             head_sha: task.head_sha,
+            scratch: task.scratch,
+            cleaned: task.cleaned,
         }
     }
 }

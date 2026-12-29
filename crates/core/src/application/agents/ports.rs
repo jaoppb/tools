@@ -108,6 +108,13 @@ pub trait HerdrPort {
     /// sent but no activity was seen.
     fn prompt(&self, target: &str, text: &str) -> Result<(), HerdrError>;
 
+    /// Removes the worktree of `workspace` and closes it, only when it is clean.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HerdrError`]; [`HerdrError::NotFound`] when there is no such workspace.
+    fn remove_worktree(&self, workspace: &str) -> Result<(), HerdrError>;
+
     /// Creates a worktree on the new `branch` from `base`, with a workspace labelled `label`.
     ///
     /// # Errors
@@ -229,6 +236,16 @@ pub struct PullRequest {
     pub head: String,
     /// The checks.
     pub checks: Checks,
+    /// Whether it is a draft.
+    pub draft: bool,
+    /// Whether it can be merged.
+    pub mergeable: Mergeable,
+    /// Whether a reviewer asked for changes.
+    pub changes_requested: bool,
+    /// The branch it merges into.
+    pub base: String,
+    /// The issues of this repository it closes when merged.
+    pub closes: Vec<u64>,
 }
 
 /// The code host.
@@ -239,4 +256,191 @@ pub trait ForgePort {
     ///
     /// Returns [`ForgeError`] when the host cannot be asked.
     fn pull_request(&self, branch: &str) -> Result<Option<PullRequest>, ForgeError>;
+
+    /// The head commits of the pull requests from `branch` that were merged into `base`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host cannot be asked.
+    fn merged_heads(&self, branch: &str, base: &str) -> Result<Vec<String>, ForgeError>;
+
+    /// Whether `base` on the host has the commit `sha`; `false` when the host has no such commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host cannot be asked.
+    fn contained(&self, base: &str, sha: &str) -> Result<bool, ForgeError>;
+
+    /// The method the repository allows: a merge commit, else squash, else rebase.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host cannot be asked.
+    fn merge_method(&self) -> Result<MergeMethod, ForgeError>;
+
+    /// Merges the pull request at `url`, only while its head is still `head`, without
+    /// administrator rights.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host refuses.
+    fn merge(&self, url: &str, method: MergeMethod, head: &str) -> Result<(), ForgeError>;
+
+    /// Whether the issue is still open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host cannot be asked.
+    fn issue_open(&self, issue: u64) -> Result<bool, ForgeError>;
+
+    /// Opens a pull request from `branch` into `base`; returns its URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host refuses.
+    fn open_pull_request(
+        &self,
+        base: &str,
+        branch: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<String, ForgeError>;
+
+    /// Sets the body, and the title when given, of the pull request of `branch`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForgeError`] when the host refuses.
+    fn edit_pull_request(
+        &self,
+        branch: &str,
+        title: Option<&str>,
+        body: &str,
+    ) -> Result<(), ForgeError>;
+}
+
+/// Whether the host can merge a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mergeable {
+    /// No conflicts.
+    Yes,
+    /// It conflicts with its base.
+    Conflicting,
+    /// The host has not worked it out.
+    Unknown,
+}
+
+/// How a pull request is merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeMethod {
+    /// A merge commit.
+    Merge,
+    /// One squashed commit.
+    Squash,
+    /// Rebased commits.
+    Rebase,
+}
+
+impl MergeMethod {
+    /// `gh pr merge`'s word for it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Squash => "squash",
+            Self::Rebase => "rebase",
+        }
+    }
+}
+
+/// How `git` fails.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct GitPortError(pub String);
+
+/// The local repository, its `origin` remote and its worktrees.
+pub trait GitPort {
+    /// Fetches `base` from `origin`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn fetch(&self, base: &str) -> Result<(), GitPortError>;
+
+    /// The commit the local `branch` is at; `None` when there is no such branch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn branch_tip(&self, branch: &str) -> Result<Option<String>, GitPortError>;
+
+    /// The commit `branch` is at on `origin`; `None` when `origin` has no such branch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn remote_tip(&self, branch: &str) -> Result<Option<String>, GitPortError>;
+
+    /// Deletes the local `branch`, only while it is at `expected`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn delete_branch(&self, branch: &str, expected: &str) -> Result<(), GitPortError>;
+
+    /// Deletes `branch` on `origin`, only while it is at `expected`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn delete_remote_branch(&self, branch: &str, expected: &str) -> Result<(), GitPortError>;
+
+    /// The branch checked out in `worktree`; `None` on a detached `HEAD`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn checked_out(&self, worktree: &str) -> Result<Option<String>, GitPortError>;
+
+    /// The commit `worktree` is at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn head(&self, worktree: &str) -> Result<String, GitPortError>;
+
+    /// The changed and untracked files of `worktree`, ignored ones excluded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn uncommitted(&self, worktree: &str) -> Result<Vec<String>, GitPortError>;
+
+    /// The files `branch` changes since it left `origin/<base>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn changed_since_base(&self, base: &str, branch: &str) -> Result<Vec<String>, GitPortError>;
+
+    /// Whether `worktree` has every commit of `origin/<base>`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git fails.
+    fn up_to_date(&self, worktree: &str, base: &str) -> Result<bool, GitPortError>;
+
+    /// Pushes `branch` from `worktree` to `origin`, never forced.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] with what git said when it is rejected.
+    fn push(&self, worktree: &str, branch: &str) -> Result<(), GitPortError>;
+
+    /// Removes the worktree at `path`, only when it is clean.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GitPortError`] when git refuses.
+    fn remove_worktree(&self, path: &str) -> Result<(), GitPortError>;
 }

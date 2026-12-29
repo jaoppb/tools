@@ -1,26 +1,30 @@
 //! `tools agents`: coordinate agents running in Herdr. Workers `report`, the coordinator sends
-//! `go` and `hold`, `spawn` starts a worker and `status` shows the run.
+//! `go` and `hold`, `spawn` starts a worker and `status` shows the run. A worker ends with
+//! `finish`; the coordinator goes on with `pr check`, `pr merge` and `cleanup`, and `overlap`
+//! shows the files two running tasks both change.
 //!
 //! No verb types into a pane that has a dialog open: `report`, `go` and `hold` never press a
 //! key, and `spawn` presses one Enter only on a recognised trust prompt for the worktree it
 //! just created.
 //!
-//! Exit codes: 0 ok, 1 refused (nothing sent, or not confirmed received), 2 could not run.
+//! Exit codes: 0 ok, 1 refused (the verb will not do it, something was not confirmed, or
+//! `cleanup` kept something it could not prove), 2 could not run.
 
 pub mod cli;
+mod land;
 mod report;
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tools_core::adapters::agents::{GhForge, StateFile};
+use tools_core::adapters::agents::{GhForge, GitRepository, StateFile};
 use tools_core::adapters::git::Git;
 use tools_core::adapters::github::runner::GhRunner;
 use tools_core::adapters::herdr::HerdrCli;
 use tools_core::application::agents::{
-    DeliveryError, ForgePort, HerdrPort, SendError, SpawnError, SpawnRequest, StatePort, Waits,
-    send, spawn, status,
+    DeliveryError, ForgePort, GitPort, HerdrPort, SendError, SpawnError, SpawnRequest, StatePort,
+    Waits, send, spawn, status,
 };
 
 use crate::Exit;
@@ -32,6 +36,9 @@ const STATE_FILE: &str = "tools-agents/state.json";
 /// How long the new pane's shell is given between tries to start the agent.
 const SHELL_PAUSE: Duration = Duration::from_secs(5);
 
+/// How long to pause between two looks at a pull request.
+const POLL: Duration = Duration::from_secs(10);
+
 /// What the verbs reach the outside through.
 pub struct Ports<'a> {
     /// The Herdr session.
@@ -40,12 +47,20 @@ pub struct Ports<'a> {
     pub store: &'a dyn StatePort,
     /// The code host.
     pub forge: &'a dyn ForgePort,
+    /// The repository.
+    pub git: &'a dyn GitPort,
     /// The pane this process runs in.
     pub pane: Option<String>,
     /// Where the state is, to name it in messages.
     pub state_path: PathBuf,
     /// How long to pause while a new shell loads.
     pub shell_pause: Duration,
+    /// How long to pause between two looks at a pull request.
+    pub poll: Duration,
+    /// The directory this process runs in.
+    pub cwd: PathBuf,
+    /// The system's temporary directory.
+    pub temp: PathBuf,
 }
 
 /// Runs a `tools agents` verb against Herdr, `gh` and the repository of the current directory.
@@ -65,13 +80,18 @@ pub fn run(arguments: &Arguments) -> Result<Exit, Exit> {
     let herdr = HerdrCli::new("herdr", &directory);
     let forge = GhForge::new(GhRunner::default(), &directory);
     let store = StateFile::new(path.clone());
+    let git = GitRepository::new(&directory);
     let ports = Ports {
         herdr: &herdr,
         store: &store,
         forge: &forge,
+        git: &git,
         pane: std::env::var("HERDR_PANE_ID").ok(),
         state_path: path,
         shell_pause: SHELL_PAUSE,
+        poll: POLL,
+        cwd: directory.clone(),
+        temp: std::env::temp_dir(),
     };
     run_with(arguments, &ports, &mut std::io::stdout().lock())
 }
@@ -90,6 +110,10 @@ pub fn run_with(
         Verb::Send(verb) => run_send(verb, arguments.json, ports, out),
         Verb::Status => run_status(arguments.json, ports, out),
         Verb::Spawn(verb) => run_spawn(verb, arguments.json, ports, out),
+        Verb::Pr(verb) => land::pr(verb, arguments.json, ports, out),
+        Verb::Cleanup(verb) => land::cleanup(verb, arguments.json, ports, out),
+        Verb::Overlap => land::overlap(arguments.json, ports, out),
+        Verb::Finish(verb) => land::finish(verb, arguments.json, ports, out),
     }
 }
 
@@ -162,6 +186,7 @@ fn run_spawn(
         pr_policy: verb.pr_policy.clone(),
         coordinator,
         args: verb.args.clone(),
+        scratch: verb.scratch.as_ref().map(|path| path.display().to_string()),
         confirm_trust: verb.confirm_trust,
         shell_pause: ports.shell_pause,
     };

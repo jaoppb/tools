@@ -4,7 +4,9 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use serde_json::{Value, json};
-use tools_core::application::agents::{Sent, SpawnRequest, Spawned, StatusReport};
+use tools_core::application::agents::{
+    CleanupReport, Finished, Merged, Overlap, Sent, SpawnRequest, Spawned, StatusReport, Verdict,
+};
 use tools_core::domain::agents::Run;
 
 use crate::Exit;
@@ -82,6 +84,8 @@ pub fn status(run: &Run, report: &StatusReport) -> Value {
                 "last_go": task.last_go,
                 "last_hold": task.last_hold,
                 "head_sha": task.head_sha,
+                "scratch": task.scratch,
+                "cleaned": task.cleaned,
                 "pull_request": found.pull_request.as_ref().map(|pr| json!({
                     "url": pr.url,
                     "state": pr.state.name(),
@@ -110,7 +114,11 @@ pub fn status_text(run: &Run, report: &StatusReport) -> String {
     let _written = writeln!(text, "task  agent  state    branch  PR  checks").ok();
     for found in &report.tasks {
         let task = &found.task;
-        let agent = found.agent.map_or("gone", |status| status.name());
+        let agent = if task.cleaned {
+            "cleaned"
+        } else {
+            found.agent.map_or("gone", |status| status.name())
+        };
         let (pull_request, checks) = found.pull_request.as_ref().map_or_else(
             || ("none".to_owned(), "-"),
             |pr| {
@@ -135,4 +143,114 @@ pub fn status_text(run: &Run, report: &StatusReport) -> String {
         }
     }
     text.trim_end().to_owned()
+}
+
+pub fn checked(task: u64, verdict: &Verdict) -> Value {
+    let found = &verdict.pull_request;
+    json!({
+        "task": task,
+        "url": found.url,
+        "head": found.head,
+        "checks": found.checks.name(),
+        "mergeable": verdict.refusals.is_empty(),
+        "refusals": verdict.refusals,
+    })
+}
+
+pub fn checked_text(verdict: &Verdict) -> String {
+    let url = &verdict.pull_request.url;
+    if verdict.refusals.is_empty() {
+        return format!("{url} may be merged at {}", verdict.pull_request.head);
+    }
+    let mut text = format!("{url} may not be merged:");
+    for refusal in &verdict.refusals {
+        // Writing to a String cannot fail.
+        let _written = write!(text, "\n  {refusal}").ok();
+    }
+    text
+}
+
+pub fn merged(task: u64, merged: &Merged) -> Value {
+    json!({
+        "task": task,
+        "url": merged.url,
+        "head": merged.head,
+        "method": merged.method.name(),
+        "still_open": merged.still_open,
+    })
+}
+
+pub fn merged_text(merged: &Merged) -> String {
+    let mut text = format!(
+        "merged {} at {} ({})",
+        merged.url,
+        merged.head,
+        merged.method.name()
+    );
+    if !merged.still_open.is_empty() {
+        let open: Vec<String> = merged
+            .still_open
+            .iter()
+            .map(|issue| format!("#{issue}"))
+            .collect();
+        let _written = write!(text, "\nstill open: {}", open.join(", ")).ok();
+    }
+    text
+}
+
+pub fn cleaned(task: u64, report: &CleanupReport) -> Value {
+    json!({ "task": task, "removed": report.removed, "kept": report.kept })
+}
+
+pub fn cleaned_text(task: u64, report: &CleanupReport) -> String {
+    let mut text = format!("cleaned task {task}");
+    for removed in &report.removed {
+        let _written = write!(text, "\n  removed {removed}").ok();
+    }
+    for kept in &report.kept {
+        let _written = write!(text, "\n  kept {kept}").ok();
+    }
+    text
+}
+
+pub fn overlaps(found: &[Overlap]) -> Value {
+    let overlaps: Vec<Value> = found
+        .iter()
+        .map(|overlap| json!({ "file": overlap.file, "tasks": overlap.tasks }))
+        .collect();
+    json!({ "overlaps": overlaps })
+}
+
+pub fn overlaps_text(found: &[Overlap]) -> String {
+    if found.is_empty() {
+        return "no overlap between running tasks".to_owned();
+    }
+    let lines: Vec<String> = found
+        .iter()
+        .map(|overlap| {
+            let tasks: Vec<String> = overlap.tasks.iter().map(ToString::to_string).collect();
+            format!("{}  tasks {}", overlap.file, tasks.join(", "))
+        })
+        .collect();
+    lines.join("\n")
+}
+
+pub fn finished(task: u64, finished: &Finished) -> Value {
+    json!({
+        "task": task,
+        "url": finished.url,
+        "head": finished.head,
+        "opened": finished.opened,
+        "report": sent(&finished.sent),
+    })
+}
+
+pub fn finished_text(finished: &Finished) -> String {
+    let done = if finished.opened { "opened" } else { "updated" };
+    format!(
+        "{done} {} at {}\n{}",
+        finished.url,
+        finished.head,
+        sent_text(&finished.sent)
+    )
 }
