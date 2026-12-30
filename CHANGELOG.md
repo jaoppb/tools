@@ -8,7 +8,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Fixed
 
-- `tools agents spawn --scratch` refuses, before creating anything, a directory `cleanup` would keep, and `cleanup` accepts directories inside `/tmp`, its `TMPDIR` or the one `spawn` saw, so a different `TMPDIR` (as under `nix develop`) no longer leaves scratch behind (#320, #PRNUM)
+- `tools agents spawn --scratch` refuses, before creating anything, a directory `cleanup` would keep, and `cleanup` accepts directories inside `/tmp`, its `TMPDIR` or the one `spawn` saw, so a different `TMPDIR` (as under `nix develop`) no longer leaves scratch behind (#320, #322)
 
 ## [0.8.0] - 2026-12-30
 
