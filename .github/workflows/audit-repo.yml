@@ -1,0 +1,184 @@
+name: Audit Repository Configuration
+
+# Shared repository and ruleset audit for consumer repositories (#289).
+#
+# - On a push to the default branch: declares the `repo-audit` environment, verifies the App
+#   secrets are non-empty, mints a short-lived App token scoped to the calling repository, and
+#   runs `tools repo check` (settings, labels, milestones, rulesets).
+# - On any other event (pull requests including forks, workflow_dispatch, schedule, merge_group,
+#   or pushes to non-default branches): never references `repo-audit`, uses `GITHUB_TOKEN`, skips
+#   merge settings and rulesets, and prints a notice.
+#
+# Every `uses:` is pinned to a 40-character commit SHA, and no `./` action is referenced (inside a
+# called workflow `./` resolves in the caller's checkout). `jaoppb/tools/actions/setup` version is
+# kept in sync by `tools release bump` (`[[release.bump.pins]]` in `tools.toml`).
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Path to tools.toml inside the caller checkout
+        required: false
+        type: string
+        default: tools.toml
+      checkout-build:
+        description: Build tools from the caller checkout instead of installing a release (for jaoppb/tools only)
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  audit-full:
+    name: Audit Repository Configuration
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: repo-audit
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Validate config path
+        env:
+          CONFIG_PATH: ${{ inputs.config }}
+        run: |
+          if [ -z "${CONFIG_PATH}" ]; then
+            echo "::error::config input must not be empty"
+            exit 1
+          fi
+          case "${CONFIG_PATH}" in
+            /*)
+              echo "::error::config input must be a relative path, got '${CONFIG_PATH}'"
+              exit 1
+              ;;
+            -*)
+              echo "::error::config input must not start with '-', got '${CONFIG_PATH}'"
+              exit 1
+              ;;
+            ..|../*|*/../*|*/..)
+              echo "::error::config input must not contain a '..' segment, got '${CONFIG_PATH}'"
+              exit 1
+              ;;
+          esac
+
+      - name: Verify audit App secrets
+        env:
+          AUDIT_APP_ID: ${{ secrets.AUDIT_APP_ID }}
+          AUDIT_APP_PRIVATE_KEY: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "${AUDIT_APP_ID}" ] || [ -z "${AUDIT_APP_PRIVATE_KEY}" ]; then
+            echo "::error::AUDIT_APP_ID and AUDIT_APP_PRIVATE_KEY must be set in the repo-audit environment"
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        if: inputs.checkout-build
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Rust cache
+        if: inputs.checkout-build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build tools from checkout
+        if: inputs.checkout-build
+        run: |
+          cargo build --release --locked --package tools
+          echo "${PWD}/target/release" >> "${GITHUB_PATH}"
+
+      - name: Install tools
+        if: ${{ !inputs.checkout-build }}
+        uses: jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
+        with:
+          version: v0.7.1
+          cache: 'false'
+          github-token: ${{ github.token }}
+
+      - name: Mint audit GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.AUDIT_APP_ID }}
+          private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Run full repository audit
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          CONFIG_PATH: ${{ inputs.config }}
+        run: tools --config "${CONFIG_PATH}" repo check
+
+  audit-fallback:
+    name: Audit Repository Configuration (without settings/rulesets)
+    if: ${{ !(github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Validate config path
+        env:
+          CONFIG_PATH: ${{ inputs.config }}
+        run: |
+          if [ -z "${CONFIG_PATH}" ]; then
+            echo "::error::config input must not be empty"
+            exit 1
+          fi
+          case "${CONFIG_PATH}" in
+            /*)
+              echo "::error::config input must be a relative path, got '${CONFIG_PATH}'"
+              exit 1
+              ;;
+            -*)
+              echo "::error::config input must not start with '-', got '${CONFIG_PATH}'"
+              exit 1
+              ;;
+            ..|../*|*/../*|*/..)
+              echo "::error::config input must not contain a '..' segment, got '${CONFIG_PATH}'"
+              exit 1
+              ;;
+          esac
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        if: inputs.checkout-build
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Rust cache
+        if: inputs.checkout-build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build tools from checkout
+        if: inputs.checkout-build
+        run: |
+          cargo build --release --locked --package tools
+          echo "${PWD}/target/release" >> "${GITHUB_PATH}"
+
+      - name: Install tools
+        if: ${{ !inputs.checkout-build }}
+        uses: jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557 # v0.7.1
+        with:
+          version: v0.7.1
+          github-token: ${{ github.token }}
+
+      - name: Run repository audit (labels and milestones only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CONFIG_PATH: ${{ inputs.config }}
+        run: |
+          echo "::notice::Merge settings and rulesets were not checked on ${GITHUB_EVENT_NAME} (run on push to the default branch with the repo-audit environment)."
+          tools --config "${CONFIG_PATH}" repo check --skip settings --skip rulesets
