@@ -6,6 +6,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
 > **Migration guide:** [v0.7.1 → v0.8.0](docs/migrations/v0.8.0.md).
 
 ### Added
@@ -16,20 +18,12 @@ Every pull request that changes config, the CLI, the action, the release flow or
 - `tools agents finish`, `pr check`, `pr merge`, `cleanup` and `overlap` take a task's work from a pushed branch to a removed worktree: `finish` pushes, opens or updates the pull request and sends `[DONE]`; `pr merge` merges only a clean pull request at its verified head; `cleanup` deletes only what is proven on the base or merged; `spawn --scratch` records a directory for `cleanup` to delete (#306, #308)
 - `tools design generate [--platform <name>]` renders platform theme files deterministically from the DTCG token file via `[[design.platforms.<name>.outputs]]` MiniJinja templates (`$extensions` pass-through, `resolved` `differs` overrides, `missing` omitted, repo-root/`.git/` path confinement, atomic render-all-then-write), and `tools design check` reports `design/generated-stale` on missing or differing outputs (#232)
 - `tools design generate` adds the built-in `emitter = "compose"` output for Material 3 `ColorScheme`s (36 roles), `Typography` (15 slots), and `radius`/`spacing` `Dp` constants with `package`, `typography_name`, and `color_schemes` configuration, plus `design/emitter-target-unknown` and `design/emitter-target-unhandled` checks (#298)
-<<<<<<< HEAD
-- `tools design check` adds platform-neutral `lint_files` and opt-in `[design.platforms.<name>.extract]` (`css-custom-properties` and `pattern` extractors with colour normalisation, per-theme `target`/value verification, repo-root path confinement, and load-time validation) (#217)
-
-### Changed
-
-- `flate2`, `object` and `tar` are built only with the `release` feature (still included in `default`) (#291)
-=======
 - `tools design check` adds platform-neutral `lint_files` and opt-in `[design.platforms.<name>.extract]` (`css-custom-properties` and `pattern` extractors with colour normalisation, per-theme `target`/value verification, repo-root path confinement, and load-time validation) (#217)
 - Shared reusable repository and ruleset audit workflow (`.github/workflows/audit-repo.yml`) for consumer repositories: runs the full `tools repo check` with a `repo-audit` environment GitHub App token on default-branch pushes and falls back to `GITHUB_TOKEN` with `--skip settings --skip rulesets` and a notice on pull requests and other events (#289)
 
 ### Changed
 
 - `flate2`, `object` and `tar` are built only with the `release` feature (still included in `default`) (#291)
->>>>>>> e315aaa (chore: document shared repo-audit setup and changelog (#289))
 
 ## [0.7.1] - 2026-12-22
 
@@ -252,7 +246,8 @@ Migration guide: none, this is the first release.
 - Issue templates, the PR template, merge-commit settings, Lefthook hooks, CI and the release workflow (#1, #3, #6, #7, #19)
 - Workspace architecture rules with arch-lint (#5)
 
-[Unreleased]: https://github.com/jaoppb/tools/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/jaoppb/tools/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/jaoppb/tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/jaoppb/tools/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/jaoppb/tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jaoppb/tools/compare/v0.5.1...v0.6.0
