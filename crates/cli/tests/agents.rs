@@ -244,17 +244,14 @@ fn status_without_a_run_says_so() {
 #[cfg(unix)]
 #[test]
 fn herdr_error_codes_are_told_apart() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = scratch("herdr-cli");
-    let program = dir.join("herdr");
+    // Run through `sh`, as below: `sh agent get <code>` reads the script `agent`.
     std::fs::write(
-        &program,
-        "#!/bin/sh\nprintf '{\"error\":{\"code\":\"%s\",\"message\":\"said\"}}' \"$3\" >&2\nexit 1\n",
+        dir.join("agent"),
+        "printf '{\"error\":{\"code\":\"%s\",\"message\":\"said\"}}' \"$2\" >&2\nexit 1\n",
     )
     .expect("script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let herdr = HerdrCli::new(program.to_str().expect("utf-8"), &dir);
+    let herdr = HerdrCli::new("sh", &dir);
     let said = || "said".to_owned();
     for (code, expected) in [
         ("agent_not_found", HerdrError::NotFound(said())),
@@ -264,11 +261,47 @@ fn herdr_error_codes_are_told_apart() {
         ("agent_prompt_stalled", HerdrError::Timeout(said())),
         ("something_else", HerdrError::Failed(said())),
     ] {
-        // The script answers with its third argument as the code.
+        // The script answers with the target as the code.
         assert_eq!(herdr.agent(code), Err(expected), "{code}");
     }
     let missing = HerdrCli::new("tools-no-such-herdr", &dir);
     assert_eq!(missing.press_enter("w1"), Err(HerdrError::Missing));
+}
+
+#[test]
+fn herdr_creates_the_worktree_in_the_repository_of_its_directory() {
+    let dir = scratch("herdr-repository");
+    // `sh worktree ...` reads the script of that name: executing a file the test has just
+    // written can fail with "Text file busy" while other tests fork.
+    let (script_path, log) = (dir.join("worktree"), dir.join("log"));
+    let created = r#"{"result":{"root_pane":{"workspace_id":"w9","pane_id":"w9:p1"},"worktree":{"path":"/w"}}}"#;
+    for (source, from) in [
+        (
+            r#"{"source_workspace_id":"w2","repo_root":"/repo"}"#,
+            "--workspace w2",
+        ),
+        (r#"{"repo_root":"/repo"}"#, "--cwd /repo"),
+    ] {
+        let script = format!(
+            "echo \"$*\" >>'{}'\ncase $1 in\nlist) echo '{{\"result\":{{\"source\":{source}}}}}' ;;\n*) echo '{created}' ;;\nesac\n",
+            log.display()
+        );
+        std::fs::write(&script_path, script).expect("script");
+        let _ = std::fs::remove_file(&log);
+
+        HerdrCli::new("sh", &dir)
+            .create_worktree("fix/7", "main", "fix-7")
+            .expect("created");
+
+        // Herdr otherwise picks the repository of the focused workspace.
+        assert_eq!(
+            std::fs::read_to_string(&log).expect("log"),
+            format!(
+                "list --cwd {}\ncreate {from} --branch fix/7 --base main --label fix-7 --no-focus\n",
+                dir.display()
+            )
+        );
+    }
 }
 
 #[test]
