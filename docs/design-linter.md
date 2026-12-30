@@ -184,6 +184,8 @@ the other checks have nothing to read.
 | `design/surface-unexpected` | a `*.md` in the surfaces directory that is not `required` |
 | `design/rules-copy-stale` | an adapter's checked-in copy of `tools design rules --format json` that is missing or differs |
 | `design/generated-stale` | a declared `outputs` file that is missing or differs byte-for-byte from `tools design generate` |
+| `design/emitter-target-unknown` | a `material.*` target not in the Compose emitter's role/slot list, or a `radius`/`spacing` target that is not a valid Kotlin identifier outside `material.` |
+| `design/emitter-target-unhandled` | a non-`missing` target on a platform with the Compose emitter that the emitter does not write, extraction does not resolve, and no template output covers |
 
 ## `tools design generate`
 
@@ -197,7 +199,10 @@ Each `[[design.platforms.<name>.outputs]]` entry declares:
 
 - `path`: relative destination path inside the repository root (unique across all platforms).
 - `template`: relative MiniJinja template path inside the repository root (mutually exclusive with `emitter`).
-- `emitter`: reserved for built-in emitters (mutually exclusive with `template`; unknown emitters fail config validation).
+- `emitter`: built-in emitter name (currently `"compose"`; mutually exclusive with `template`).
+- `package`: required Kotlin package name when `emitter = "compose"`.
+- `typography_name`: optional top-level `Typography` variable name for `emitter = "compose"` (default `"AppTypography"`).
+- `color_schemes`: optional map of theme name to `ColorScheme` variable name for `emitter = "compose"` (default `"<Theme>ColorScheme"`).
 
 ### `status` semantics on a generated platform
 
@@ -208,6 +213,21 @@ A platform that declares `outputs` is not `lint_only`, so every token needs a `s
 - `missing`: the token is omitted from `groups` in the template context so templates never emit it.
 
 When a platform declares both `extract` and a template output, `design/platform-target-unknown` is suppressed for targets extraction does not find, while found targets are still value-compared.
+
+### Built-in Compose emitter (`emitter = "compose"`)
+
+When an output sets `emitter = "compose"`, `tools design generate` writes a single deterministic Kotlin file declaring:
+
+- one `val <Theme>ColorScheme: ColorScheme = darkColorScheme(...)` (when the theme name contains `dark`, case-insensitive) or `lightColorScheme(...)` per theme in `[design].themes`;
+- `val <typography_name>: Typography = Typography(...)`;
+- top-level `val <target>: Dp = <value>.dp` constants for `radius` and `spacing` tokens.
+
+**Target rules:**
+
+- `color` tokens map into the `material.` namespace (`material.<role>`). Supported Material 3 `ColorScheme` roles (36): `primary`, `onPrimary`, `primaryContainer`, `onPrimaryContainer`, `inversePrimary`, `secondary`, `onSecondary`, `secondaryContainer`, `onSecondaryContainer`, `tertiary`, `onTertiary`, `tertiaryContainer`, `onTertiaryContainer`, `background`, `onBackground`, `surface`, `onSurface`, `surfaceVariant`, `onSurfaceVariant`, `surfaceTint`, `inverseSurface`, `inverseOnSurface`, `error`, `onError`, `errorContainer`, `onErrorContainer`, `outline`, `outlineVariant`, `scrim`, `surfaceBright`, `surfaceDim`, `surfaceContainer`, `surfaceContainerLow`, `surfaceContainerLowest`, `surfaceContainerHigh`, `surfaceContainerHighest`.
+- `typography` tokens map into the `material.` namespace (`material.<slot>`). Supported Material 3 `Typography` slots (15): `displayLarge`, `displayMedium`, `displaySmall`, `headlineLarge`, `headlineMedium`, `headlineSmall`, `titleLarge`, `titleMedium`, `titleSmall`, `bodyLarge`, `bodyMedium`, `bodySmall`, `labelLarge`, `labelMedium`, `labelSmall`.
+- `radius` and `spacing` tokens are selected by group and written as `val <target>: Dp`; `<target>` must be a valid Kotlin identifier outside `material.`.
+- Unknown names under `material.` (or invalid `radius`/`spacing` identifiers) report `design/emitter-target-unknown` in `tools design check` and make `tools design generate` exit 2 without writing. Non-`missing` targets outside the emitter's scope are ignored by the emitter and must be covered by `extract` or a `template` output on the same platform, otherwise `tools design check` reports `design/emitter-target-unhandled` (`generate` does not read hand-written sources and does not fail on `design/emitter-target-unhandled`).
 
 ### Template data model
 
@@ -518,3 +538,4 @@ do not apply to Compose and are not checked.
   iced API (`stub/`) and one file per rule under `ui/` with the findings it must produce (`.stderr`).
 - `crates/core/tests/fixtures/design/compose/` is a minimal Jetpack Compose project: its catalogue,
   a stub of the Compose API (`stub/`) and passing/failing cases per rule under `ui/`.
+- `crates/core/tests/fixtures/design/compose-emitter/` is a minimal Compose emitter project with two themes, a `differs` token, typography, radius, spacing, and its golden `out/ThemeTokens.kt`.
