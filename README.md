@@ -119,7 +119,7 @@ tools repo check --skip settings                    # repeatable: settings, labe
 tools repo check --skip settings --skip rulesets
 ```
 
-`--skip` exists on bare `check` only. With the GitHub Action, pass it as `repo-args: '--skip settings'`.
+`--skip` exists on bare `check` only. With the GitHub Action, pass it as `repo-args: '--skip settings'`. To run the full settings and ruleset audit on default-branch pushes using a dedicated GitHub App in CI (and skip them with a notice on pull requests), use the shared reusable workflow documented in [Shared repository & ruleset audit](docs/multi-repo-onboarding.md#shared-repository--ruleset-audit-jaoppbtoolsgithubworkflowsaudit-repoyml).
 
 A final release bump declares its milestone closed before GitHub does. `repo check` accepts that, with a `pending close` notice, for the `<tag_prefix>X.Y.Z` milestone of the checkout's `[release]` version while nothing but its bump issue is open in it; `repo sync` closes it.
 

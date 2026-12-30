@@ -407,6 +407,37 @@ jobs:
       - run: tools repo check
 ```
 
+### Shared repository & ruleset audit (`jaoppb/tools/.github/workflows/audit-repo.yml`)
+
+`GITHUB_TOKEN` cannot read ruleset `bypass_actors` (GitHub returns them only to a caller with write access to the ruleset) and may not read all settings on private repositories. Instead of copying a custom workflow into every repository, call the shared reusable workflow `.github/workflows/audit-repo.yml`:
+
+- **On a push to the default branch**: it enters the `repo-audit` environment, verifies `AUDIT_APP_ID` and `AUDIT_APP_PRIVATE_KEY` are non-empty, mints a short-lived GitHub App token scoped to the calling repository, and runs `tools repo check` (settings, labels, milestones, rulesets).
+- **On any other event** (pull requests including forks, `workflow_dispatch`, `schedule`, `merge_group`, pushes to non-default branches): it never references `repo-audit`, uses `GITHUB_TOKEN`, runs `tools repo check --skip settings --skip rulesets`, and prints a notice.
+
+Setup in a consumer repository:
+
+1. **Create a dedicated GitHub App** (recommended: one App per repository for a smaller blast radius and independent key rotation; one shared App installed across an organization's repositories is also supported). Grant it **Repository permissions**:
+   - **Administration**: Read and write (required so GitHub returns `bypass_actors` on rulesets)
+   - **Metadata**: Read-only
+   Install the App on the target repository.
+2. **Create the `repo-audit` environment** in the repository's Settings → Environments, and restrict **Deployment branches and tags** to the default branch (`main`).
+3. **Add environment secrets** to `repo-audit`:
+   - `AUDIT_APP_ID`: the App's numeric ID
+   - `AUDIT_APP_PRIVATE_KEY`: the App's generated `.pem` private key
+4. **Declare `[github.rulesets]` in `tools.toml`** if you previously checked rulesets with a custom script (for example `just ruleset-check`), then delete the custom script.
+5. **Call the reusable workflow** pinned by a 40-character commit SHA (never pass `secrets: inherit`, and use `pull_request`, never `pull_request_target`):
+
+```yaml
+  repo-check:
+    name: Audit Repository Configuration
+    uses: jaoppb/tools/.github/workflows/audit-repo.yml@<40-char-commit-sha>
+    with:
+      config: tools.toml # optional, defaults to tools.toml
+    permissions:
+      contents: read
+      issues: read
+```
+
 ### Release tagging (`jaoppb/tools/actions/release-tag`)
 
 `actions/release-tag` runs `tools release tag` in a workflow: tag the version when a push to the release branch bumps it, and tag or re-release by hand (`workflow_dispatch`) as recovery. The repository needs a `[release]` table. Pinned to a release tag (`@v0.4.0`, `@v0.4.0-rc.1`), the action installs that release's binary; at another ref it installs the latest release unless `version` is given. Tags pushed with `GITHUB_TOKEN` do not trigger other workflows, so call your release job from the same workflow with the `tag` output:
