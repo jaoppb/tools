@@ -1,13 +1,13 @@
 //! The `[design]` table of `tools.toml`: the token file, the themes, the documents that must
 //! describe the tokens, the platforms, and the parameters of the lint rules.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 
 use crate::domain::design::{
-    Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor, GroupKind, Lint, Platform,
-    Severity, Surfaces,
+    Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor, GroupKind, Lint, Output,
+    OutputKind, Platform, Severity, Surfaces,
 };
 
 /// `[design]`.
@@ -112,6 +112,19 @@ struct PlatformConfig {
     lint_files: Vec<String>,
     #[serde(default)]
     extract: Option<ExtractConfig>,
+    #[serde(default)]
+    outputs: Vec<OutputConfig>,
+}
+
+/// `[[design.platforms.<name>.outputs]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutputConfig {
+    path: String,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    emitter: Option<String>,
 }
 
 /// `[design.platforms.<name>.extract]`.
@@ -249,6 +262,7 @@ impl TryFrom<DesignConfig> for Design {
                 other => return Err(DesignError::UnknownPreset(other.to_owned())),
             }
         }
+        let mut seen_output_paths = BTreeSet::new();
         let platforms = config
             .platforms
             .into_iter()
@@ -257,6 +271,7 @@ impl TryFrom<DesignConfig> for Design {
                     .extract
                     .map(|extract| validate_extract(&name, extract))
                     .transpose()?;
+                let outputs = validate_outputs(&name, platform.outputs, &mut seen_output_paths)?;
                 Ok((
                     name,
                     Platform {
@@ -264,6 +279,7 @@ impl TryFrom<DesignConfig> for Design {
                         rust_files: platform.rust_files,
                         lint_files: platform.lint_files,
                         extract,
+                        outputs,
                     },
                 ))
             })
@@ -297,6 +313,57 @@ impl TryFrom<DesignConfig> for Design {
             severities: severities(config.severity),
         })
     }
+}
+
+fn validate_outputs(
+    platform: &str,
+    outputs: Vec<OutputConfig>,
+    seen_paths: &mut BTreeSet<String>,
+) -> Result<Vec<Output>, DesignError> {
+    let invalid = |reason: &str| DesignError::InvalidOutput {
+        platform: platform.to_owned(),
+        reason: reason.to_owned(),
+    };
+    outputs
+        .into_iter()
+        .map(|output| {
+            if output.path.trim().is_empty() {
+                return Err(invalid("`path` must not be empty"));
+            }
+            if !seen_paths.insert(output.path.clone()) {
+                return Err(DesignError::DuplicateOutputPath { path: output.path });
+            }
+            let kind = match (output.template, output.emitter) {
+                (Some(_), Some(_)) => {
+                    return Err(invalid(
+                        "`template` and `emitter` are mutually exclusive; set only one",
+                    ));
+                }
+                (None, None) => {
+                    return Err(invalid("either `template` or `emitter` must be set"));
+                }
+                (Some(template), None) => {
+                    if template.trim().is_empty() {
+                        return Err(invalid("`template` must not be empty"));
+                    }
+                    OutputKind::Template(template)
+                }
+                (None, Some(emitter)) => {
+                    if emitter.trim().is_empty() {
+                        return Err(invalid("`emitter` must not be empty"));
+                    }
+                    return Err(DesignError::UnknownEmitter {
+                        platform: platform.to_owned(),
+                        emitter,
+                    });
+                }
+            };
+            Ok(Output {
+                path: output.path,
+                kind,
+            })
+        })
+        .collect()
 }
 
 fn validate_extract(platform: &str, config: ExtractConfig) -> Result<Extract, DesignError> {

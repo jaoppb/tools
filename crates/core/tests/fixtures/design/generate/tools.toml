@@ -1,0 +1,18 @@
+[github.repository]
+owner = "acme"
+name = "generate"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.web]
+[[design.platforms.web.outputs]]
+path = "out/tokens.css"
+template = "templates/tokens.css.j2"
+
+[design.platforms.compose]
+[[design.platforms.compose.outputs]]
+path = "out/Theme.kt"
+template = "templates/Theme.kt.j2"

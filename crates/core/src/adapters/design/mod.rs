@@ -1,10 +1,13 @@
 //! Reads the files `[design]` names, runs the checks over them, and renders the result.
 
 pub mod extract;
+#[cfg(feature = "design")]
+pub mod generate;
 pub mod migrate;
 pub mod report;
 pub mod tokens;
 
+use std::fmt;
 use std::path::Path;
 
 use crate::domain::design::{self, Design, Finding, Sources, TokenSet};
@@ -16,16 +19,64 @@ pub struct Checked {
     pub findings: Vec<Finding>,
 }
 
+/// Error returned by [`check`] when the run cannot complete (exit 2), carrying any findings
+/// already gathered before the failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckError {
+    /// Findings gathered before the failure.
+    pub findings: Vec<Finding>,
+    /// Why the run could not complete.
+    pub message: String,
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for CheckError {
+    fn from(message: String) -> Self {
+        Self {
+            findings: Vec::new(),
+            message,
+        }
+    }
+}
+
 /// Reads every file of `design` under `root` and checks them.
 ///
 /// # Errors
 ///
-/// Returns an error when a configured platform path escapes `root` or extraction cannot run.
-pub fn check(root: &Path, design: &Design) -> Result<Checked, String> {
+/// Returns an error when a configured platform path escapes `root`, extraction cannot run, or
+/// rendering a declared template output fails.
+pub fn check(root: &Path, design: &Design) -> Result<Checked, CheckError> {
     let sources = load(root, design)?;
-    Ok(Checked {
-        findings: design::check(design, &sources),
-    })
+    #[cfg_attr(not(feature = "design"), allow(unused_mut))]
+    let mut findings = design::check(design, &sources);
+    #[cfg(feature = "design")]
+    if sources.tokens.is_some() {
+        let skip_platforms: std::collections::BTreeSet<String> = design
+            .platforms
+            .keys()
+            .filter(|platform| {
+                let needle = format!(": {platform}.status must be one of ");
+                findings
+                    .iter()
+                    .any(|f| f.id == "design/platform-status" && f.message.contains(&needle))
+            })
+            .cloned()
+            .collect();
+        let generated =
+            generate::render_for_check(root, design, &skip_platforms).map_err(|message| {
+                CheckError {
+                    findings: findings.clone(),
+                    message,
+                }
+            })?;
+        findings.extend(design::check_generated(design, &generated));
+    }
+    Ok(Checked { findings })
 }
 
 /// The token file under `root`, parsed.

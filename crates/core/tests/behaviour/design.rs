@@ -517,7 +517,9 @@ impl ExtractProject {
     }
 
     fn check(&self) -> Result<Vec<Finding>, String> {
-        design::check(&self.0, &self.design()).map(|checked| checked.findings)
+        design::check(&self.0, &self.design())
+            .map(|checked| checked.findings)
+            .map_err(|err| err.message)
     }
 
     fn ids(&self) -> Vec<&'static str> {
@@ -825,4 +827,323 @@ themes = { Dark = ":root" }
         r#"{ "color": {} }"#,
     );
     assert!(proj.check().is_err());
+}
+
+#[test]
+fn invalid_outputs_config_is_rejected() {
+    let load = |toml: &str| {
+        let full = format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n{toml}");
+        load_from_str(&full)
+            .map_err(|e| e.to_string())
+            .and_then(|c| c.design().map_err(|e| e.to_string()))
+    };
+    let base = "[design]\ntokens = \"t.json\"\nthemes = [\"Dark\"]\n";
+    // Empty path
+    assert!(
+        load(&format!(
+            "{base}[[design.platforms.web.outputs]]\npath = \"\"\ntemplate = \"a.j2\"\n"
+        ))
+        .is_err()
+    );
+    // Empty template
+    assert!(
+        load(&format!(
+            "{base}[[design.platforms.web.outputs]]\npath = \"out.css\"\ntemplate = \"\"\n"
+        ))
+        .is_err()
+    );
+    // Both template and emitter
+    assert!(
+        load(&format!(
+            "{base}[[design.platforms.web.outputs]]\npath = \"out.css\"\ntemplate = \"a.j2\"\nemitter = \"compose\"\n"
+        ))
+        .is_err()
+    );
+    // Neither template nor emitter
+    assert!(
+        load(&format!(
+            "{base}[[design.platforms.web.outputs]]\npath = \"out.css\"\n"
+        ))
+        .is_err()
+    );
+    // Unknown emitter
+    let err = load(&format!(
+        "{base}[[design.platforms.compose.outputs]]\npath = \"Theme.kt\"\nemitter = \"compose\"\n"
+    ))
+    .unwrap_err();
+    assert!(err.contains("unknown emitter"), "{err}");
+    // Duplicate output path across platforms
+    let err = load(&format!(
+        "{base}[[design.platforms.web.outputs]]\npath = \"out/shared.txt\"\ntemplate = \"a.j2\"\n[[design.platforms.compose.outputs]]\npath = \"out/shared.txt\"\ntemplate = \"b.j2\"\n"
+    ))
+    .unwrap_err();
+    assert!(err.contains("duplicate output path"), "{err}");
+}
+
+#[cfg(feature = "design")]
+mod generate_tests {
+    use super::*;
+
+    const GENERATE_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/design/generate"
+    );
+
+    #[test]
+    fn generate_writes_golden_outputs_deterministically_and_check_passes() {
+        let proj = Copy::of(GENERATE_FIXTURE, "gen-golden");
+        let loaded = proj.design();
+
+        let css_golden = fs::read(proj.path("out/tokens.css")).unwrap();
+        let kt_golden = fs::read(proj.path("out/Theme.kt")).unwrap();
+        fs::remove_dir_all(proj.path("out")).unwrap();
+
+        // Missing output triggers design/generated-stale
+        let findings = proj.findings();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings.iter().all(|f| f.id == "design/generated-stale"
+            && f.severity == Severity::Error
+            && f.hint.contains("tools design generate")));
+
+        // First generate run
+        let written = design::generate::generate(&proj.0, &loaded, None).unwrap();
+        assert_eq!(written, vec!["out/Theme.kt", "out/tokens.css"]);
+        let css_first = fs::read(proj.path("out/tokens.css")).unwrap();
+        let kt_first = fs::read(proj.path("out/Theme.kt")).unwrap();
+        assert_eq!(css_first, css_golden);
+        assert_eq!(kt_first, kt_golden);
+
+        // Second generate run gives identical bytes
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+        assert_eq!(fs::read(proj.path("out/tokens.css")).unwrap(), css_first);
+        assert_eq!(fs::read(proj.path("out/Theme.kt")).unwrap(), kt_first);
+
+        // Pristine check passes
+        let findings = proj.findings();
+        assert!(findings.is_empty(), "{findings:?}");
+
+        // Modified output triggers design/generated-stale
+        fs::write(proj.path("out/tokens.css"), "modified\n").unwrap();
+        let findings = proj.findings();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "design/generated-stale");
+        assert_eq!(findings[0].file, "out/tokens.css");
+    }
+
+    #[test]
+    fn generate_severity_override_is_respected() {
+        let proj = Copy::of(GENERATE_FIXTURE, "gen-sev");
+        proj.replace(
+            "tools.toml",
+            "require_gaps = false",
+            "require_gaps = false\n[design.severity]\n\"design/generated-stale\" = \"warning\"",
+        );
+        fs::remove_dir_all(proj.path("out")).unwrap();
+        let findings = proj.findings();
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.id == "design/generated-stale" && f.severity == Severity::Warning),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn generate_is_atomic_and_rejects_invalid_templates_and_paths() {
+        let proj = Copy::of(GENERATE_FIXTURE, "gen-atomic");
+        fs::remove_dir_all(proj.path("out")).unwrap();
+        // Break second template with undefined variable; first output must NOT be written
+        fs::write(
+            proj.path("templates/Theme.kt.j2"),
+            "{{ nonexistent_variable }}\n",
+        )
+        .unwrap();
+        let loaded = proj.design();
+        let err = design::generate::generate(&proj.0, &loaded, None).unwrap_err();
+        assert!(err.contains("out/Theme.kt"), "{err}");
+        assert!(!proj.path("out/tokens.css").exists());
+        assert!(!proj.path("out").exists());
+
+        // Missing template
+        fs::remove_file(proj.path("templates/Theme.kt.j2")).unwrap();
+        assert!(design::generate::generate(&proj.0, &loaded, None).is_err());
+
+        // Unknown --platform and platform with no outputs
+        assert!(design::generate::generate(&proj.0, &loaded, Some("ios")).is_err());
+        let no_out = Copy::of(GENERATE_FIXTURE, "gen-no-out");
+        no_out.replace(
+            "tools.toml",
+            "[design.platforms.web]",
+            "[design.platforms.ios]\nlint_files = [\"templates\"]\n[design.platforms.web]",
+        );
+        let loaded_no_out = no_out.design();
+        assert!(design::generate::generate(&no_out.0, &loaded_no_out, Some("ios")).is_err());
+
+        // Zero platforms with outputs
+        let zero_out = ExtractProject::new(
+            "gen-zero-out",
+            "[design]\ntokens = \"tokens.json\"\nthemes = [\"Dark\"]\nrequire_gaps = false\n",
+            "{ \"color\": {} }",
+        );
+        let loaded_zero = zero_out.design();
+        assert!(design::generate::generate(&zero_out.0, &loaded_zero, None).is_err());
+
+        // Missing token status on generated platform
+        let bad_status = Copy::of(GENERATE_FIXTURE, "gen-bad-status");
+        bad_status.replace(
+            "tokens.json",
+            "\"status\": \"match\"",
+            "\"status\": \"bogus\"",
+        );
+        let loaded_bad = bad_status.design();
+        assert!(design::generate::generate(&bad_status.0, &loaded_bad, None).is_err());
+    }
+
+    #[test]
+    fn generate_and_check_reject_git_and_escaping_paths() {
+        for bad_out in ["../outside.css", ".git/hooks/pre-commit"] {
+            let proj = Copy::of(GENERATE_FIXTURE, "gen-bad-out");
+            proj.replace(
+                "tools.toml",
+                "path = \"out/tokens.css\"",
+                &format!("path = \"{bad_out}\""),
+            );
+            let loaded = proj.design();
+            assert!(
+                design::generate::generate(&proj.0, &loaded, Some("web")).is_err(),
+                "expected error for output {bad_out}"
+            );
+            assert!(
+                design::check(&proj.0, &loaded).is_err(),
+                "expected check error for output {bad_out}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            let proj = Copy::of(GENERATE_FIXTURE, "gen-symlink-escape");
+            let outside =
+                std::env::temp_dir().join(format!("tools-outside-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&outside);
+            fs::create_dir_all(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, proj.path("escape_link")).unwrap();
+            proj.replace(
+                "tools.toml",
+                "path = \"out/tokens.css\"",
+                "path = \"escape_link/nested/tokens.css\"",
+            );
+            let loaded = proj.design();
+            assert!(design::generate::generate(&proj.0, &loaded, Some("web")).is_err());
+            assert!(design::check(&proj.0, &loaded).is_err());
+            assert!(!outside.join("nested/tokens.css").exists());
+            let _ = fs::remove_dir_all(&outside);
+        }
+    }
+
+    #[test]
+    fn platform_with_lint_files_and_outputs_is_not_lint_only() {
+        let proj = Copy::of(GENERATE_FIXTURE, "gen-lint-plus-out");
+        proj.replace(
+            "tools.toml",
+            "[design.platforms.web]",
+            "[design.platforms.web]\nlint_files = [\"templates\"]",
+        );
+        proj.replace(
+            "tokens.json",
+            "\"status\": \"match\"",
+            "\"status\": \"bogus\"",
+        );
+        let findings = proj.findings();
+        assert!(
+            findings.iter().any(|f| f.id == "design/platform-status"),
+            "{findings:?}"
+        );
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.id == "design/platform-code-unknown"),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn platform_with_extract_and_template_output_suppresses_target_unknown_but_compares_found() {
+        let proj = ExtractProject::new(
+            "gen-extract-plus-tmpl",
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.web.extract]
+extractor = "css-custom-properties"
+files = ["src/tokens.css"]
+themes = { Dark = ":root", Light = "[data-theme=\"light\"]" }
+
+[[design.platforms.web.outputs]]
+path = "out/tokens.css"
+template = "templates/tokens.css.j2"
+"#,
+            r##"{
+  "color": {
+    "color/found": {
+      "$value": { "Dark": "#0a0a0a", "Light": "#ffffff" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/found",
+          "platforms": { "web": { "status": "match", "target": "--found" } }
+        }
+      }
+    },
+    "color/generated-only": {
+      "$value": { "Dark": "#111111", "Light": "#eeeeee" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/generated-only",
+          "platforms": { "web": { "status": "match", "target": "--gen-only" } }
+        }
+      }
+    }
+  }
+}"##,
+        );
+        proj.write(
+            "src/tokens.css",
+            ":root { --found: #999999; }\n[data-theme=\"light\"] { --found: #ffffff; }\n",
+        );
+        proj.write(
+            "templates/tokens.css.j2",
+            "{% for k, t in groups.color | items %}{{ t.target }}={{ t.resolved.Dark }};{% endfor %}",
+        );
+        let loaded = proj.design();
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+
+        let findings = proj.check().unwrap();
+        // --gen-only is not in src/tokens.css, but no design/platform-target-unknown
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.id == "design/platform-target-unknown"),
+            "{findings:?}"
+        );
+        // --found IS in src/tokens.css with wrong Dark value (#999999 vs #0a0a0a) -> value mismatch!
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.id == "design/platform-value-mismatch"),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn check_stops_early_when_tokens_missing_without_rendering_outputs() {
+        let proj = Copy::of(GENERATE_FIXTURE, "gen-missing-tokens");
+        fs::remove_file(proj.path("tokens.json")).unwrap();
+        fs::remove_file(proj.path("templates/Theme.kt.j2")).unwrap();
+        // Should return Ok with design/file-missing (exit 1), NOT Err (exit 2) for missing template
+        let findings = proj.findings();
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].id, "design/file-missing");
+    }
 }

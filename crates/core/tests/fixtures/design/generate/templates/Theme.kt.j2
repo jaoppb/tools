@@ -1,0 +1,11 @@
+// Generated for {{ extensions["acme.product"].appName }} ({{ platform }})
+package theme
+
+object Tokens {
+{% for key, token in groups.color | items %}
+    // {{ key }} ({{ token.status }})
+    val dark{{ token.target }} = "{{ token.resolved.Dark }}"
+    val light{{ token.target }} = "{{ token.resolved.Light }}" // design={{ token.value.Light }}
+{% endfor %}
+    val {{ groups.spacing["spacing/gutter-md"].target }} = {{ groups.spacing["spacing/gutter-md"].value }} // {{ groups.spacing["spacing/gutter-md"].extensions["acme.unit"] }}
+}

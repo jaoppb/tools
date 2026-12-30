@@ -6,6 +6,7 @@
 //! - `rules --format json` writes the rule catalogue to standard output, so a lint adapter can
 //!   check in a copy (`[design.adapters].rules_copies` keeps that copy current).
 //! - `migrate` converts a legacy `design.json` into the token file, once.
+//! - `generate` writes platform theme files from the token file.
 
 pub mod cli;
 
@@ -53,6 +54,9 @@ pub fn run_to(arguments: &Arguments, out: &mut dyn Write) -> Result<Exit, Exit> 
             force,
             ..
         } => migrate(config, &root, legacy, target.as_deref(), *force),
+        Arguments::Generate { platform, .. } => {
+            generate(&root, &load(config)?, platform.as_deref())
+        }
     }
 }
 
@@ -70,7 +74,32 @@ fn write(out: &mut dyn Write, text: &str) -> Result<(), Exit> {
 }
 
 fn check(root: &Path, design: &Design, format: Format, out: &mut dyn Write) -> Result<Exit, Exit> {
-    let checked = adapter::check(root, design).map_err(Exit::failed)?;
+    let checked = match adapter::check(root, design) {
+        Ok(checked) => checked,
+        Err(error) => {
+            if !error.findings.is_empty() {
+                match format {
+                    Format::Text => {
+                        let rendered = report::render(&error.findings, report::Format::Text);
+                        return Err(Exit::failed(format!(
+                            "{}\n{}",
+                            rendered.trim_end(),
+                            error.message
+                        )));
+                    }
+                    Format::Json | Format::Sarif => {
+                        let kind = if format == Format::Json {
+                            report::Format::Json
+                        } else {
+                            report::Format::Sarif
+                        };
+                        write(out, &report::render(&error.findings, kind))?;
+                    }
+                }
+            }
+            return Err(Exit::failed(error.message));
+        }
+    };
     let errors = report::errors(&checked.findings);
     let code = u8::from(errors > 0);
     let summary = format!(
@@ -133,5 +162,22 @@ fn migrate(
         "\nadd to tools.toml, then run `tools design check`:\n\n{}",
         migrated.snippet
     ));
+    Ok(Exit::new(report, 0))
+}
+
+fn generate(root: &Path, design: &Design, platform: Option<&str>) -> Result<Exit, Exit> {
+    if let Some(name) = platform
+        && name.trim().is_empty()
+    {
+        return Err(Exit::failed("`--platform` must not be empty"));
+    }
+    let written = adapter::generate::generate(root, design, platform).map_err(Exit::failed)?;
+    let mut report = String::new();
+    for path in &written {
+        if !report.is_empty() {
+            report.push('\n');
+        }
+        report.push_str(&format!("wrote {path}"));
+    }
     Ok(Exit::new(report, 0))
 }
