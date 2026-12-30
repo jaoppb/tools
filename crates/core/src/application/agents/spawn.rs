@@ -1,11 +1,13 @@
 //! `spawn`: a worktree, an agent in it, the trust prompt if asked, then the brief.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::domain::agents::{Task, trust};
 
 use super::delivery::{DeliveryError, Waits, deliver};
 use super::ports::{AgentStatus, HerdrError, HerdrPort, StateError, StatePort, Worktree};
+use super::scratch;
 
 /// What to spawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +36,8 @@ pub struct SpawnRequest {
     pub args: Vec<String>,
     /// The scratch directory `cleanup` deletes.
     pub scratch: Option<String>,
+    /// The temporary directory `scratch` is checked against and recorded with.
+    pub temp: PathBuf,
     /// Whether the workspace trust prompt may be confirmed.
     pub confirm_trust: bool,
     /// How long to pause between tries while the new shell loads.
@@ -57,6 +61,14 @@ pub enum SpawnError {
     /// The task is already recorded.
     #[error("task {0} is already in the run")]
     Exists(u64),
+    /// `cleanup` would refuse the scratch directory.
+    #[error("scratch directory {path}: {why}; nothing was created")]
+    Scratch {
+        /// The directory.
+        path: String,
+        /// Why it is refused.
+        why: String,
+    },
     /// The agent waits on a startup dialog, or did not become ready after it was confirmed.
     #[error(
         "agent {name} in pane {pane} waits on a startup dialog ({why}); {keys}. Answer it in that pane, then send the brief: herdr agent prompt {name} \"Read {brief} completely and follow it.\""
@@ -107,6 +119,12 @@ pub fn spawn(
     {
         return Err(SpawnError::Exists(request.task));
     }
+    if let Some(path) = &request.scratch {
+        scratch::check(Path::new(path), &[&request.temp]).map_err(|why| SpawnError::Scratch {
+            path: path.clone(),
+            why,
+        })?;
+    }
     let branch = format!("{}/{}", request.branch_type, request.task);
     let label = format!("{}-{}", request.branch_type, request.task);
     let worktree = herdr.create_worktree(&branch, &request.base, &label)?;
@@ -145,6 +163,10 @@ fn record(
             branch: branch.to_owned(),
             start_args: request.args.clone(),
             scratch: request.scratch.clone(),
+            scratch_root: request
+                .scratch
+                .as_ref()
+                .map(|_| request.temp.display().to_string()),
             ..Task::default()
         });
     })

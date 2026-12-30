@@ -64,6 +64,8 @@ pub struct Task {
     pub head_sha: Option<String>,
     /// The scratch directory `cleanup` deletes.
     pub scratch: Option<String>,
+    /// The temporary directory `spawn` checked `scratch` against.
+    pub scratch_root: Option<String>,
     /// Whether `cleanup` removed its worktree.
     pub cleaned: bool,
 }

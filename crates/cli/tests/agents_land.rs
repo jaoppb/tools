@@ -313,15 +313,52 @@ fn keep_branches_and_a_closed_workspace() {
 #[test]
 fn a_scratch_directory_outside_the_temporary_one_is_left() {
     let done = Finished::new("outside");
-    let elsewhere = scratch("outside-kept").display().to_string();
-    done.store
-        .update(&mut |run| {
-            run.task_mut(7).expect("task 7").scratch = Some(elsewhere.clone());
-        })
-        .expect("state written");
+    let elsewhere = outside_temp("outside-kept");
+    record_scratch(&done, &elsewhere, None);
     let (text, code) = done.cleanup(&[]);
     assert_eq!(code, 1, "{text}");
-    assert!(scratch("outside-kept").exists(), "{text}");
+    assert!(elsewhere.exists(), "{text}");
+}
+
+/// A directory outside `/tmp` and `TMPDIR`: in the build's own temporary directory.
+fn outside_temp(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).expect("dir");
+    dir
+}
+
+fn record_scratch(done: &Finished, dir: &std::path::Path, root: Option<&std::path::Path>) {
+    let shown = |path: &std::path::Path| path.display().to_string();
+    done.store
+        .update(&mut |run| {
+            let task = run.task_mut(7).expect("task 7");
+            task.scratch = Some(shown(dir));
+            task.scratch_root = root.map(shown);
+        })
+        .expect("state written");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_scratch_directory_in_tmp_is_removed_whatever_tmpdir_is() {
+    let mut done = Finished::new("other-tmpdir");
+    let dir = PathBuf::from(format!("/tmp/tools-agents-{}-shared", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    record_scratch(&done, &dir, None);
+    done.temp = done.temp.join("other");
+    let (text, code) = done.cleanup(&[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!dir.exists(), "{text}");
+}
+
+#[test]
+fn a_scratch_directory_in_the_temporary_directory_spawn_saw_is_removed() {
+    let done = Finished::new("recorded-root");
+    let dir = outside_temp("recorded-root/run");
+    record_scratch(&done, &dir, dir.parent());
+    let (text, code) = done.cleanup(&[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(!dir.exists(), "{text}");
 }
 
 #[test]

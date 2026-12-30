@@ -187,11 +187,13 @@ fn run_spawn(
         coordinator,
         args: verb.args.clone(),
         scratch: verb.scratch.as_ref().map(|path| path.display().to_string()),
+        temp: ports.temp.clone(),
         confirm_trust: verb.confirm_trust,
         shell_pause: ports.shell_pause,
     };
     let spawned = spawn(ports.herdr, ports.store, &request, waits(verb.timeout)).map_err(
         |error| match &error {
+            SpawnError::Scratch { .. } => Exit::new(error.to_string(), 1),
             SpawnError::Exists(_) => Exit::new(
                 format!(
                     "{error}; to spawn it again, remove its worktree and its entry in {}",
