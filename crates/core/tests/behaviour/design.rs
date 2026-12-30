@@ -1538,3 +1538,347 @@ package = "com.example.theme"
         assert!(findings.is_empty(), "{findings:?}");
     }
 }
+
+mod constraints {
+    use super::*;
+
+    fn load_design(toml: &str) -> Result<Design, String> {
+        let full = format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n{toml}");
+        let cfg = load_from_str(&full).map_err(|e| e.to_string())?;
+        cfg.design()
+            .map_err(|e| e.to_string())
+            .map(|opt| opt.expect("has [design]"))
+    }
+
+    fn base_tokens() -> &'static str {
+        r##"{
+  "color": {
+    "color/primary": {
+      "$value": { "Dark": "#112233", "Light": "#abcdef" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/primary",
+          "platforms": { "web": { "status": "match", "target": "--primary" } }
+        }
+      }
+    }
+  },
+  "sizes": {
+    "size/rail": {
+      "$value": "80px",
+      "$extensions": {
+        "tools.design": {
+          "name": "size/rail",
+          "platforms": { "web": { "status": "match", "target": "--size-rail" } }
+        }
+      }
+    },
+    "size/breakpoint-medium": {
+      "$value": "600px",
+      "$extensions": {
+        "tools.design": {
+          "name": "size/breakpoint-medium",
+          "platforms": { "web": { "status": "match", "target": "--bp-medium" } }
+        }
+      }
+    }
+  },
+  "spacing": {
+    "spacing/auto": {
+      "$value": "auto",
+      "$extensions": {
+        "tools.design": {
+          "name": "spacing/auto",
+          "platforms": { "web": { "status": "match", "target": "--space-auto" } }
+        }
+      }
+    }
+  }
+}"##
+    }
+
+    fn base_toml(extra: &str) -> String {
+        format!(
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.groups.sizes]
+kind = "number"
+
+[design.platforms.web]
+lint_files = ["src"]
+
+{extra}
+"#
+        )
+    }
+
+    fn make_project(name: &str, toml: &str, tokens: &str) -> ExtractProject {
+        let proj = ExtractProject::new(name, toml, tokens);
+        proj.write("src/main.rs", "");
+        proj
+    }
+
+    #[test]
+    fn gatuno_copy_with_rail_and_breakpoint_constraints_passes() {
+        let copy = Copy::of(GATUNO, "constraints-gatuno");
+        let toml_path = copy.path("tools.toml");
+        let mut toml = fs::read_to_string(&toml_path).expect("read tools.toml");
+        toml.push_str(
+            r#"
+[[design.constraints]]
+assert = 'tokens["size/rail"] < tokens["size/breakpoint-medium"]'
+message = "the navigation rail must be narrower than the medium breakpoint"
+
+[[design.constraints]]
+assert = 'tokens["size/rail"] + 8.0 < tokens["size/breakpoint-medium"]'
+message = "the navigation rail plus margin must fit inside the medium breakpoint"
+"#,
+        );
+        fs::write(&toml_path, toml).expect("write tools.toml");
+        assert_eq!(copy.findings(), vec![]);
+    }
+
+    #[test]
+    fn violated_constraint_reports_error_with_message() {
+        let proj = make_project(
+            "constraint-violated",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = 'tokens["size/rail"] > tokens["size/breakpoint-medium"]'
+message = "rail must be wider than medium breakpoint"
+"#,
+            ),
+            base_tokens(),
+        );
+        let findings = proj.check().unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].id, "design/constraint-violated");
+        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(
+            findings[0].message,
+            "rail must be wider than medium breakpoint"
+        );
+    }
+
+    #[test]
+    fn unknown_tokens_report_one_finding_per_key_in_sorted_order() {
+        let proj = make_project(
+            "constraint-unknown-token",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = 'tokens["size/zeta"] < tokens["size/alpha"]'
+message = "should not evaluate"
+"#,
+            ),
+            base_tokens(),
+        );
+        let findings = proj.check().unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings[0].id, "design/constraint-unknown-token");
+        assert!(findings[0].message.contains("size/alpha"), "{findings:?}");
+        assert_eq!(findings[1].id, "design/constraint-unknown-token");
+        assert!(findings[1].message.contains("size/zeta"), "{findings:?}");
+    }
+
+    #[test]
+    fn non_numeric_tokens_report_unknown_token_finding() {
+        let proj = make_project(
+            "constraint-non-numeric",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = 'tokens["color/primary"] < tokens["spacing/auto"]'
+message = "should not evaluate"
+"#,
+            ),
+            base_tokens(),
+        );
+        let findings = proj.check().unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert_eq!(findings[0].id, "design/constraint-unknown-token");
+        assert!(
+            findings[0].message.contains("color/primary"),
+            "{findings:?}"
+        );
+        assert_eq!(findings[1].id, "design/constraint-unknown-token");
+        assert!(findings[1].message.contains("spacing/auto"), "{findings:?}");
+    }
+
+    #[test]
+    fn invalid_cel_syntax_or_empty_fields_fail_at_config_load() {
+        for bad in [
+            r#"[[design.constraints]]
+assert = ""
+message = "msg""#,
+            r#"[[design.constraints]]
+assert = 'tokens["size/rail"] > 0.0'
+message = "   ""#,
+            r#"[[design.constraints]]
+assert = 'tokens["size/rail"] <'
+message = "bad syntax""#,
+            r#"[[design.constraints]]
+assert = 'other["size/rail"] < 100.0'
+message = "unknown ident""#,
+        ] {
+            let err = load_design(&base_toml(bad)).unwrap_err();
+            assert!(err.contains("constraint 0"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn computed_key_and_non_literal_tokens_uses_fail_at_config_load() {
+        for bad_assert in [
+            r#"tokens["size/" + "rail"] < 100.0"#,
+            r#"tokens.size() > 0"#,
+            r#""size/rail" in tokens"#,
+            r#"tokens.name == "x""#,
+            r#"tokens[0] < 100.0"#,
+        ] {
+            let toml = base_toml(&format!(
+                "[[design.constraints]]\nassert = '{bad_assert}'\nmessage = \"bad tokens use\"\n"
+            ));
+            let err = load_design(&toml).unwrap_err();
+            assert!(err.contains("tokens"), "{bad_assert}: {err}");
+        }
+    }
+
+    #[test]
+    fn non_boolean_return_and_evaluation_errors_exit_2() {
+        let non_bool = make_project(
+            "constraint-non-bool",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = 'tokens["size/rail"] + 1.0'
+message = "not a bool"
+"#,
+            ),
+            base_tokens(),
+        );
+        let err = non_bool.check().unwrap_err();
+        assert!(err.contains("boolean"), "{err}");
+
+        let helper_eval_err = make_project(
+            "constraint-helper-eval",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = 'release("v1") == "v1"'
+message = "workflow helper not available"
+"#,
+            ),
+            base_tokens(),
+        );
+        assert!(helper_eval_err.check().is_err());
+
+        let div_zero = make_project(
+            "constraint-div-zero",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = '(1 / 0) == 0'
+message = "division by zero"
+"#,
+            ),
+            base_tokens(),
+        );
+        assert!(div_zero.check().is_err());
+    }
+
+    #[test]
+    fn differs_overrides_are_evaluated_per_platform_and_theme_and_missing_is_skipped() {
+        let tokens = r##"{
+  "sizes": {
+    "size/rail": {
+      "$value": "80px",
+      "$extensions": {
+        "tools.design": {
+          "name": "size/rail",
+          "platforms": {
+            "web": {
+              "status": "differs",
+              "target": "--size-rail",
+              "code": { "Dark": "700px", "Light": "80px" }
+            },
+            "mobile": {
+              "status": "missing"
+            }
+          }
+        }
+      }
+    },
+    "size/breakpoint-medium": {
+      "$value": "600px",
+      "$extensions": {
+        "tools.design": {
+          "name": "size/breakpoint-medium",
+          "platforms": {
+            "web": { "status": "match", "target": "--bp-medium" },
+            "mobile": { "status": "match", "target": "--bp-medium" }
+          }
+        }
+      }
+    }
+  }
+}"##;
+        let toml = r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.groups.sizes]
+kind = "number"
+
+[design.platforms.web]
+lint_files = ["src"]
+
+[design.platforms.mobile]
+lint_files = ["src"]
+
+[[design.constraints]]
+assert = 'tokens["size/rail"] < tokens["size/breakpoint-medium"]'
+message = "rail must be narrower than medium breakpoint"
+"#;
+        let proj = make_project("constraint-differs", toml, tokens);
+        let findings = proj.check().unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].id, "design/constraint-violated");
+        assert!(
+            findings[0].message.contains("platform `web`, theme `Dark`"),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn severity_overrides_apply_to_both_constraint_findings() {
+        let proj = make_project(
+            "constraint-severity",
+            &base_toml(
+                r#"
+[[design.constraints]]
+assert = 'tokens["size/rail"] > tokens["size/breakpoint-medium"]'
+message = "violated"
+
+[[design.constraints]]
+assert = 'tokens["size/missing"] > 0.0'
+message = "unknown"
+
+[design.severity]
+"design/constraint-violated" = "warning"
+"design/constraint-unknown-token" = "warning"
+"#,
+            ),
+            base_tokens(),
+        );
+        let findings = proj.check().unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings.iter().all(|f| f.severity == Severity::Warning));
+    }
+}

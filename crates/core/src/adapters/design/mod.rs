@@ -2,6 +2,7 @@
 
 #[cfg(feature = "design")]
 mod compose;
+mod constraints;
 pub mod extract;
 #[cfg(feature = "design")]
 pub mod generate;
@@ -80,6 +81,13 @@ pub fn check(root: &Path, design: &Design) -> Result<Checked, CheckError> {
                 }
             })?;
         findings.extend(design::check_generated(design, &generated));
+    }
+    if let Some(tokens) = sources
+        .tokens
+        .as_ref()
+        .filter(|_| sources.missing.is_empty())
+    {
+        constraints::check(design, tokens, &mut findings)?;
     }
     Ok(Checked { findings })
 }

@@ -141,7 +141,7 @@ fn stringify(value: &Json) -> String {
 }
 
 /// The number a text like `600px` or `1.5` starts with.
-fn leading_number(text: &str) -> Option<f64> {
+pub(crate) fn leading_number(text: &str) -> Option<f64> {
     let end = text
         .find(|character: char| !(character.is_ascii_digit() || character == '.'))
         .unwrap_or(text.len());
