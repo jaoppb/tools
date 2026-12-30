@@ -868,7 +868,7 @@ fn invalid_outputs_config_is_rejected() {
     );
     // Unknown emitter
     let err = load(&format!(
-        "{base}[[design.platforms.compose.outputs]]\npath = \"Theme.kt\"\nemitter = \"compose\"\n"
+        "{base}[[design.platforms.compose.outputs]]\npath = \"Theme.kt\"\nemitter = \"swiftui\"\n"
     ))
     .unwrap_err();
     assert!(err.contains("unknown emitter"), "{err}");
@@ -1145,5 +1145,396 @@ template = "templates/tokens.css.j2"
         let findings = proj.findings();
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].id, "design/file-missing");
+    }
+}
+
+#[cfg(feature = "design")]
+mod compose_emitter_tests {
+    use super::*;
+
+    const COMPOSE_FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/design/compose-emitter"
+    );
+
+    #[test]
+    fn compose_emitter_writes_golden_output_deterministically_and_check_passes() {
+        let proj = Copy::of(COMPOSE_FIXTURE, "compose-golden");
+        let golden = fs::read(proj.path("out/ThemeTokens.kt")).unwrap();
+
+        // Pristine fixture passes check with zero findings
+        assert!(proj.findings().is_empty(), "{:?}", proj.findings());
+
+        // Remove output -> check reports design/generated-stale
+        fs::remove_file(proj.path("out/ThemeTokens.kt")).unwrap();
+        let findings = proj.findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].id, "design/generated-stale");
+
+        // First generate run matches golden file byte-for-byte
+        let loaded = proj.design();
+        let written = design::generate::generate(&proj.0, &loaded, None).unwrap();
+        assert_eq!(written, vec!["out/ThemeTokens.kt"]);
+        let first_bytes = fs::read(proj.path("out/ThemeTokens.kt")).unwrap();
+        assert_eq!(first_bytes, golden);
+
+        // Second generate run gives identical bytes
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+        let second_bytes = fs::read(proj.path("out/ThemeTokens.kt")).unwrap();
+        assert_eq!(first_bytes, second_bytes);
+
+        // Stale committed file triggers design/generated-stale
+        fs::write(proj.path("out/ThemeTokens.kt"), "// stale\n").unwrap();
+        let findings = proj.findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].id, "design/generated-stale");
+    }
+
+    #[test]
+    fn compose_emitter_supports_custom_top_level_var_names() {
+        let proj = Copy::of(COMPOSE_FIXTURE, "compose-custom-names");
+        fs::write(
+            proj.path("tools.toml"),
+            r#"
+[github.repository]
+owner = "example"
+name = "compose-app"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[[design.platforms.compose.outputs]]
+path = "out/ThemeTokens.kt"
+emitter = "compose"
+package = "app.gatuno.theme"
+typography_name = "GatunoTypography"
+color_schemes = { Dark = "NightScheme", Light = "DayScheme" }
+"#,
+        )
+        .unwrap();
+        let loaded = proj.design();
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+        let generated = fs::read_to_string(proj.path("out/ThemeTokens.kt")).unwrap();
+        assert!(generated.contains("package app.gatuno.theme\n"));
+        assert!(generated.contains("val NightScheme: ColorScheme = darkColorScheme("));
+        assert!(generated.contains("val DayScheme: ColorScheme = lightColorScheme("));
+        assert!(generated.contains("val GatunoTypography: Typography = Typography("));
+    }
+
+    #[test]
+    fn compose_emitter_rejects_invalid_config_options() {
+        for bad_toml in [
+            // Missing package
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark"]
+[[design.platforms.compose.outputs]]
+path = "out/Theme.kt"
+emitter = "compose"
+"#,
+            // Invalid package
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark"]
+[[design.platforms.compose.outputs]]
+path = "out/Theme.kt"
+emitter = "compose"
+package = "com.123.bad"
+"#,
+            // Invalid typography_name
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark"]
+[[design.platforms.compose.outputs]]
+path = "out/Theme.kt"
+emitter = "compose"
+package = "com.example"
+typography_name = "class"
+"#,
+            // Invalid color_schemes identifier
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark"]
+[[design.platforms.compose.outputs]]
+path = "out/Theme.kt"
+emitter = "compose"
+package = "com.example"
+color_schemes = { Dark = "1Bad" }
+"#,
+            // package set on template output
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark"]
+[[design.platforms.compose.outputs]]
+path = "out/Theme.kt"
+template = "t.j2"
+package = "com.example"
+"#,
+        ] {
+            let full = format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n{bad_toml}");
+            let err = load_from_str(&full)
+                .map_err(|e| e.to_string())
+                .and_then(|c| c.design().map_err(|e| e.to_string()))
+                .unwrap_err();
+            assert!(err.contains("invalid output configuration"), "{err}");
+        }
+    }
+
+    #[test]
+    fn compose_emitter_unknown_material_target_fails_check_and_generate() {
+        let proj = Copy::of(COMPOSE_FIXTURE, "compose-unknown-material");
+        fs::write(
+            proj.path("tokens.json"),
+            r##"{
+  "color": {
+    "color/bad": {
+      "$value": { "Dark": "#111111", "Light": "#eeeeee" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/bad",
+          "platforms": {
+            "compose": { "status": "match", "target": "material.notARole" }
+          }
+        }
+      }
+    }
+  }
+}"##,
+        )
+        .unwrap();
+        fs::remove_file(proj.path("out/ThemeTokens.kt")).unwrap();
+
+        let findings = proj.findings();
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.id == "design/emitter-target-unknown" && f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert!(
+            !findings.iter().any(|f| f.id == "design/generated-stale"),
+            "should skip rendering when emitter target is unknown: {findings:?}"
+        );
+
+        let loaded = proj.design();
+        let err = design::generate::generate(&proj.0, &loaded, None).unwrap_err();
+        assert!(err.contains("material.notARole"), "{err}");
+        assert!(!proj.path("out/ThemeTokens.kt").exists());
+    }
+
+    #[test]
+    fn compose_emitter_invalid_radius_identifier_fails_check_and_generate() {
+        let proj = Copy::of(COMPOSE_FIXTURE, "compose-bad-radius");
+        for bad_target in ["12bad", "material.radiusMd"] {
+            fs::write(
+                proj.path("tokens.json"),
+                &format!(
+                    r#"{{
+  "radius": {{
+    "radius/bad": {{
+      "$value": "12px",
+      "$extensions": {{
+        "tools.design": {{
+          "name": "radius/bad",
+          "platforms": {{
+            "compose": {{ "status": "match", "target": "{bad_target}" }}
+          }}
+        }}
+      }}
+    }}
+  }}
+}}"#
+                ),
+            )
+            .unwrap();
+            let findings = proj.findings();
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.id == "design/emitter-target-unknown"),
+                "expected emitter-target-unknown for {bad_target}: {findings:?}"
+            );
+            let loaded = proj.design();
+            assert!(
+                design::generate::generate(&proj.0, &loaded, None).is_err(),
+                "expected generate error for {bad_target}"
+            );
+        }
+    }
+
+    #[test]
+    fn compose_emitter_unhandled_target_on_emitter_only_platform() {
+        let proj = Copy::of(COMPOSE_FIXTURE, "compose-unhandled");
+        fs::write(
+            proj.path("tokens.json"),
+            r##"{
+  "color": {
+    "color/bare": {
+      "$value": { "Dark": "#111111", "Light": "#eeeeee" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/bare",
+          "platforms": {
+            "compose": { "status": "match", "target": "primary" }
+          }
+        }
+      }
+    }
+  }
+}"##,
+        )
+        .unwrap();
+        let loaded = proj.design();
+        // generate succeeds (does not fail on unhandled target, only on emitter-target-unknown)
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+
+        let findings = proj.findings();
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.id == "design/emitter-target-unhandled" && f.severity == Severity::Error),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn compose_emitter_target_outside_namespace_left_to_template_output() {
+        let proj = Copy::of(COMPOSE_FIXTURE, "compose-plus-template");
+        fs::write(
+            proj.path("tools.toml"),
+            r#"
+[github.repository]
+owner = "example"
+name = "compose-app"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[[design.platforms.compose.outputs]]
+path = "out/ThemeTokens.kt"
+emitter = "compose"
+package = "com.example.theme"
+
+[[design.platforms.compose.outputs]]
+path = "out/ExtraColors.kt"
+template = "templates/ExtraColors.kt.j2"
+"#,
+        )
+        .unwrap();
+        fs::create_dir_all(proj.path("templates")).unwrap();
+        fs::write(
+            proj.path("templates/ExtraColors.kt.j2"),
+            "package com.example.theme\n{% for k, t in groups.color | items %}{% if not (t.target is startingwith('material.')) %}val {{ t.target }} = \"{{ t.resolved.Dark }}\"\n{% endif %}{% endfor %}",
+        )
+        .unwrap();
+        fs::write(
+            proj.path("tokens.json"),
+            r##"{
+  "color": {
+    "color/primary": {
+      "$value": { "Dark": "#f18522", "Light": "#b65400" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/primary",
+          "platforms": {
+            "compose": { "status": "match", "target": "material.primary" }
+          }
+        }
+      }
+    },
+    "color/custom": {
+      "$value": { "Dark": "#123456", "Light": "#654321" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/custom",
+          "platforms": {
+            "compose": { "status": "match", "target": "customAccent" }
+          }
+        }
+      }
+    }
+  }
+}"##,
+        )
+        .unwrap();
+        let loaded = proj.design();
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+
+        let findings = proj.findings();
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let theme_kt = fs::read_to_string(proj.path("out/ThemeTokens.kt")).unwrap();
+        assert!(theme_kt.contains("primary = Color(0xFFF18522)"));
+        assert!(!theme_kt.contains("customAccent"));
+
+        let extra_kt = fs::read_to_string(proj.path("out/ExtraColors.kt")).unwrap();
+        assert!(extra_kt.contains("val customAccent = \"#123456\""));
+    }
+
+    #[test]
+    fn compose_emitter_target_outside_namespace_resolved_by_extraction_has_no_finding() {
+        let proj = ExtractProject::new(
+            "compose-plus-extract",
+            r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.compose.extract]
+extractor = "pattern"
+files = ["src/ExtraColors.kt"]
+pattern = '(?m)// (?P<theme>Dark|Light)\s*\n\s*val (?P<name>[A-Za-z0-9_]+) = Color\((?P<value>0x[0-9A-Fa-f]{6,8})\)'
+
+[[design.platforms.compose.outputs]]
+path = "out/ThemeTokens.kt"
+emitter = "compose"
+package = "com.example.theme"
+"#,
+            r##"{
+  "color": {
+    "color/primary": {
+      "$value": { "Dark": "#f18522", "Light": "#b65400" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/primary",
+          "platforms": {
+            "compose": { "status": "match", "target": "material.primary" }
+          }
+        }
+      }
+    },
+    "color/custom": {
+      "$value": { "Dark": "#123456", "Light": "#654321" },
+      "$extensions": {
+        "tools.design": {
+          "name": "color/custom",
+          "platforms": {
+            "compose": { "status": "match", "target": "customAccent" }
+          }
+        }
+      }
+    }
+  }
+}"##,
+        );
+        proj.write(
+            "src/ExtraColors.kt",
+            "// Dark\nval customAccent = Color(0xFF123456)\n// Light\nval customAccent = Color(0xFF654321)\n",
+        );
+        let loaded = proj.design();
+        design::generate::generate(&proj.0, &loaded, None).unwrap();
+
+        let findings = proj.check().unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
     }
 }

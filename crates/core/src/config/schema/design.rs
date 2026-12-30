@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use crate::domain::design::{
-    Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor, GroupKind, Lint, Output,
-    OutputKind, Platform, Severity, Surfaces,
+    ComposeOptions, Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor, GroupKind,
+    Lint, Output, OutputKind, Platform, Severity, Surfaces, compose,
 };
 
 /// `[design]`.
@@ -125,6 +125,12 @@ struct OutputConfig {
     template: Option<String>,
     #[serde(default)]
     emitter: Option<String>,
+    #[serde(default)]
+    package: Option<String>,
+    #[serde(default)]
+    typography_name: Option<String>,
+    #[serde(default)]
+    color_schemes: BTreeMap<String, String>,
 }
 
 /// `[design.platforms.<name>.extract]`.
@@ -346,16 +352,57 @@ fn validate_outputs(
                     if template.trim().is_empty() {
                         return Err(invalid("`template` must not be empty"));
                     }
+                    if output.package.is_some()
+                        || output.typography_name.is_some()
+                        || !output.color_schemes.is_empty()
+                    {
+                        return Err(invalid(
+                            "`package`, `typography_name`, and `color_schemes` are only valid with `emitter = \"compose\"`",
+                        ));
+                    }
                     OutputKind::Template(template)
                 }
                 (None, Some(emitter)) => {
                     if emitter.trim().is_empty() {
                         return Err(invalid("`emitter` must not be empty"));
                     }
-                    return Err(DesignError::UnknownEmitter {
-                        platform: platform.to_owned(),
-                        emitter,
-                    });
+                    if emitter != "compose" {
+                        return Err(DesignError::UnknownEmitter {
+                            platform: platform.to_owned(),
+                            emitter,
+                        });
+                    }
+                    let Some(package) = output.package.filter(|p| !p.trim().is_empty()) else {
+                        return Err(invalid("`package` is required when `emitter = \"compose\"`"));
+                    };
+                    if !compose::is_kotlin_package(&package) {
+                        return Err(invalid(&format!(
+                            "`package` `{package}` is not a valid Kotlin package name"
+                        )));
+                    }
+                    let typography_name = output
+                        .typography_name
+                        .unwrap_or_else(|| "AppTypography".to_owned());
+                    if !compose::is_kotlin_identifier(&typography_name) {
+                        return Err(invalid(&format!(
+                            "`typography_name` `{typography_name}` is not a valid Kotlin identifier"
+                        )));
+                    }
+                    for (theme, var_name) in &output.color_schemes {
+                        if theme.trim().is_empty() {
+                            return Err(invalid("`color_schemes` theme key must not be empty"));
+                        }
+                        if !compose::is_kotlin_identifier(var_name) {
+                            return Err(invalid(&format!(
+                                "`color_schemes.{theme}` `{var_name}` is not a valid Kotlin identifier"
+                            )));
+                        }
+                    }
+                    OutputKind::Compose(ComposeOptions {
+                        package,
+                        typography_name,
+                        color_schemes: output.color_schemes,
+                    })
                 }
             };
             Ok(Output {

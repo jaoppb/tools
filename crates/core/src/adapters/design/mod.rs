@@ -1,5 +1,7 @@
 //! Reads the files `[design]` names, runs the checks over them, and renders the result.
 
+#[cfg(feature = "design")]
+mod compose;
 pub mod extract;
 #[cfg(feature = "design")]
 pub mod generate;
@@ -60,10 +62,13 @@ pub fn check(root: &Path, design: &Design) -> Result<Checked, CheckError> {
             .platforms
             .keys()
             .filter(|platform| {
-                let needle = format!(": {platform}.status must be one of ");
-                findings
-                    .iter()
-                    .any(|f| f.id == "design/platform-status" && f.message.contains(&needle))
+                let status_needle = format!(": {platform}.status must be one of ");
+                let target_needle = format!(": {platform}.target `");
+                findings.iter().any(|f| {
+                    (f.id == "design/platform-status" && f.message.contains(&status_needle))
+                        || (f.id == "design/emitter-target-unknown"
+                            && f.message.contains(&target_needle))
+                })
             })
             .cloned()
             .collect();

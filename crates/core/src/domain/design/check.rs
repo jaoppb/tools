@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::compose::{self, ComposeTarget};
 use super::{Design, ExtraGroup, Finding, GroupKind, Mapping, Severity, Token, TokenSet, Value};
 
 /// The statuses a platform mapping may have.
@@ -406,21 +407,33 @@ impl Run<'_> {
     ) {
         let file = self.design.tokens.clone();
         let is_color = extra.map_or(group == COLOR, |extra| extra.kind == GroupKind::Color);
-        let platforms: Vec<(String, bool, bool, bool)> = self
+        let platforms: Vec<(String, bool, bool, bool, bool, bool)> = self
             .design
             .platforms
             .iter()
             .filter(|(_, settings)| !settings.lint_only())
             .map(|(name, settings)| {
+                let has_template = settings.has_template_output();
+                let has_emitter = settings.has_emitter_output();
                 (
                     name.clone(),
                     settings.extract.is_some(),
                     settings.extract.is_some() || !settings.outputs.is_empty(),
-                    settings.has_template_output(),
+                    has_template || has_emitter,
+                    has_template,
+                    has_emitter,
                 )
             })
             .collect();
-        for (platform, has_extract, skip_code_unknown, suppress_target_unknown) in platforms {
+        for (
+            platform,
+            has_extract,
+            skip_code_unknown,
+            suppress_target_unknown,
+            has_template,
+            has_emitter,
+        ) in platforms
+        {
             let mapping = token.platforms.get(&platform);
             let status = mapping.and_then(|mapping| mapping.status.as_deref());
             let Some(status) = status.filter(|status| STATUSES.contains(status)) else {
@@ -453,6 +466,23 @@ impl Run<'_> {
                 code_hexes.get(&platform),
                 skip_code_unknown,
             );
+            if has_emitter
+                && status != "missing"
+                && let Some(target) = mapping.target.as_deref().filter(|t| !t.is_empty())
+            {
+                self.emitter_target(
+                    group,
+                    extra,
+                    is_color,
+                    token,
+                    &platform,
+                    target,
+                    has_template,
+                    has_extract
+                        .then(|| sources.extracted.get(&platform))
+                        .flatten(),
+                );
+            }
             if has_extract
                 && status != "missing"
                 && let Some(target) = mapping.target.as_deref().filter(|t| !t.is_empty())
@@ -470,6 +500,81 @@ impl Run<'_> {
                     extracted,
                     suppress_target_unknown,
                 );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emitter_target(
+        &mut self,
+        group: &str,
+        extra: Option<&ExtraGroup>,
+        is_color: bool,
+        token: &Token,
+        platform: &str,
+        target: &str,
+        has_template: bool,
+        extracted: Option<&ExtractedPlatform>,
+    ) {
+        let file = self.design.tokens.clone();
+        match compose::classify_target(group, target) {
+            ComposeTarget::ColorRole(_)
+            | ComposeTarget::TypographySlot(_)
+            | ComposeTarget::DimensionConst(_) => {}
+            ComposeTarget::Unknown(reason) => {
+                self.push(
+                    "design/emitter-target-unknown",
+                    &file,
+                    token.line,
+                    format!("{}: {platform}.target `{target}`: {reason}", token.key),
+                    "use a known `material.<role>` / `material.<slot>`, or a valid Kotlin identifier for radius/spacing".to_owned(),
+                );
+            }
+            ComposeTarget::Unhandled => {
+                if has_template {
+                    return;
+                }
+                let resolved_by_extract = extracted.is_some_and(|ext| {
+                    if ext.compared_themes.is_empty()
+                        || ext.constants.values().all(BTreeMap::is_empty)
+                    {
+                        return false;
+                    }
+                    if is_color {
+                        let modes: Vec<String> = match extra {
+                            Some(extra) if !extra.modes.is_empty() => extra.modes.clone(),
+                            _ => self.design.themes.clone(),
+                        };
+                        ext.compared_themes
+                            .iter()
+                            .filter(|theme| modes.contains(*theme))
+                            .all(|theme| {
+                                ext.constants
+                                    .get(theme)
+                                    .is_some_and(|map| map.contains_key(target))
+                            })
+                    } else {
+                        ext.compared_themes.iter().any(|theme| {
+                            ext.constants
+                                .get(theme)
+                                .is_some_and(|map| map.contains_key(target))
+                        })
+                    }
+                });
+                if !resolved_by_extract {
+                    self.push(
+                        "design/emitter-target-unhandled",
+                        &file,
+                        token.line,
+                        format!(
+                            "{}: {platform}.target `{target}` is not handled by the Compose emitter, extraction, or a template output",
+                            token.key
+                        ),
+                        format!(
+                            "map `{target}` into `material.*`, add a template output, or extract `{target}` from hand-written sources"
+                        ),
+                    );
+                }
             }
         }
     }

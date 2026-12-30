@@ -24,24 +24,24 @@ pub struct RenderedOutput {
 }
 
 #[derive(Debug, Serialize)]
-struct TemplateContext<'a> {
-    platform: &'a str,
-    themes: &'a [String],
-    extensions: Json,
-    groups: BTreeMap<String, BTreeMap<String, TokenContext>>,
+pub(super) struct TemplateContext<'a> {
+    pub(super) platform: &'a str,
+    pub(super) themes: &'a [String],
+    pub(super) extensions: Json,
+    pub(super) groups: BTreeMap<String, BTreeMap<String, TokenContext>>,
 }
 
 #[derive(Debug, Serialize)]
-struct TokenContext {
-    key: String,
-    name: Option<String>,
-    collection: Option<String>,
-    value: Json,
-    resolved: Json,
-    status: String,
-    target: Option<String>,
-    code: BTreeMap<String, Json>,
-    extensions: Json,
+pub(super) struct TokenContext {
+    pub(super) key: String,
+    pub(super) name: Option<String>,
+    pub(super) collection: Option<String>,
+    pub(super) value: Json,
+    pub(super) resolved: Json,
+    pub(super) status: String,
+    pub(super) target: Option<String>,
+    pub(super) code: BTreeMap<String, Json>,
+    pub(super) extensions: Json,
 }
 
 /// Renders all declared outputs for the targeted platform(s) in memory without writing to disk.
@@ -72,11 +72,8 @@ pub fn render_all(
                 OutputKind::Template(template_rel) => {
                     render_template(root, &output.path, template_rel, &context)?
                 }
-                OutputKind::Emitter(emitter) => {
-                    return Err(format!(
-                        "output `{}`: unknown emitter `{emitter}`",
-                        output.path
-                    ));
+                OutputKind::Compose(options) => {
+                    super::compose::render(&output.path, options, &context)?
                 }
             };
             let resolved_path = confine_path(root, &output.path)?;
@@ -126,11 +123,8 @@ pub fn render_for_check(
                 OutputKind::Template(template_rel) => {
                     render_template(root, &output.path, template_rel, &context)?
                 }
-                OutputKind::Emitter(emitter) => {
-                    return Err(format!(
-                        "output `{}`: unknown emitter `{emitter}`",
-                        output.path
-                    ));
+                OutputKind::Compose(options) => {
+                    super::compose::render(&output.path, options, &context)?
                 }
             };
             let resolved_path = confine_path(root, &output.path)?;

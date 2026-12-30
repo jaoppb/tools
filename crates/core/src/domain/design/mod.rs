@@ -5,6 +5,7 @@
 //! in [`crate::adapters::design`] read the files and build the [`Sources`] a check runs over.
 
 mod check;
+pub mod compose;
 mod finding;
 mod rules;
 mod token;
@@ -111,13 +112,24 @@ pub struct Output {
     pub kind: OutputKind,
 }
 
+/// Configuration for the built-in Compose Material 3 emitter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposeOptions {
+    /// Kotlin package declaration (e.g. `com.example.theme`).
+    pub package: String,
+    /// Top-level `Typography` variable name (default `"AppTypography"`).
+    pub typography_name: String,
+    /// Optional per-theme `ColorScheme` variable name overrides (default `<Theme>ColorScheme`).
+    pub color_schemes: BTreeMap<String, String>,
+}
+
 /// How a platform output is produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputKind {
     /// A MiniJinja template file relative to `tools.toml`.
     Template(String),
-    /// A built-in emitter name (reserved for future built-in emitters).
-    Emitter(String),
+    /// The built-in Compose Material 3 emitter.
+    Compose(ComposeOptions),
 }
 
 /// `[design.platforms.<name>.extract]`: how platform constants are extracted for mapping checks.
@@ -171,6 +183,14 @@ impl Platform {
         self.outputs
             .iter()
             .any(|output| matches!(output.kind, OutputKind::Template(_)))
+    }
+
+    /// Whether this platform declares at least one built-in emitter output.
+    #[must_use]
+    pub fn has_emitter_output(&self) -> bool {
+        self.outputs
+            .iter()
+            .any(|output| matches!(output.kind, OutputKind::Compose(_)))
     }
 }
 
@@ -260,9 +280,7 @@ pub enum DesignError {
         path: String,
     },
     /// `[[design.platforms.<name>.outputs]]` names an unknown built-in emitter.
-    #[error(
-        "platform `{platform}`: unknown emitter `{emitter}`; built-in emitters are not yet supported"
-    )]
+    #[error("platform `{platform}`: unknown emitter `{emitter}`; expected `compose`")]
     UnknownEmitter {
         /// The platform name.
         platform: String,

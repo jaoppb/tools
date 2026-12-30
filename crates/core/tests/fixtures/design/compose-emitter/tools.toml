@@ -1,0 +1,13 @@
+[github.repository]
+owner = "example"
+name = "compose-app"
+
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[[design.platforms.compose.outputs]]
+path = "out/ThemeTokens.kt"
+emitter = "compose"
+package = "com.example.theme"
