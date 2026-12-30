@@ -8,6 +8,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [0.8.1] - 2026-12-30
 
+> **Migration guide:** [v0.8.0 → v0.8.1](docs/migrations/v0.8.1.md).
+
 ### Fixed
 
 - `tools agents spawn --scratch` refuses, before creating anything, a directory `cleanup` would keep, and `cleanup` accepts directories inside `/tmp`, its `TMPDIR` or the one `spawn` saw, so a different `TMPDIR` (as under `nix develop`) no longer leaves scratch behind (#320, #322)
