@@ -244,17 +244,14 @@ fn status_without_a_run_says_so() {
 #[cfg(unix)]
 #[test]
 fn herdr_error_codes_are_told_apart() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = scratch("herdr-cli");
-    let program = dir.join("herdr");
+    // Run through `sh`, as below: `sh agent get <code>` reads the script `agent`.
     std::fs::write(
-        &program,
-        "#!/bin/sh\nprintf '{\"error\":{\"code\":\"%s\",\"message\":\"said\"}}' \"$3\" >&2\nexit 1\n",
+        dir.join("agent"),
+        "printf '{\"error\":{\"code\":\"%s\",\"message\":\"said\"}}' \"$2\" >&2\nexit 1\n",
     )
     .expect("script");
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let herdr = HerdrCli::new(program.to_str().expect("utf-8"), &dir);
+    let herdr = HerdrCli::new("sh", &dir);
     let said = || "said".to_owned();
     for (code, expected) in [
         ("agent_not_found", HerdrError::NotFound(said())),
@@ -264,7 +261,7 @@ fn herdr_error_codes_are_told_apart() {
         ("agent_prompt_stalled", HerdrError::Timeout(said())),
         ("something_else", HerdrError::Failed(said())),
     ] {
-        // The script answers with its third argument as the code.
+        // The script answers with the target as the code.
         assert_eq!(herdr.agent(code), Err(expected), "{code}");
     }
     let missing = HerdrCli::new("tools-no-such-herdr", &dir);
