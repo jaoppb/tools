@@ -277,4 +277,38 @@ fn spawn_records_the_scratch_directory() {
     let (_, store, text, code) = spawn("scratch-dir", &screen, &["--scratch", "/tmp/run/7"]);
     assert_eq!(code, 0, "{text}");
     assert_eq!(task(&store).scratch.as_deref(), Some("/tmp/run/7"));
+    let temp = std::env::temp_dir().display().to_string();
+    assert_eq!(task(&store).scratch_root, Some(temp));
+}
+
+#[cfg(unix)]
+#[test]
+fn spawn_refuses_a_scratch_directory_cleanup_would_keep_before_creating_anything() {
+    // The build's own temporary directory is outside `/tmp` and `TMPDIR`.
+    let outside = concat!(env!("CARGO_TARGET_TMPDIR"), "/run/7");
+    let link = scratch("scratch-links").join("out");
+    let dangling = scratch("scratch-links").join("dangling");
+    for (to, at) in [
+        (env!("CARGO_TARGET_TMPDIR"), &link),
+        ("/no/such", &dangling),
+    ] {
+        let _ = std::fs::remove_file(at);
+        std::os::unix::fs::symlink(to, at).expect("link");
+    }
+    let escaping = link.join("7").display().to_string();
+    let dangling = dangling.join("7").display().to_string();
+    for (name, path) in [
+        ("outside", outside),
+        ("relative", "run/7"),
+        ("parent", "/tmp/a/../b"),
+        ("the-root", "/tmp"),
+        ("escaping", &escaping),
+        ("dangling", &dangling),
+    ] {
+        let (herdr, store, text, code) = spawn(name, "", &["--scratch", path]);
+        assert_eq!(code, 1, "{name}: {text}");
+        assert!(text.contains("nothing was created"), "{name}: {text}");
+        assert!(!store.path().exists(), "{name}");
+        assert!(herdr.typed_nothing(), "{name}");
+    }
 }

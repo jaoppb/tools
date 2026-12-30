@@ -371,7 +371,9 @@ fn spawn_command() -> Command {
                 .long("scratch")
                 .value_name("DIR")
                 .value_parser(value_parser!(PathBuf))
-                .help("Scratch directory, under the temporary directory, `cleanup` deletes"),
+                .help(
+                    "Scratch directory `cleanup` deletes, inside /tmp or the temporary directory",
+                ),
         )
         .arg(state_arg())
         .arg(json_arg())

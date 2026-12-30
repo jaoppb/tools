@@ -151,6 +151,8 @@ struct WireTask {
     #[serde(default)]
     scratch: Option<String>,
     #[serde(default)]
+    scratch_root: Option<String>,
+    #[serde(default)]
     cleaned: bool,
 }
 
@@ -197,6 +199,7 @@ impl From<WireTask> for Task {
             pr_url: wire.pr_url,
             head_sha: wire.head_sha,
             scratch: wire.scratch,
+            scratch_root: wire.scratch_root,
             cleaned: wire.cleaned,
         }
     }
@@ -222,6 +225,7 @@ impl From<Task> for WireTask {
             pr_url: task.pr_url,
             head_sha: task.head_sha,
             scratch: task.scratch,
+            scratch_root: task.scratch_root,
             cleaned: task.cleaned,
         }
     }

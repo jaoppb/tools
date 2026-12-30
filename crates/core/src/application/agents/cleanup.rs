@@ -3,12 +3,13 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::agents::{Task, scratch};
+use crate::domain::agents::Task;
 
 use super::failure::{Failure, base_of, task_of};
 use super::ports::{
     AgentStatus, ForgePort, GitPort, HerdrError, HerdrPort, PullRequestState, StatePort,
 };
+use super::scratch;
 
 /// What `cleanup` is asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +105,12 @@ pub fn cleanup(
         }
     }
     if let Some(path) = &task.scratch {
-        remove_scratch(Path::new(path), &request.temp, &mut report);
+        let recorded = task.scratch_root.as_deref().map(Path::new);
+        let temps: Vec<&Path> = [Some(request.temp.as_path()), recorded]
+            .into_iter()
+            .flatten()
+            .collect();
+        remove_scratch(Path::new(path), &temps, &mut report);
     }
     store.update(&mut |run| {
         if let Some(task) = run.task_mut(request.task) {
@@ -221,26 +227,18 @@ fn remove_worktree(
     Ok(git.remove_worktree(path)?)
 }
 
-fn remove_scratch(path: &Path, temp: &Path, report: &mut CleanupReport) {
+fn remove_scratch(path: &Path, temps: &[&Path], report: &mut CleanupReport) {
     let shown = format!("scratch directory {}", path.display());
     if !path.exists() {
         return;
     }
-    // Resolved, so that a link below the temporary directory cannot lead out of it.
-    let resolved = path.canonicalize().ok().zip(temp.canonicalize().ok());
-    let allowed = scratch::deletable(path, temp)
-        && resolved.is_some_and(|(path, temp)| scratch::deletable(&path, &temp));
-    let why = if allowed {
-        match std::fs::remove_dir_all(path) {
-            Ok(()) => {
-                report.removed.push(shown);
-                return;
-            }
-            Err(error) => error.to_string(),
+    let done = scratch::check(path, temps)
+        .and_then(|()| std::fs::remove_dir_all(path).map_err(|error| error.to_string()));
+    match done {
+        Ok(()) => report.removed.push(shown),
+        Err(why) => {
+            report.unproven = true;
+            report.kept.push(format!("{shown}: {why}"));
         }
-    } else {
-        format!("it is not a directory inside {}", temp.display())
-    };
-    report.unproven = true;
-    report.kept.push(format!("{shown}: {why}"));
+    }
 }

@@ -8,6 +8,7 @@ mod finish;
 mod overlap;
 mod ports;
 mod pull_request;
+mod scratch;
 mod send;
 mod spawn;
 mod status;

@@ -68,6 +68,7 @@ items = [
     { title = "v0.7.0", description = "Release and repository automation: bump issue, worktree bumps, milestone closing, tag rulesets, backlog milestone", state = "closed" },
     { title = "v0.7.1", description = "Patch: release bump and milestone-closing fixes", state = "closed" },
     { title = "v0.8.0", description = "Design tokens: platform-neutral mapping, Jetpack Compose adapter, cross-group checks", state = "closed" },
+    { title = "v0.8.1", description = "Patch: tools agents scratch directory roots", state = "open" },
     { title = "Backlog", description = "Unscheduled work, not yet planned for a release", state = "open" },
 ]
 
