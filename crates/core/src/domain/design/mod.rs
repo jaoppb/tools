@@ -11,7 +11,7 @@ mod token;
 
 use std::collections::BTreeMap;
 
-pub use check::{Sources, check, is_hex};
+pub use check::{DuplicateConstant, ExtractedPlatform, Sources, check, is_hex};
 pub use finding::{Finding, Severity};
 pub use rules::{ATOMS_LOCATION, NO_RAW_COLOR, TAP_TARGET_MIN};
 pub use rules::{Catalogue, Param, Rule, catalogue};
@@ -92,14 +92,54 @@ pub struct Platform {
     pub css_files: Vec<String>,
     /// Rust files or directories a lint adapter (such as the iced one) checks; they must exist.
     pub rust_files: Vec<String>,
+    /// Source files or directories a lint adapter checks; they must exist.
+    pub lint_files: Vec<String>,
+    /// Optional constant extraction configuration for verifying mappings against platform sources.
+    pub extract: Option<Extract>,
+}
+
+/// `[design.platforms.<name>.extract]`: how platform constants are extracted for mapping checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extract {
+    /// Which extractor reads the platform's source files.
+    pub extractor: Extractor,
+    /// Source files to extract from (used by `css-custom-properties` and `pattern` with `theme`
+    /// capture group).
+    pub files: Vec<String>,
+    /// Regular expression with `name` and `value` (and optionally `theme`) named capture groups.
+    pub pattern: Option<String>,
+    /// How extracted constants map to themes.
+    pub themes: ExtractThemes,
+}
+
+/// The supported constant extractors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extractor {
+    /// `--name: value` declarations inside selector blocks.
+    CssCustomProperties,
+    /// Regular expression with `name` and `value` (and optionally `theme`) named capture groups.
+    Pattern,
+}
+
+/// How extracted constants are grouped by theme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtractThemes {
+    /// `css-custom-properties`: `Theme -> CSS selector`.
+    Selectors(BTreeMap<String, String>),
+    /// `pattern`: `Theme -> source files`.
+    Files(BTreeMap<String, Vec<String>>),
+    /// `pattern` with a `theme` capture group over top-level `files`.
+    Capture,
 }
 
 impl Platform {
-    /// A platform that declares only `rust_files` is checked by a lint adapter and nothing else:
-    /// its tokens need no mapping status.
+    /// A platform that declares only lint sources (`lint_files` or `rust_files`) is checked by a
+    /// lint adapter and nothing else: its tokens need no mapping status.
     #[must_use]
     pub fn lint_only(&self) -> bool {
-        self.css_files.is_empty() && !self.rust_files.is_empty()
+        self.css_files.is_empty()
+            && self.extract.is_none()
+            && (!self.lint_files.is_empty() || !self.rust_files.is_empty())
     }
 }
 
@@ -148,4 +188,30 @@ pub enum DesignError {
     /// `[design.rules]` names a preset that does not exist.
     #[error("`{0}` is not a rule preset; the only one is `anti-patterns`")]
     UnknownPreset(String),
+    /// `[design.platforms.<name>.extract]` names an unknown extractor.
+    #[error(
+        "platform `{platform}`: unknown extractor `{extractor}`; expected `css-custom-properties` or `pattern`"
+    )]
+    UnknownExtractor {
+        /// The platform name.
+        platform: String,
+        /// The invalid extractor string.
+        extractor: String,
+    },
+    /// `[design.platforms.<name>.extract].pattern` is not a valid regular expression.
+    #[error("platform `{platform}`: invalid extract pattern: {reason}")]
+    InvalidPattern {
+        /// The platform name.
+        platform: String,
+        /// Why `Regex::new` failed.
+        reason: String,
+    },
+    /// `[design.platforms.<name>.extract]` has an invalid combination of fields.
+    #[error("platform `{platform}`: invalid extract configuration: {reason}")]
+    InvalidExtract {
+        /// The platform name.
+        platform: String,
+        /// What is wrong.
+        reason: String,
+    },
 }

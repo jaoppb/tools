@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::domain::design::{
-    Design, DesignError, ExtraGroup, GroupKind, Lint, Platform, Severity, Surfaces,
+    Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor, GroupKind, Lint, Platform,
+    Severity, Surfaces,
 };
 
 /// `[design]`.
@@ -107,6 +108,30 @@ struct PlatformConfig {
     css_files: Vec<String>,
     #[serde(default)]
     rust_files: Vec<String>,
+    #[serde(default)]
+    lint_files: Vec<String>,
+    #[serde(default)]
+    extract: Option<ExtractConfig>,
+}
+
+/// `[design.platforms.<name>.extract]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtractConfig {
+    extractor: String,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    pattern: Option<String>,
+    #[serde(default)]
+    themes: BTreeMap<String, ThemeSourceConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum ThemeSourceConfig {
+    Selector(String),
+    Files(Vec<String>),
 }
 
 /// `[design.lint]`.
@@ -224,6 +249,25 @@ impl TryFrom<DesignConfig> for Design {
                 other => return Err(DesignError::UnknownPreset(other.to_owned())),
             }
         }
+        let platforms = config
+            .platforms
+            .into_iter()
+            .map(|(name, platform)| {
+                let extract = platform
+                    .extract
+                    .map(|extract| validate_extract(&name, extract))
+                    .transpose()?;
+                Ok((
+                    name,
+                    Platform {
+                        css_files: platform.css_files,
+                        rust_files: platform.rust_files,
+                        lint_files: platform.lint_files,
+                        extract,
+                    },
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>, DesignError>>()?;
         Ok(Self {
             tokens: config.tokens,
             themes: config.themes,
@@ -237,19 +281,7 @@ impl TryFrom<DesignConfig> for Design {
                 not_designed: surfaces.not_designed,
             }),
             groups,
-            platforms: config
-                .platforms
-                .into_iter()
-                .map(|(name, platform)| {
-                    (
-                        name,
-                        Platform {
-                            css_files: platform.css_files,
-                            rust_files: platform.rust_files,
-                        },
-                    )
-                })
-                .collect(),
+            platforms,
             name_matches_key: config.name_matches_key,
             require_gaps: config.require_gaps,
             lint: Lint {
@@ -264,5 +296,116 @@ impl TryFrom<DesignConfig> for Design {
             rules_copies: config.adapters.rules_copies,
             severities: severities(config.severity),
         })
+    }
+}
+
+fn validate_extract(platform: &str, config: ExtractConfig) -> Result<Extract, DesignError> {
+    let invalid = |reason: &str| DesignError::InvalidExtract {
+        platform: platform.to_owned(),
+        reason: reason.to_owned(),
+    };
+    match config.extractor.as_str() {
+        "css-custom-properties" => {
+            if config.pattern.is_some() {
+                return Err(invalid(
+                    "`pattern` is forbidden when extractor is `css-custom-properties`",
+                ));
+            }
+            if config.files.is_empty() {
+                return Err(invalid(
+                    "`files` must be non-empty when extractor is `css-custom-properties`",
+                ));
+            }
+            if config.themes.is_empty() {
+                return Err(invalid(
+                    "`themes` must map each compared theme to a non-empty CSS selector",
+                ));
+            }
+            let mut selectors = BTreeMap::new();
+            for (theme, source) in config.themes {
+                let ThemeSourceConfig::Selector(selector) = source else {
+                    return Err(invalid(
+                        "`themes` entries must be selector strings for `css-custom-properties`",
+                    ));
+                };
+                if selector.trim().is_empty() {
+                    return Err(invalid(&format!(
+                        "selector for theme `{theme}` must not be empty"
+                    )));
+                }
+                selectors.insert(theme, selector);
+            }
+            Ok(Extract {
+                extractor: Extractor::CssCustomProperties,
+                files: config.files,
+                pattern: None,
+                themes: ExtractThemes::Selectors(selectors),
+            })
+        }
+        "pattern" => {
+            let Some(pattern) = config.pattern.filter(|p| !p.is_empty()) else {
+                return Err(invalid("`pattern` is required when extractor is `pattern`"));
+            };
+            let regex =
+                regex::Regex::new(&pattern).map_err(|error| DesignError::InvalidPattern {
+                    platform: platform.to_owned(),
+                    reason: error.to_string(),
+                })?;
+            let has_name = regex.capture_names().flatten().any(|name| name == "name");
+            let has_value = regex.capture_names().flatten().any(|name| name == "value");
+            if !has_name || !has_value {
+                return Err(invalid(
+                    "`pattern` must define `name` and `value` named capture groups",
+                ));
+            }
+            let has_theme = regex.capture_names().flatten().any(|name| name == "theme");
+            let themes = if has_theme {
+                if config.files.is_empty() {
+                    return Err(invalid(
+                        "`files` must be non-empty when `pattern` defines a `theme` capture group",
+                    ));
+                }
+                if !config.themes.is_empty() {
+                    return Err(invalid(
+                        "`themes` must be omitted or empty when `pattern` defines a `theme` capture group",
+                    ));
+                }
+                ExtractThemes::Capture
+            } else {
+                if !config.files.is_empty() {
+                    return Err(invalid(
+                        "`files` must be empty when `pattern` uses per-theme file lists in `themes`",
+                    ));
+                }
+                if config.themes.is_empty() {
+                    return Err(invalid(
+                        "`themes` must map each compared theme to a non-empty file list when `pattern` has no `theme` capture group",
+                    ));
+                }
+                let mut files_by_theme = BTreeMap::new();
+                for (theme, source) in config.themes {
+                    let ThemeSourceConfig::Files(paths) = source else {
+                        return Err(invalid("`themes` entries must be file lists for `pattern`"));
+                    };
+                    if paths.is_empty() {
+                        return Err(invalid(&format!(
+                            "file list for theme `{theme}` must not be empty"
+                        )));
+                    }
+                    files_by_theme.insert(theme, paths);
+                }
+                ExtractThemes::Files(files_by_theme)
+            };
+            Ok(Extract {
+                extractor: Extractor::Pattern,
+                files: config.files,
+                pattern: Some(pattern),
+                themes,
+            })
+        }
+        other => Err(DesignError::UnknownExtractor {
+            platform: platform.to_owned(),
+            extractor: other.to_owned(),
+        }),
     }
 }
