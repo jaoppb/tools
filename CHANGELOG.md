@@ -6,6 +6,8 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-30
+
 ### Fixed
 
 - `tools agents spawn --scratch` refuses, before creating anything, a directory `cleanup` would keep, and `cleanup` accepts directories inside `/tmp`, its `TMPDIR` or the one `spawn` saw, so a different `TMPDIR` (as under `nix develop`) no longer leaves scratch behind (#320, #322)
@@ -251,7 +253,8 @@ Migration guide: none, this is the first release.
 - Issue templates, the PR template, merge-commit settings, Lefthook hooks, CI and the release workflow (#1, #3, #6, #7, #19)
 - Workspace architecture rules with arch-lint (#5)
 
-[Unreleased]: https://github.com/jaoppb/tools/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/jaoppb/tools/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/jaoppb/tools/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/jaoppb/tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/jaoppb/tools/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/jaoppb/tools/compare/v0.6.0...v0.7.0
