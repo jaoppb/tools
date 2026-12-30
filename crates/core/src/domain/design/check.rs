@@ -30,10 +30,41 @@ pub struct Sources {
     pub surfaces: BTreeMap<String, (String, String)>,
     /// The CSS files of each platform, as (path, text).
     pub css: BTreeMap<String, Vec<(String, String)>>,
+    /// Constants extracted from platform sources for platforms with `[design.platforms.<name>.extract]`.
+    pub extracted: BTreeMap<String, ExtractedPlatform>,
     /// The current rule catalogue, rendered as the checked-in copies must be.
     pub rules_expected: String,
     /// The checked-in copies of the catalogue, as (path, text); `None` when the file is absent.
     pub rules_copies: Vec<(String, Option<String>)>,
+}
+
+/// Extracted constants for a platform that declares `[design.platforms.<name>.extract]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExtractedPlatform {
+    /// Themes that have a declared extraction source (or extracted constants in `theme`-capture
+    /// mode).
+    pub compared_themes: BTreeSet<String>,
+    /// Extracted constants per theme: `theme -> (constant_name -> normalised_value)`.
+    pub constants: BTreeMap<String, BTreeMap<String, String>>,
+    /// Duplicate constant names captured within a single theme.
+    pub duplicates: Vec<DuplicateConstant>,
+}
+
+/// A constant name captured more than once in the same theme.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateConstant {
+    /// Theme in which the duplicate appeared.
+    pub theme: String,
+    /// Constant name.
+    pub name: String,
+    /// File of the first capture.
+    pub first_file: String,
+    /// 1-based line of the first capture.
+    pub first_line: usize,
+    /// File of the duplicate capture.
+    pub file: String,
+    /// 1-based line of the duplicate capture.
+    pub line: usize,
 }
 
 /// `true` for `#rrggbb` and `#rrggbbaa` in lowercase.
@@ -71,7 +102,8 @@ pub fn check(design: &Design, sources: &Sources) -> Vec<Finding> {
         return run.findings;
     };
     let code_hexes = css_hexes(sources);
-    run.tokens(tokens, &code_hexes);
+    run.extracted_platforms(sources);
+    run.tokens(tokens, &code_hexes, sources);
     run.docs(tokens, sources);
     run.surfaces(tokens, sources);
     run.rules_copies(sources);
@@ -85,7 +117,10 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn push(&mut self, id: &'static str, file: &str, line: usize, message: String, hint: String) {
-        let default = if id == "design/unknown-group" {
+        let default = if matches!(
+            id,
+            "design/unknown-group" | "design/platform-theme-uncompared"
+        ) {
             Severity::Warning
         } else {
             Severity::Error
@@ -101,7 +136,76 @@ impl Run<'_> {
         });
     }
 
-    fn tokens(&mut self, tokens: &TokenSet, code_hexes: &BTreeMap<String, BTreeSet<String>>) {
+    fn extracted_platforms(&mut self, sources: &Sources) {
+        let platforms: Vec<(String, Option<String>)> = self
+            .design
+            .platforms
+            .iter()
+            .filter_map(|(name, settings)| {
+                settings.extract.as_ref().map(|extract| {
+                    let first_file = extract.files.first().cloned().or_else(|| {
+                        if let super::ExtractThemes::Files(map) = &extract.themes {
+                            map.values().next().and_then(|v| v.first()).cloned()
+                        } else {
+                            None
+                        }
+                    });
+                    (name.clone(), first_file)
+                })
+            })
+            .collect();
+        for (platform, first_file) in platforms {
+            let Some(extracted) = sources.extracted.get(&platform) else {
+                continue;
+            };
+            for dup in &extracted.duplicates {
+                self.push(
+                    "design/platform-constant-duplicate",
+                    &dup.file,
+                    dup.line,
+                    format!(
+                        "platform `{platform}` ({}): duplicate constant `{}` (first seen at {}:{})",
+                        dup.theme, dup.name, dup.first_file, dup.first_line
+                    ),
+                    format!("remove the duplicate `{}` declaration", dup.name),
+                );
+            }
+            if extracted.constants.values().all(BTreeMap::is_empty) {
+                let target_file = first_file.unwrap_or_else(|| self.design.tokens.clone());
+                self.push(
+                    "design/platform-extract-empty",
+                    &target_file,
+                    1,
+                    format!("platform `{platform}`: extraction yielded zero constants"),
+                    format!(
+                        "check [design.platforms.{platform}.extract] files, themes, or pattern"
+                    ),
+                );
+                continue;
+            }
+            for theme in self.design.themes.clone() {
+                if !extracted.compared_themes.contains(&theme) {
+                    let tokens_file = self.design.tokens.clone();
+                    self.push(
+                        "design/platform-theme-uncompared",
+                        &tokens_file,
+                        1,
+                        format!(
+                            "platform `{platform}`: theme `{theme}` has no extraction source and is not compared"
+                        ),
+                        format!("add `{theme}` to [design.platforms.{platform}.extract].themes"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn tokens(
+        &mut self,
+        tokens: &TokenSet,
+        code_hexes: &BTreeMap<String, BTreeSet<String>>,
+        sources: &Sources,
+    ) {
         let file = self.design.tokens.clone();
         let known: BTreeSet<&str> = [COLOR, TYPOGRAPHY]
             .into_iter()
@@ -128,7 +232,7 @@ impl Run<'_> {
             for token in &group.tokens {
                 self.name(token, extra.and_then(|extra| extra.collection.as_deref()));
                 self.value(&group.name, extra, token);
-                self.platforms(token, code_hexes);
+                self.platforms(&group.name, extra, token, code_hexes, sources);
             }
         }
         for extra in &self.design.groups.clone() {
@@ -251,16 +355,24 @@ impl Run<'_> {
         }
     }
 
-    fn platforms(&mut self, token: &Token, code_hexes: &BTreeMap<String, BTreeSet<String>>) {
+    fn platforms(
+        &mut self,
+        group: &str,
+        extra: Option<&ExtraGroup>,
+        token: &Token,
+        code_hexes: &BTreeMap<String, BTreeSet<String>>,
+        sources: &Sources,
+    ) {
         let file = self.design.tokens.clone();
-        let platforms: Vec<String> = self
+        let is_color = extra.map_or(group == COLOR, |extra| extra.kind == GroupKind::Color);
+        let platforms: Vec<(String, bool)> = self
             .design
             .platforms
             .iter()
             .filter(|(_, settings)| !settings.lint_only())
-            .map(|(name, _)| name.clone())
+            .map(|(name, settings)| (name.clone(), settings.extract.is_some()))
             .collect();
-        for platform in platforms {
+        for (platform, has_extract) in platforms {
             let mapping = token.platforms.get(&platform);
             let status = mapping.and_then(|mapping| mapping.status.as_deref());
             let Some(status) = status.filter(|status| STATUSES.contains(status)) else {
@@ -286,7 +398,140 @@ impl Run<'_> {
                     format!("set platforms.{platform}.target, or the status to `missing`"),
                 );
             }
-            self.code(token, &platform, &mapping, code_hexes.get(&platform));
+            self.code(
+                token,
+                &platform,
+                &mapping,
+                code_hexes.get(&platform),
+                has_extract,
+            );
+            if has_extract
+                && status != "missing"
+                && let Some(target) = mapping.target.as_deref().filter(|t| !t.is_empty())
+                && let Some(extracted) = sources.extracted.get(&platform)
+                && !extracted.constants.values().all(BTreeMap::is_empty)
+            {
+                self.extracted_mapping(
+                    token, &platform, status, target, &mapping, is_color, extra, extracted,
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn extracted_mapping(
+        &mut self,
+        token: &Token,
+        platform: &str,
+        status: &str,
+        target: &str,
+        mapping: &Mapping,
+        is_color: bool,
+        extra: Option<&ExtraGroup>,
+        extracted: &ExtractedPlatform,
+    ) {
+        let file = self.design.tokens.clone();
+        if !is_color {
+            let found = extracted.compared_themes.iter().any(|theme| {
+                extracted
+                    .constants
+                    .get(theme)
+                    .is_some_and(|map| map.contains_key(target))
+            });
+            if !found && !extracted.compared_themes.is_empty() {
+                self.push(
+                    "design/platform-target-unknown",
+                    &file,
+                    token.line,
+                    format!(
+                        "{}: {platform}.target `{target}` not found in extracted constants",
+                        token.key
+                    ),
+                    format!("declare `{target}` in {platform} sources or fix platforms.{platform}.target"),
+                );
+            }
+            return;
+        }
+        let modes: Vec<String> = match extra {
+            Some(extra) if !extra.modes.is_empty() => extra.modes.clone(),
+            _ => self.design.themes.clone(),
+        };
+        for theme in &extracted.compared_themes {
+            if !modes.contains(theme) {
+                continue;
+            }
+            let Some(extracted_value) = extracted
+                .constants
+                .get(theme)
+                .and_then(|map| map.get(target))
+            else {
+                self.push(
+                    "design/platform-target-unknown",
+                    &file,
+                    token.line,
+                    format!(
+                        "{}: {platform}.target `{target}` not found for theme {theme}",
+                        token.key
+                    ),
+                    format!("declare `{target}` for {theme} in {platform} sources"),
+                );
+                continue;
+            };
+            let designed = match &token.value {
+                Value::Map(values) => values.get(theme),
+                _ => None,
+            };
+            let Some(designed_hex) = designed.filter(|v| is_hex(v)) else {
+                continue;
+            };
+            let expected_design = normalize_hex(designed_hex);
+            if status == "match" {
+                if extracted_value != &expected_design {
+                    self.push(
+                        "design/platform-value-mismatch",
+                        &file,
+                        token.line,
+                        format!(
+                            "{}: {platform} `{target}` ({theme}) is {extracted_value}, expected {expected_design}",
+                            token.key
+                        ),
+                        format!("update `{target}` in {platform} sources or mark status as `differs`"),
+                    );
+                }
+            } else if status == "differs" {
+                match mapping.code.get(theme) {
+                    Some(Some(code_hex)) if is_hex(code_hex) => {
+                        let expected_code = normalize_hex(code_hex);
+                        if extracted_value != &expected_code {
+                            self.push(
+                                "design/platform-code-mismatch",
+                                &file,
+                                token.line,
+                                format!(
+                                    "{}: {platform} `{target}` ({theme}) is {extracted_value}, expected quoted code {expected_code}",
+                                    token.key
+                                ),
+                                format!("update `{target}` or platforms.{platform}.code.{theme}"),
+                            );
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        if extracted_value != &expected_design {
+                            self.push(
+                                "design/platform-value-mismatch",
+                                &file,
+                                token.line,
+                                format!(
+                                    "{}: {platform} `{target}` ({theme}) is {extracted_value}, expected {expected_design}",
+                                    token.key
+                                ),
+                                format!("update `{target}` in {platform} sources or quote the difference in platforms.{platform}.code.{theme}"),
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -296,6 +541,7 @@ impl Run<'_> {
         platform: &str,
         mapping: &Mapping,
         hexes: Option<&BTreeSet<String>>,
+        has_extract: bool,
     ) {
         let file = self.design.tokens.clone();
         for (theme, value) in &mapping.code {
@@ -305,7 +551,7 @@ impl Run<'_> {
             };
             match value {
                 Some(value) if is_hex(value) => {
-                    if !hexes.is_some_and(|hexes| hexes.contains(value)) {
+                    if !has_extract && !hexes.is_some_and(|hexes| hexes.contains(value)) {
                         self.push(
                             "design/platform-code-unknown",
                             &file,
@@ -314,9 +560,9 @@ impl Run<'_> {
                                 "{}: quoted code value {value} ({theme}) not in the {platform} sources",
                                 token.key
                             ),
-                            format!("quote a value that exists in the {platform} css_files"),
+                            format!("quote a value that exists in the {platform} source files"),
                         );
-                    } else if designed == Some(value) {
+                    } else if designed.is_some_and(|d| normalize_hex(d) == normalize_hex(value)) {
                         self.push(
                             "design/platform-code-equal",
                             &file,
@@ -488,6 +734,15 @@ impl Run<'_> {
                 self.findings.push(finding);
             }
         }
+    }
+}
+
+/// Strips opaque `ff` alpha from a lowercase `#rrggbbaa` hex value.
+fn normalize_hex(value: &str) -> String {
+    if value.len() == 9 && value.ends_with("ff") {
+        value[..7].to_owned()
+    } else {
+        value.to_owned()
     }
 }
 

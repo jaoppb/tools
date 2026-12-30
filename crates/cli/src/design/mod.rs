@@ -70,7 +70,7 @@ fn write(out: &mut dyn Write, text: &str) -> Result<(), Exit> {
 }
 
 fn check(root: &Path, design: &Design, format: Format, out: &mut dyn Write) -> Result<Exit, Exit> {
-    let checked = adapter::check(root, design);
+    let checked = adapter::check(root, design).map_err(Exit::failed)?;
     let errors = report::errors(&checked.findings);
     let code = u8::from(errors > 0);
     let summary = format!(

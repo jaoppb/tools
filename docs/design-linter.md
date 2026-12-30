@@ -95,10 +95,24 @@ required = ["size/rail"]               # tokens the group must have
 # modes = ["Default", "Sepia"]         # for kind = "color": the modes (default: themes)
 
 [design.platforms.web]
-css_files = ["src/styles/tokens.css"]  # the quoted `code` values must appear here
+css_files = ["src/styles/tokens.css"]  # legacy quoted `code` hex check (without extract)
 
-[design.platforms.iced]                # a platform with only rust_files is lint-only (see "The iced adapter")
-rust_files = ["src"]                   # must exist; its tokens need no mapping status
+[design.platforms.web.extract]           # opt-in constant extraction for target & value checks
+extractor = "css-custom-properties"
+files = ["src/styles/tokens.css"]
+themes = { Dark = ":root", Light = "[data-theme=\"light\"]" }
+
+[design.platforms.iced]                # lint_files only (or legacy rust_files) is lint-only (see "The iced adapter")
+lint_files = ["src"]                   # must exist; without extract/css_files, tokens need no status
+# [design.platforms.iced.extract]      # optional: verify Rust theme constants too
+# extractor = "pattern"
+# pattern = '(?m)^pub const (?P<name>[A-Z0-9_]+): Color = Color::from_rgb8\((?P<value>[^)]+)\);'
+# themes = { Dark = ["src/theme/dark.rs"], Light = ["src/theme/light.rs"] }
+
+# [design.platforms.compose.extract]   # example: Kotlin/Compose constants file with theme capture
+# extractor = "pattern"
+# files = ["app/src/main/java/theme/Colors.kt"]
+# pattern = '(?m)// (?P<theme>Dark|Light)\n\s*val (?P<name>[A-Za-z0-9_]+) = Color\((?P<value>0x[0-9A-Fa-f]{6,8})\)'
 
 [design.lint]                          # parameters of the lint rules (see `rules`)
 tap_target_min = 44
@@ -135,7 +149,7 @@ the other checks have nothing to read.
 
 | Id | What it flags |
 |----|---------------|
-| `design/file-missing` | a configured token, doc, product or CSS file that does not exist |
+| `design/file-missing` | a configured token, doc, product, CSS, lint or extract file that does not exist |
 | `design/tokens-unreadable` | a token file that is not a DTCG object |
 | `design/unknown-group` (warning) | a group that is neither built in nor declared |
 | `design/token-name-mismatch` | a design `name` that differs from the key (`name_matches_key`) |
@@ -148,8 +162,14 @@ the other checks have nothing to read.
 | `design/platform-status` | a missing or unknown `status` on a configured platform |
 | `design/platform-target-missing` | a `status` other than `missing` without a `target` |
 | `design/platform-code-hex` | a `code` value that is not lowercase hex |
-| `design/platform-code-unknown` | a `code` value that appears in none of the platform's `css_files` |
+| `design/platform-code-unknown` | a `code` value that appears in none of the platform's `css_files` (skipped when `extract` is set) |
 | `design/platform-code-equal` | a `code` value equal to the design value (drop it) |
+| `design/platform-extract-empty` | a platform with `extract` configured that yields zero constants across all themes |
+| `design/platform-theme-uncompared` (warning) | a theme in `design.themes` with no extraction source (or zero extracted constants in `theme`-capture mode) |
+| `design/platform-constant-duplicate` | the same constant name captured twice in one theme |
+| `design/platform-target-unknown` | a mapped `target` not found in the platform's extracted constants (colour tokens require every compared theme; non-colour tokens require at least one) |
+| `design/platform-value-mismatch` | a colour token's extracted constant does not match the design value |
+| `design/platform-code-mismatch` | a `differs` colour token's extracted constant does not match the quoted `code` value |
 | `design/docs-token-missing` | a docs file that does not mention `` `key` `` of a token |
 | `design/docs-gap-missing` | a docs file that does not mention `**gap-id**` |
 | `design/docs-color-missing` | a color value absent from a docs file (ramp tokens, whose key ends in `-<digits>`, are documented as a group and skipped) |
@@ -281,7 +301,7 @@ Setup in a consumer project:
 
    ```toml
    [design.platforms.iced]
-   rust_files = ["src"]
+   lint_files = ["src"]                # legacy `rust_files` is also accepted
 
    [design.adapters]
    rules_copies = ["design/rules.json"]
@@ -291,9 +311,9 @@ Setup in a consumer project:
    tools design rules --format json > design/rules.json
    ```
 
-   A platform that declares only `rust_files` is lint-only: `tools design check` verifies that the
-   paths exist and does not ask its tokens for a mapping `status`. Mapping tokens to Rust theme
-   constants is not checked yet.
+   A platform that declares only `lint_files` (or `rust_files`) is lint-only: `tools design check`
+   verifies that the paths exist and does not ask its tokens for a mapping `status`. To also
+   verify Rust theme constants against `tokens.json`, add `[design.platforms.iced.extract]`.
 
 2. Install Dylint (`cargo install cargo-dylint dylint-link`) and point the project at the library in
    `Cargo.toml`:

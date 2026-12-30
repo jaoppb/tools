@@ -52,7 +52,9 @@ impl Copy {
     }
 
     fn findings(&self) -> Vec<Finding> {
-        design::check(&self.0, &self.design()).findings
+        design::check(&self.0, &self.design())
+            .expect("check")
+            .findings
     }
 
     fn ids(&self) -> Vec<&'static str> {
@@ -454,4 +456,355 @@ fn the_iced_catalogue_is_the_current_one() {
         fs::read_to_string(copy.path("rules.json")).expect("read"),
         "regenerate with `tools design rules --config crates/core/tests/fixtures/design/iced/tools.toml > crates/core/tests/fixtures/design/iced/rules.json`"
     );
+}
+
+#[test]
+fn the_web_fixture_is_clean_with_extract_support() {
+    assert_eq!(Copy::of(WEB, "web-clean-217").findings(), vec![]);
+}
+
+/// Builds a minimal self-contained project in a temp directory for platform extraction tests.
+struct ExtractProject(PathBuf);
+
+impl ExtractProject {
+    fn new(name: &str, tools_toml: &str, tokens_json: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("tools-design-217-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        fs::write(
+            dir.join("tools.toml"),
+            format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n{tools_toml}"),
+        )
+        .expect("write tools.toml");
+        fs::write(dir.join("tokens.json"), tokens_json).expect("write tokens.json");
+        Self(dir)
+    }
+
+    fn write(&self, relative: &str, content: &str) {
+        let path = self.0.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("mkdir parent");
+        }
+        fs::write(path, content).expect("write file");
+    }
+
+    fn design(&self) -> Design {
+        let text = fs::read_to_string(self.0.join("tools.toml")).expect("read tools.toml");
+        load_from_str(&text)
+            .expect("loads")
+            .design()
+            .expect("valid")
+            .expect("has [design]")
+    }
+
+    fn check(&self) -> Result<Vec<Finding>, String> {
+        design::check(&self.0, &self.design()).map(|checked| checked.findings)
+    }
+
+    fn ids(&self) -> Vec<&'static str> {
+        let mut ids: Vec<&str> = self
+            .check()
+            .expect("check ok")
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
+        ids.dedup();
+        ids
+    }
+}
+
+impl Drop for ExtractProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn two_theme_tokens(web_mapping: &str, extra_groups: &str) -> String {
+    format!(
+        r##"{{
+  "color": {{
+    "primary": {{
+      "$type": "color",
+      "$value": {{ "Dark": "#f18522", "Light": "#c46200" }},
+      "$extensions": {{
+        "tools.design": {{
+          "name": "primary",
+          "platforms": {{ "web": {web_mapping} }}
+        }}
+      }}
+    }}
+  }}{extra_groups}
+}}"##
+    )
+}
+
+#[test]
+fn web_two_theme_selectors_match_and_non_color_single_theme_pass() {
+    let tokens = two_theme_tokens(
+        r#"{ "status": "match", "target": "--color-primary" }"#,
+        r#",
+  "radius": {
+    "sm": {
+      "$type": "dimension",
+      "$value": "4px",
+      "$extensions": {
+        "tools.design": {
+          "name": "sm",
+          "platforms": { "web": { "status": "match", "target": "--radius-sm" } }
+        }
+      }
+    }
+  }"#,
+    );
+    let proj = ExtractProject::new(
+        "web-two-themes",
+        r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.web.extract]
+extractor = "css-custom-properties"
+files = ["src/tokens.css"]
+themes = { Dark = ":root", Light = "[data-theme=\"light\"]" }
+"#,
+        &tokens,
+    );
+    proj.write(
+        "src/tokens.css",
+        ":root {\n  --color-primary: #f18522ff;\n  --radius-sm: 4px;\n}\n[data-theme=\"light\"] {\n  --color-primary: #c46200;\n}\n",
+    );
+    assert_eq!(proj.check().expect("ok"), vec![]);
+}
+
+#[test]
+fn web_extraction_reports_target_unknown_value_mismatch_and_code_mismatch() {
+    let tokens_unknown =
+        two_theme_tokens(r#"{ "status": "match", "target": "--missing-var" }"#, "");
+    let proj = ExtractProject::new(
+        "web-unknown",
+        r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.web.extract]
+extractor = "css-custom-properties"
+files = ["src/tokens.css"]
+themes = { Dark = ":root", Light = "[data-theme=\"light\"]" }
+"#,
+        &tokens_unknown,
+    );
+    proj.write(
+        "src/tokens.css",
+        ":root { --color-primary: #f18522; }\n[data-theme=\"light\"] { --color-primary: #c46200; }\n",
+    );
+    assert_eq!(proj.ids(), vec!["design/platform-target-unknown"]);
+
+    // Value mismatch on Light
+    let tokens_match =
+        two_theme_tokens(r#"{ "status": "match", "target": "--color-primary" }"#, "");
+    proj.write("tokens.json", &tokens_match);
+    proj.write(
+        "src/tokens.css",
+        ":root { --color-primary: #f18522; }\n[data-theme=\"light\"] { --color-primary: #000000; }\n",
+    );
+    assert_eq!(proj.ids(), vec!["design/platform-value-mismatch"]);
+
+    // Differs code mismatch on Light
+    let tokens_differs = two_theme_tokens(
+        r##"{ "status": "differs", "target": "--color-primary", "code": { "Light": "#112233" } }"##,
+        "",
+    );
+    proj.write("tokens.json", &tokens_differs);
+    assert_eq!(proj.ids(), vec!["design/platform-code-mismatch"]);
+
+    // Differs code equal on extracted platform (skips platform-code-unknown)
+    let tokens_equal = two_theme_tokens(
+        r##"{ "status": "differs", "target": "--color-primary", "code": { "Light": "#c46200" } }"##,
+        "",
+    );
+    proj.write("tokens.json", &tokens_equal);
+    proj.write(
+        "src/tokens.css",
+        ":root { --color-primary: #f18522; }\n[data-theme=\"light\"] { --color-primary: #c46200; }\n",
+    );
+    assert_eq!(proj.ids(), vec!["design/platform-code-equal"]);
+}
+
+#[test]
+fn web_extraction_reports_duplicate_uncompared_theme_and_empty_extract() {
+    let tokens = two_theme_tokens(r#"{ "status": "match", "target": "--color-primary" }"#, "");
+    let proj = ExtractProject::new(
+        "web-dup-uncompared",
+        r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.web.extract]
+extractor = "css-custom-properties"
+files = ["src/tokens.css"]
+themes = { Dark = ":root" }
+"#,
+        &tokens,
+    );
+    proj.write(
+        "src/tokens.css",
+        ":root {\n  --color-primary: #f18522;\n  --color-primary: #000000;\n}\n",
+    );
+    let findings = proj.check().expect("ok");
+    let ids: Vec<&str> = findings.iter().map(|f| f.id).collect();
+    assert!(ids.contains(&"design/platform-constant-duplicate"));
+    assert!(ids.contains(&"design/platform-theme-uncompared"));
+    let uncompared = findings
+        .iter()
+        .find(|f| f.id == "design/platform-theme-uncompared")
+        .expect("uncompared finding");
+    assert_eq!(uncompared.severity, Severity::Warning);
+
+    // Zero constants extracted -> error
+    proj.write("src/tokens.css", "body { color: red; }\n");
+    let empty_findings = proj.check().expect("ok");
+    assert_eq!(empty_findings[0].id, "design/platform-extract-empty");
+    assert_eq!(empty_findings[0].severity, Severity::Error);
+}
+
+#[test]
+fn rust_const_extraction_normalises_colors_and_combines_with_lint_files() {
+    let tokens = r##"{
+  "color": {
+    "accent": {
+      "$type": "color",
+      "$value": { "Dark": "#f18522", "Light": "#01020380" },
+      "$extensions": {
+        "tools.design": {
+          "name": "accent",
+          "platforms": { "iced": { "status": "match", "target": "ACCENT" } }
+        }
+      }
+    }
+  }
+}"##;
+    let proj = ExtractProject::new(
+        "rust-extract",
+        r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.iced]
+lint_files = ["src"]
+
+[design.platforms.iced.extract]
+extractor = "pattern"
+pattern = '(?m)^pub const (?P<name>[A-Z0-9_]+): Color = rgba\((?P<value>[^)]+)\);'
+themes = { Dark = ["src/dark.rs"], Light = ["src/light.rs"] }
+"#,
+        tokens,
+    );
+    proj.write(
+        "src/dark.rs",
+        "pub const ACCENT: Color = rgba(241, 133, 34, 1.0);\n",
+    );
+    proj.write(
+        "src/light.rs",
+        "pub const ACCENT: Color = rgba(1, 2, 3, 128);\n",
+    );
+    assert_eq!(proj.check().expect("ok"), vec![]);
+}
+
+#[test]
+fn kotlin_constants_with_theme_capture_group_and_lint_only_lint_files() {
+    let tokens = r##"{
+  "color": {
+    "bg": {
+      "$type": "color",
+      "$value": { "Dark": "#0a0a0a", "Light": "#ffffff" },
+      "$extensions": {
+        "tools.design": {
+          "name": "bg",
+          "platforms": { "compose": { "status": "match", "target": "Bg" } }
+        }
+      }
+    }
+  }
+}"##;
+    let proj = ExtractProject::new(
+        "kotlin-extract",
+        r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark", "Light"]
+require_gaps = false
+
+[design.platforms.iced]
+lint_files = ["ui"]
+
+[design.platforms.compose.extract]
+extractor = "pattern"
+files = ["theme/Colors.kt"]
+pattern = '(?m)// (?P<theme>Dark|Light)\n\s*val (?P<name>[A-Za-z0-9_]+) = Color\((?P<value>0x[0-9A-Fa-f]{6,8})\)'
+"#,
+        tokens,
+    );
+    proj.write("ui/main.rs", "fn main() {}\n");
+    proj.write(
+        "theme/Colors.kt",
+        "// Dark\n    val Bg = Color(0xFF0a0a0a)\n// Light\n    val Bg = Color(0xFFffffff)\n",
+    );
+    assert_eq!(proj.check().expect("ok"), vec![]);
+}
+
+#[test]
+fn invalid_extract_config_and_escaping_paths_fail() {
+    let load = |toml: &str| {
+        let full = format!("[github.repository]\nowner = \"o\"\nname = \"n\"\n{toml}");
+        load_from_str(&full)
+            .map_err(|e| e.to_string())
+            .and_then(|c| c.design().map_err(|e| e.to_string()))
+    };
+    // Invalid extractor
+    assert!(
+        load(
+            "[design]\ntokens = \"t.json\"\nthemes = [\"Dark\"]\n[design.platforms.web.extract]\nextractor = \"unknown\"\nfiles = [\"a\"]\n"
+        )
+        .is_err()
+    );
+    // Invalid regex
+    assert!(
+        load(
+            "[design]\ntokens = \"t.json\"\nthemes = [\"Dark\"]\n[design.platforms.web.extract]\nextractor = \"pattern\"\npattern = \"[\"\nthemes = { Dark = [\"a.rs\"] }\n"
+        )
+        .is_err()
+    );
+    // Missing name/value capture groups
+    assert!(
+        load(
+            "[design]\ntokens = \"t.json\"\nthemes = [\"Dark\"]\n[design.platforms.web.extract]\nextractor = \"pattern\"\npattern = \"foo\"\nthemes = { Dark = [\"a.rs\"] }\n"
+        )
+        .is_err()
+    );
+    // Path escaping repo root
+    let proj = ExtractProject::new(
+        "escape-path",
+        r#"
+[design]
+tokens = "tokens.json"
+themes = ["Dark"]
+require_gaps = false
+
+[design.platforms.web.extract]
+extractor = "css-custom-properties"
+files = ["../outside.css"]
+themes = { Dark = ":root" }
+"#,
+        r#"{ "color": {} }"#,
+    );
+    assert!(proj.check().is_err());
 }

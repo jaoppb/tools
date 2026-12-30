@@ -1,5 +1,6 @@
 //! Reads the files `[design]` names, runs the checks over them, and renders the result.
 
+pub mod extract;
 pub mod migrate;
 pub mod report;
 pub mod tokens;
@@ -16,12 +17,15 @@ pub struct Checked {
 }
 
 /// Reads every file of `design` under `root` and checks them.
-#[must_use]
-pub fn check(root: &Path, design: &Design) -> Checked {
-    let sources = load(root, design);
-    Checked {
+///
+/// # Errors
+///
+/// Returns an error when a configured platform path escapes `root` or extraction cannot run.
+pub fn check(root: &Path, design: &Design) -> Result<Checked, String> {
+    let sources = load(root, design)?;
+    Ok(Checked {
         findings: design::check(design, &sources),
-    }
+    })
 }
 
 /// The token file under `root`, parsed.
@@ -52,7 +56,7 @@ fn relative(dir: &str, name: &str) -> String {
     format!("{}/{name}", dir.trim_end_matches('/'))
 }
 
-fn load(root: &Path, design: &Design) -> Sources {
+fn load(root: &Path, design: &Design) -> Result<Sources, String> {
     let mut sources = Sources::default();
     match read_tokens(root, design) {
         Ok(set) => sources.tokens = Some(set),
@@ -99,16 +103,22 @@ fn load(root: &Path, design: &Design) -> Sources {
     for (platform, settings) in &design.platforms {
         let mut files = Vec::new();
         for css in &settings.css_files {
-            match read(root, css) {
-                Some(text) => files.push((css.clone(), text)),
-                None => sources.missing.push(css.clone()),
+            let resolved = extract::confine_path(root, css)?;
+            match std::fs::read_to_string(&resolved) {
+                Ok(text) => files.push((css.clone(), text)),
+                Err(_) => sources.missing.push(css.clone()),
             }
         }
         sources.css.insert(platform.clone(), files);
-        for rust in &settings.rust_files {
-            if !root.join(rust).exists() {
-                sources.missing.push(rust.clone());
+        for lint in settings.lint_files.iter().chain(settings.rust_files.iter()) {
+            let resolved = extract::confine_path(root, lint)?;
+            if !resolved.exists() {
+                sources.missing.push(lint.clone());
             }
+        }
+        if let Some(extract_cfg) = &settings.extract {
+            let extracted = extract::extract_platform(root, extract_cfg, &mut sources.missing)?;
+            sources.extracted.insert(platform.clone(), extracted);
         }
     }
     sources.rules_expected = rules_json(root, design);
@@ -117,5 +127,5 @@ fn load(root: &Path, design: &Design) -> Sources {
         .iter()
         .map(|path| (path.clone(), read(root, path)))
         .collect();
-    sources
+    Ok(sources)
 }
