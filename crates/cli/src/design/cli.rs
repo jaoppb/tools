@@ -11,10 +11,13 @@ pub const CHECK: &str = "check";
 pub const RULES: &str = "rules";
 /// The verb that converts a legacy `design.json` once.
 pub const MIGRATE: &str = "migrate";
+/// The verb that writes platform theme files from the token file.
+pub const GENERATE: &str = "generate";
 const FORMAT: &str = "format";
 const LEGACY: &str = "legacy";
 const OUT: &str = "out";
 const FORCE: &str = "force";
+const PLATFORM: &str = "platform";
 
 /// The output format of `tools design check`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +57,13 @@ pub enum Arguments {
         /// Overwrite an existing file.
         force: bool,
     },
+    /// `tools design generate [--platform <name>]`.
+    Generate {
+        /// The `--config` path.
+        config: Option<PathBuf>,
+        /// Restrict generation to one platform.
+        platform: Option<String>,
+    },
 }
 
 impl Arguments {
@@ -72,6 +82,10 @@ impl Arguments {
                 out: matches.get_one::<String>(OUT).map(PathBuf::from),
                 force: matches.get_flag(FORCE),
             },
+            GENERATE => Self::Generate {
+                config,
+                platform: matches.get_one::<String>(PLATFORM).cloned(),
+            },
             _ => Self::Check {
                 config,
                 format: match matches.get_one::<String>(FORMAT).map(String::as_str) {
@@ -87,9 +101,10 @@ impl Arguments {
     #[must_use]
     pub fn config(&self) -> Option<&Path> {
         match self {
-            Self::Check { config, .. } | Self::Rules { config } | Self::Migrate { config, .. } => {
-                config.as_deref()
-            }
+            Self::Check { config, .. }
+            | Self::Rules { config }
+            | Self::Migrate { config, .. }
+            | Self::Generate { config, .. } => config.as_deref(),
         }
     }
 }
@@ -143,6 +158,16 @@ pub fn command() -> Command {
                         .long(FORCE)
                         .action(ArgAction::SetTrue)
                         .help("Overwrite the output file when it exists"),
+                ),
+        )
+        .subcommand(
+            Command::new(GENERATE)
+                .about("Generate platform theme files from the DTCG token file")
+                .arg(
+                    Arg::new(PLATFORM)
+                        .long(PLATFORM)
+                        .value_name("NAME")
+                        .help("Generate outputs for this platform only"),
                 ),
         )
 }

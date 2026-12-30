@@ -23,7 +23,7 @@ changelog = []
 actions = []
 release = ["dep:flate2", "dep:object", "dep:tar"]
 architecture = ["tools-core/architecture"]
-design = []
+design = ["tools-core/design"]
 review = ["tools-core/review"]
 
 [dependencies]
