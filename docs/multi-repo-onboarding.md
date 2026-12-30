@@ -411,7 +411,7 @@ jobs:
 
 `GITHUB_TOKEN` cannot read ruleset `bypass_actors` (GitHub returns them only to a caller with write access to the ruleset) and may not read all settings on private repositories. Instead of copying a custom workflow into every repository, call the shared reusable workflow `.github/workflows/audit-repo.yml`:
 
-- **On a push to the default branch**: it enters the `repo-audit` environment, verifies `AUDIT_APP_ID` and `AUDIT_APP_PRIVATE_KEY` are non-empty, mints a short-lived GitHub App token scoped to the calling repository, and runs `tools repo check` (settings, labels, milestones, rulesets).
+- **On a push to the default branch**: it enters the `repo-audit` environment, verifies `AUDIT_APP_CLIENT_ID` and `AUDIT_APP_PRIVATE_KEY` are non-empty, mints a short-lived GitHub App token scoped to the calling repository, and runs `tools repo check` (settings, labels, milestones, rulesets).
 - **On any other event** (pull requests including forks, `workflow_dispatch`, `schedule`, `merge_group`, pushes to non-default branches): it never references `repo-audit`, uses `GITHUB_TOKEN`, runs `tools repo check --skip settings --skip rulesets`, and prints a notice.
 
 Setup in a consumer repository:
@@ -422,7 +422,7 @@ Setup in a consumer repository:
    Install the App on the target repository.
 2. **Create the `repo-audit` environment** in the repository's Settings → Environments, and restrict **Deployment branches and tags** to the default branch (`main`).
 3. **Add environment secrets** to `repo-audit`:
-   - `AUDIT_APP_ID`: the App's numeric ID
+   - `AUDIT_APP_CLIENT_ID`: the App's Client ID
    - `AUDIT_APP_PRIVATE_KEY`: the App's generated `.pem` private key
 4. **Declare `[github.rulesets]` in `tools.toml`** if you previously checked rulesets with a custom script (for example `just ruleset-check`), then delete the custom script.
 5. **Call the reusable workflow** pinned by a 40-character commit SHA (never pass `secrets: inherit`, and use `pull_request`, never `pull_request_target`):

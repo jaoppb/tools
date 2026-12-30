@@ -66,11 +66,11 @@ jobs:
 
       - name: Verify audit App secrets
         env:
-          AUDIT_APP_ID: ${{ secrets.AUDIT_APP_ID }}
+          AUDIT_APP_CLIENT_ID: ${{ secrets.AUDIT_APP_CLIENT_ID }}
           AUDIT_APP_PRIVATE_KEY: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
         run: |
-          if [ -z "${AUDIT_APP_ID}" ] || [ -z "${AUDIT_APP_PRIVATE_KEY}" ]; then
-            echo "::error::AUDIT_APP_ID and AUDIT_APP_PRIVATE_KEY must be set in the repo-audit environment"
+          if [ -z "${AUDIT_APP_CLIENT_ID}" ] || [ -z "${AUDIT_APP_PRIVATE_KEY}" ]; then
+            echo "::error::AUDIT_APP_CLIENT_ID and AUDIT_APP_PRIVATE_KEY must be set in the repo-audit environment"
             exit 1
           fi
 
@@ -105,7 +105,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
         with:
-          app-id: ${{ secrets.AUDIT_APP_ID }}
+          client-id: ${{ secrets.AUDIT_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
