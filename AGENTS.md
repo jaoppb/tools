@@ -48,7 +48,7 @@ This repository is a monorepo for developer tools, repository management utiliti
 | A PR touching `crates/`, `action.yml`, `scripts/` or `.github/workflows/` also touches `CHANGELOG.md` (or has `skip-changelog`) | `Changelog` workflow (`just changelog-check`) | Enforced |
 | Pre-commit formatting & lint validation | Lefthook `pre-commit` (`just setup`) | Enforced |
 
-- **Design linter.** `tools design` (the `design` cargo feature, configured in `tools.toml` `[design]`) checks design tokens and their documents and feeds the web (ESLint, Stylelint) and iced (Dylint) lint adapters under `packages/`. Its guide is `docs/design-linter.md`; keep it in step with any change to `tools design` or an adapter. `just design-web-test` and `just design-iced-test` test the adapters against the fixtures in `crates/core/tests/fixtures/design/` (both run in `just check`).
+- **Design linter.** `tools design` (the `design` cargo feature, configured in `tools.toml` `[design]`) checks design tokens and their documents and feeds the web (ESLint, Stylelint), iced (Dylint), and Jetpack Compose (detekt 2.x) lint adapters under `packages/`. Its guide is `docs/design-linter.md`; keep it in step with any change to `tools design` or an adapter. `just design-web-test`, `just design-iced-test`, and `just design-compose-test` test the adapters against the fixtures in `crates/core/tests/fixtures/design/` (all three run in `just check`).
 
 ## 2. Developer setup & Git hooks
 

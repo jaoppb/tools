@@ -356,6 +356,97 @@ message.
 against a stub of the iced API, so iced itself is not compiled); `just check` runs it. It builds
 Dylint's driver for the pinned nightly on the first run, which needs the network.
 
+## The Compose adapter
+
+`packages/design-lints-compose/` is a [detekt 2.x](https://detekt.dev/) rule set (`dev.detekt`,
+rule set id `design`, Maven coordinates `io.github.jaoppb:design-lints-compose`) that checks Kotlin
+Jetpack Compose code against the same catalogue and rule ids as the web and iced adapters. It reads
+the checked-in `rules.json`, never the `tools` binary, and `rules.json` drives rule activation and
+severity (`error` / `warning`) so `tools.toml` stays the single source of truth. The rules use
+detekt's K2 type resolution (`AnalysisMode.Full`), so local homonyms outside Compose packages are
+not reported.
+
+Setup in a consumer project:
+
+1. Declare the platform and keep the catalogue current:
+
+   ```toml
+   [design.platforms.compose]
+   lint_files = ["app/src/main/java"]
+
+   [design.adapters]
+   rules_copies = ["design/rules.json"]
+   ```
+
+   ```sh
+   tools design rules --format json > design/rules.json
+   ```
+
+   A platform that declares only `lint_files` is lint-only: `tools design check` verifies that the
+   paths exist and does not ask its tokens for a mapping `status`. To also verify Compose theme
+   constants against `tokens.json`, add `[design.platforms.compose.extract]`.
+
+2. Add the Gradle git source dependency in `settings.gradle.kts` (Gradle 9+):
+
+   ```kotlin
+   sourceControl {
+       gitRepository(java.net.URI("https://github.com/jaoppb/tools.git")) {
+           producesModule("io.github.jaoppb:design-lints-compose")
+           rootDir = "packages/design-lints-compose"
+       }
+   }
+   ```
+
+3. Enable the `dev.detekt` plugin with `buildUponDefaultConfig = true` and add the rule set in
+   `build.gradle.kts`:
+
+   ```kotlin
+   detekt {
+       buildUponDefaultConfig = true
+       config.setFrom(files("detekt.yml"))
+   }
+
+   dependencies {
+       detektPlugins("io.github.jaoppb:design-lints-compose:<tag>")
+   }
+   ```
+
+4. Enable the `design` rule set in `detekt.yml`:
+
+   ```yaml
+   design:
+     active: true
+     rules: design/rules.json   # relative to the project root
+     # root: "."                # optional; inferred from rules.json's parent (above design/)
+   ```
+
+5. Run `detekt` with type resolution (e.g. `./gradlew detektMain` or `./gradlew detektDebug`).
+
+A catalogue that is missing, or whose `version` the rule set does not know, fails the detekt run
+with an error naming `tools design rules`; it is never a silent pass.
+
+| Rule | What it flags |
+|------|---------------|
+| `design/no-raw-color` | `Color(...)` constructors and named `Color.*` constants in `androidx.compose.ui.graphics` outside `theme_layer`, unless in `allowed_colors` or `Color.Transparent` / `Color.Unspecified`; computed `Color(...)` calls are flagged because they cannot be proven a token |
+| `design/no-inline-text-style` | `TextStyle(...)` (`androidx.compose.ui.text.TextStyle`) and inline `fontSize =`, `fontFamily =`, or `fontWeight =` arguments on Compose calls outside `typography_layer` |
+| `design/tap-target-min` | Literal `.size`, `.width`, `.height`, `.requiredSize`, `.requiredWidth`, `.requiredHeight`, or `.sizeIn(minWidth =, minHeight =)` below `min` dp on clickable modifier chains (`clickable`, `combinedClickable`, `toggleable`, `selectable`) or the closed list of clickable Material 3 controls |
+| `design/atoms-location` | Raw Material 3 controls from the closed list below used outside `atoms_dir` |
+| `design/missing-semantics` | `Modifier.clickable` / `Modifier.combinedClickable` missing all of `role =`, `onClickLabel =`, and `.semantics { contentDescription = ... / role = ... }`, plus `Icon` / `Image` inside a clickable with `contentDescription = null` |
+| `design/no-pure-surface` (preset) | Pure `#000000` / `#ffffff` (`Color.Black`, `Color.White`, `Color(0xFF000000)`, `Color(0xFFFFFFFF)`, `Color(0,0,0)`, `Color(255,255,255)`, `Color(0f,0f,0f)`, `Color(1f,1f,1f)`) in `Modifier.background(...)`, `Surface(color = ...)`, `Scaffold(containerColor = ...)`, or `CardDefaults.*Colors(containerColor = ...)` outside `theme_layer` (even when in `allowed_colors`) |
+| `design/min-body-font-size` (preset) | Literal `fontSize = N.sp` below `min` sp on `Text` or `TextStyle` outside `typography_layer` |
+
+Closed lists (nothing outside these lists is reported):
+
+- **`design/atoms-location`** (`androidx.compose.material3`): `Button`, `OutlinedButton`, `TextButton`, `ElevatedButton`, `FilledTonalButton`, `IconButton`, `FilledIconButton`, `FilledTonalIconButton`, `OutlinedIconButton`, `IconToggleButton`, `FilledIconToggleButton`, `FilledTonalIconToggleButton`, `OutlinedIconToggleButton`, `FloatingActionButton`, `SmallFloatingActionButton`, `LargeFloatingActionButton`, `ExtendedFloatingActionButton`, `TextField`, `OutlinedTextField`, `Checkbox`, `TriStateCheckbox`, `Switch`, `RadioButton`, `Slider`, `RangeSlider`, `AssistChip`, `ElevatedAssistChip`, `FilterChip`, `ElevatedFilterChip`, `InputChip`, `SuggestionChip`, `ElevatedSuggestionChip`, `Card`, `ElevatedCard`, `OutlinedCard`, `Surface`.
+- **`design/tap-target-min`**: modifier chains containing `clickable`, `combinedClickable` (`androidx.compose.foundation`), `toggleable`, or `selectable` (`androidx.compose.foundation.selection`); clickable Material 3 controls (`Button`, `OutlinedButton`, `TextButton`, `ElevatedButton`, `FilledTonalButton`, `IconButton`, `FilledIconButton`, `FilledTonalIconButton`, `OutlinedIconButton`, `IconToggleButton`, `FilledIconToggleButton`, `FilledTonalIconToggleButton`, `OutlinedIconToggleButton`, `FloatingActionButton`, `SmallFloatingActionButton`, `LargeFloatingActionButton`, `ExtendedFloatingActionButton`, `Checkbox`, `TriStateCheckbox`, `Switch`, `RadioButton`, `AssistChip`, `ElevatedAssistChip`, `FilterChip`, `ElevatedFilterChip`, `InputChip`, `SuggestionChip`, `ElevatedSuggestionChip`); and clickable overloads (taking `onClick`) of `Card`, `ElevatedCard`, `OutlinedCard`, and `Surface`.
+
+The anti-patterns `no-gradient-text`, `no-side-stripe-border`, and `no-bounce-easing` (CSS concepts)
+do not apply to Compose and are not checked.
+
+`just design-compose-test` runs the rule set's JUnit 5 tests against
+`crates/core/tests/fixtures/design/compose/` (with a hand-written stub of the Compose API under
+`stub/`); `just check` runs it.
+
 ## Fixtures
 
 - `crates/core/tests/fixtures/design/gatuno/` is a snapshot of gatuno-manga/app's
@@ -367,3 +458,5 @@ Dylint's driver for the pinned nightly on the first run, which needs the network
   quoted `code` value and a checked-in `rules.json`. The lint adapters build on both.
 - `crates/core/tests/fixtures/design/iced/` is a minimal iced project: its catalogue, a stub of the
   iced API (`stub/`) and one file per rule under `ui/` with the findings it must produce (`.stderr`).
+- `crates/core/tests/fixtures/design/compose/` is a minimal Jetpack Compose project: its catalogue,
+  a stub of the Compose API (`stub/`) and passing/failing cases per rule under `ui/`.

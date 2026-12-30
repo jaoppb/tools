@@ -1,0 +1,46 @@
+design:
+  active: false
+  rules: design/rules.json
+  root: ""
+  no-raw-color/error:
+    active: true
+    severity: error
+  no-raw-color/warning:
+    active: true
+    severity: warning
+  no-inline-text-style/error:
+    active: true
+    severity: error
+  no-inline-text-style/warning:
+    active: true
+    severity: warning
+  tap-target-min/error:
+    active: true
+    severity: error
+  tap-target-min/warning:
+    active: true
+    severity: warning
+  atoms-location/error:
+    active: true
+    severity: error
+  atoms-location/warning:
+    active: true
+    severity: warning
+  missing-semantics/error:
+    active: true
+    severity: error
+  missing-semantics/warning:
+    active: true
+    severity: warning
+  no-pure-surface/error:
+    active: true
+    severity: error
+  no-pure-surface/warning:
+    active: true
+    severity: warning
+  min-body-font-size/error:
+    active: true
+    severity: error
+  min-body-font-size/warning:
+    active: true
+    severity: warning
