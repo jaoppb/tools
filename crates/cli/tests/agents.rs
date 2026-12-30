@@ -272,6 +272,43 @@ fn herdr_error_codes_are_told_apart() {
 }
 
 #[test]
+fn herdr_creates_the_worktree_in_the_repository_of_its_directory() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = scratch("herdr-repository");
+    let (program, log) = (dir.join("herdr"), dir.join("log"));
+    let created = r#"{"result":{"root_pane":{"workspace_id":"w9","pane_id":"w9:p1"},"worktree":{"path":"/w"}}}"#;
+    for (source, from) in [
+        (
+            r#"{"source_workspace_id":"w2","repo_root":"/repo"}"#,
+            "--workspace w2",
+        ),
+        (r#"{"repo_root":"/repo"}"#, "--cwd /repo"),
+    ] {
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >>'{}'\ncase $2 in\nlist) echo '{{\"result\":{{\"source\":{source}}}}}' ;;\n*) echo '{created}' ;;\nesac\n",
+            log.display()
+        );
+        std::fs::write(&program, script).expect("script");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let _ = std::fs::remove_file(&log);
+
+        HerdrCli::new(program.to_str().expect("utf-8"), &dir)
+            .create_worktree("fix/7", "main", "fix-7")
+            .expect("created");
+
+        // Herdr otherwise picks the repository of the focused workspace.
+        assert_eq!(
+            std::fs::read_to_string(&log).expect("log"),
+            format!(
+                "worktree list --cwd {}\nworktree create {from} --branch fix/7 --base main --label fix-7 --no-focus\n",
+                dir.display()
+            )
+        );
+    }
+}
+
+#[test]
 fn spawn_records_the_scratch_directory() {
     let screen = format!("{WORKTREE}\n❯ {TRUST}\n  No, exit");
     let (_, store, text, code) = spawn("scratch-dir", &screen, &["--scratch", "/tmp/run/7"]);

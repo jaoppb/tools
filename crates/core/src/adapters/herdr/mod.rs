@@ -150,7 +150,11 @@ impl HerdrPort for HerdrCli {
         label: &str,
     ) -> Result<Worktree, HerdrError> {
         // A worktree must be created from the primary workspace, not from a linked one.
-        let listing = self.reply(&["worktree", "list"])?;
+        // Without `--cwd`, Herdr lists the repository of the focused workspace.
+        let here = self.directory.to_str().ok_or_else(|| {
+            HerdrError::Failed("the current directory is not valid UTF-8".to_owned())
+        })?;
+        let listing = self.reply(&["worktree", "list", "--cwd", here])?;
         let source = &listing["source"];
         let (flag, from) = match source["source_workspace_id"].as_str() {
             Some(workspace) => ("--workspace", workspace.to_owned()),
