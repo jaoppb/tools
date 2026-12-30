@@ -159,5 +159,9 @@ uses = ["./actions/release-tag"]
 file = ".github/workflows/ci.yml"
 uses = ["./actions/release-tag"]
 
+[[release.bump.pins]]
+file = ".github/workflows/audit-repo.yml"
+uses = ["jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557"]
+
 [release.changelog]
 file = "CHANGELOG.md"
