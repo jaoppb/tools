@@ -22,6 +22,7 @@ check:
     just workflows-check
     just design-web-test
     just design-iced-test
+    just design-compose-test
 
 # Test the web design lint plugins (ESLint and Stylelint) against the web fixture catalogue; `npm ci` needs the network
 design-web-test:
@@ -30,6 +31,10 @@ design-web-test:
 # Test the iced design lints (a dylint library on the devShell nightly) against the iced fixture; cargo fetches dylint's crates and builds its driver once, so it needs the network
 design-iced-test:
     cd packages/design-lints-iced && cargo fmt --check && cargo test
+
+# Test the Jetpack Compose design lints (a detekt 2.x rule set) against the Compose fixture
+design-compose-test:
+    gradle -p packages/design-lints-compose test
 
 # Lint the GitHub workflows and run workflow script tests
 workflows-check:

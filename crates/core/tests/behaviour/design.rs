@@ -458,6 +458,24 @@ fn the_iced_catalogue_is_the_current_one() {
     );
 }
 
+const COMPOSE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/design/compose");
+
+#[test]
+fn the_compose_fixture_is_clean() {
+    assert_eq!(Copy::of(COMPOSE, "compose").findings(), vec![]);
+}
+
+#[test]
+fn the_compose_catalogue_is_the_current_one() {
+    let copy = Copy::of(COMPOSE, "compose-rules");
+    let json = design::rules_json(&copy.0, &copy.design());
+    assert_eq!(
+        json,
+        fs::read_to_string(copy.path("rules.json")).expect("read"),
+        "regenerate with `tools design rules --config crates/core/tests/fixtures/design/compose/tools.toml --format json > crates/core/tests/fixtures/design/compose/rules.json`"
+    );
+}
+
 #[test]
 fn the_web_fixture_is_clean_with_extract_support() {
     assert_eq!(Copy::of(WEB, "web-clean-217").findings(), vec![]);

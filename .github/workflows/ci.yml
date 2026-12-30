@@ -45,6 +45,14 @@ jobs:
           key: ${{ hashFiles('flake.lock') }}
           cache-targets: false
 
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('packages/design-lints-compose/gradle.lockfile', 'flake.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Run workspace checks, lints, and tests
         run: nix develop --command just check
 
@@ -75,6 +83,14 @@ jobs:
         with:
           key: ${{ hashFiles('flake.lock') }}
           cache-targets: false
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('packages/design-lints-compose/gradle.lockfile', 'flake.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Run issues-check
         run: nix develop --command just issues-check

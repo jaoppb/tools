@@ -95,9 +95,13 @@
             sccache
             # `just design-web-test`: the ESLint and Stylelint plugins of `packages/design-lints-web`.
             nodejs
+            # `just design-compose-test`: the detekt rule set of `packages/design-lints-compose`.
+            jdk17
+            gradle_9
           ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.mold;
           # Checked by the justfile's `_devshell` guard: recipes run only with this toolchain.
           TOOLS_DEVSHELL = "1";
+          JAVA_HOME = "${pkgs.jdk17.home}";
           RUSTUP_TOOLCHAIN = "nix-nightly-${pkgs.stdenv.hostPlatform.rust.rustcTarget}";
           shellHook = ''
             export RUSTUP_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/tools-devshell/rustup"
