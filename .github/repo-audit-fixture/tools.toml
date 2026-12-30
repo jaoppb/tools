@@ -1,0 +1,47 @@
+# Minimal fixture config for the PR-only consumer-path audit job in `.github/workflows/ci.yml`.
+# Tested against `tools.toml` in `crates/core/tests/repo_audit_fixture.rs` (`just check`).
+
+[github.repository]
+owner = "jaoppb"
+name = "tools"
+
+[github.labels]
+unmanaged = "warn"
+deprecated = [
+    "bug",
+    "documentation",
+    "duplicate",
+    "enhancement",
+    "good first issue",
+    "help wanted",
+    "invalid",
+    "question",
+    "wontfix",
+    "epic",
+    "accessibility",
+]
+items = [
+    { name = "type:feat", color = "1d76db", description = "New behaviour or capability" },
+    { name = "type:fix", color = "d73a4a", description = "Something is broken" },
+    { name = "type:chore", color = "8b949e", description = "Tooling, CI, housekeeping, dependencies" },
+    { name = "type:docs", color = "0075ca", description = "Documentation, guides, specifications" },
+    { name = "type:refactor", color = "5319e7", description = "Restructure without changing behaviour" },
+    { name = "type:spike", color = "fbca04", description = "Time-boxed research that answers a question" },
+    { name = "area:core", color = "2ea44f", description = "crates/core: domain models, github client, config" },
+    { name = "area:project-sync", color = "0e8a16", description = "crates/cli/src/project: project status synchronization" },
+    { name = "area:issues-check", color = "5319e7", description = "crates/cli/src/issues: issue rules and integrity auditor" },
+    { name = "area:tooling", color = "2ea44f", description = "Flake, Nix, Just, CI, Cargo workspace" },
+    { name = "area:docs", color = "0075ca", description = "Documentation, workflow guides, rules" },
+    { name = "area:design", color = "d4c5f9", description = "tools design: design tokens, design context check and design lint adapters" },
+    { name = "skip-changelog", color = "ededed", description = "Pull request that needs no CHANGELOG.md entry" },
+]
+
+[github.labels.migrations]
+bug = "type:fix"
+fix = "type:fix"
+enhancement = "type:feat"
+feature = "type:feat"
+documentation = "type:docs"
+chore = "type:chore"
+refactor = "type:refactor"
+spike = "type:spike"

@@ -12,11 +12,20 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 - `tools agents` (cargo feature `agents`, on by default) coordinates agents running in Herdr: `report`, `go` and `hold` send tagged messages that are never typed into an open dialog, `spawn` creates a worktree, starts an agent, confirms a recognised trust prompt unless `--no-confirm-trust`, and sends the brief, and `status` shows the run from the state file, Herdr and GitHub (#305, #307)
 - `tools agents finish`, `pr check`, `pr merge`, `cleanup` and `overlap` take a task's work from a pushed branch to a removed worktree: `finish` pushes, opens or updates the pull request and sends `[DONE]`; `pr merge` merges only a clean pull request at its verified head; `cleanup` deletes only what is proven on the base or merged; `spawn --scratch` records a directory for `cleanup` to delete (#306, #308)
+<<<<<<< HEAD
 - `tools design check` adds platform-neutral `lint_files` and opt-in `[design.platforms.<name>.extract]` (`css-custom-properties` and `pattern` extractors with colour normalisation, per-theme `target`/value verification, repo-root path confinement, and load-time validation) (#217)
 
 ### Changed
 
 - `flate2`, `object` and `tar` are built only with the `release` feature (still included in `default`) (#291)
+=======
+- `tools design check` adds platform-neutral `lint_files` and opt-in `[design.platforms.<name>.extract]` (`css-custom-properties` and `pattern` extractors with colour normalisation, per-theme `target`/value verification, repo-root path confinement, and load-time validation) (#217)
+- Shared reusable repository and ruleset audit workflow (`.github/workflows/audit-repo.yml`) for consumer repositories: runs the full `tools repo check` with a `repo-audit` environment GitHub App token on default-branch pushes and falls back to `GITHUB_TOKEN` with `--skip settings --skip rulesets` and a notice on pull requests and other events (#289)
+
+### Changed
+
+- `flate2`, `object` and `tar` are built only with the `release` feature (still included in `default`) (#291)
+>>>>>>> e315aaa (chore: document shared repo-audit setup and changelog (#289))
 
 ## [0.7.1] - 2026-12-22
 

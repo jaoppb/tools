@@ -31,9 +31,11 @@ design-web-test:
 design-iced-test:
     cd packages/design-lints-iced && cargo fmt --check && cargo test
 
-# Lint the GitHub workflows
+# Lint the GitHub workflows and run workflow script tests
 workflows-check:
     actionlint
+    shellcheck scripts/test-audit-repo-config.sh
+    bash scripts/test-audit-repo-config.sh
 
 # Run the workspace tests
 test:

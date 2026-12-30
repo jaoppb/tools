@@ -85,33 +85,24 @@ jobs:
 
   repo-check:
     name: Audit Repository Configuration
-    runs-on: ubuntu-latest
+    uses: ./.github/workflows/audit-repo.yml
+    with:
+      checkout-build: true
     permissions:
       contents: read
-      actions: write
       issues: read
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
 
-      - name: Set up the flake devShell
-        uses: ./.github/actions/nix-devshell
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          key: ${{ hashFiles('flake.lock') }}
-          cache-targets: false
-
-      - name: Run repo-check
-        run: nix develop --command just repo-check
-
-      - name: sccache statistics
-        if: always()
-        run: nix develop --command sccache --show-stats
+  # Exercises the consumer path (installing the pinned release) on pull requests only, using a
+  # minimal fixture config that the released `tools` can parse.
+  repo-check-consumer:
+    name: Audit Repository Configuration (consumer path)
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/audit-repo.yml
+    with:
+      config: .github/repo-audit-fixture/tools.toml
+    permissions:
+      contents: read
+      issues: read
 
   nix:
     name: Flake Check
