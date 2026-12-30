@@ -273,10 +273,10 @@ fn herdr_error_codes_are_told_apart() {
 
 #[test]
 fn herdr_creates_the_worktree_in_the_repository_of_its_directory() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let dir = scratch("herdr-repository");
-    let (program, log) = (dir.join("herdr"), dir.join("log"));
+    // `sh worktree ...` reads the script of that name: executing a file the test has just
+    // written can fail with "Text file busy" while other tests fork.
+    let (script_path, log) = (dir.join("worktree"), dir.join("log"));
     let created = r#"{"result":{"root_pane":{"workspace_id":"w9","pane_id":"w9:p1"},"worktree":{"path":"/w"}}}"#;
     for (source, from) in [
         (
@@ -286,14 +286,13 @@ fn herdr_creates_the_worktree_in_the_repository_of_its_directory() {
         (r#"{"repo_root":"/repo"}"#, "--cwd /repo"),
     ] {
         let script = format!(
-            "#!/bin/sh\necho \"$*\" >>'{}'\ncase $2 in\nlist) echo '{{\"result\":{{\"source\":{source}}}}}' ;;\n*) echo '{created}' ;;\nesac\n",
+            "echo \"$*\" >>'{}'\ncase $1 in\nlist) echo '{{\"result\":{{\"source\":{source}}}}}' ;;\n*) echo '{created}' ;;\nesac\n",
             log.display()
         );
-        std::fs::write(&program, script).expect("script");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        std::fs::write(&script_path, script).expect("script");
         let _ = std::fs::remove_file(&log);
 
-        HerdrCli::new(program.to_str().expect("utf-8"), &dir)
+        HerdrCli::new("sh", &dir)
             .create_worktree("fix/7", "main", "fix-7")
             .expect("created");
 
@@ -301,7 +300,7 @@ fn herdr_creates_the_worktree_in_the_repository_of_its_directory() {
         assert_eq!(
             std::fs::read_to_string(&log).expect("log"),
             format!(
-                "worktree list --cwd {}\nworktree create {from} --branch fix/7 --base main --label fix-7 --no-focus\n",
+                "list --cwd {}\ncreate {from} --branch fix/7 --base main --label fix-7 --no-focus\n",
                 dir.display()
             )
         );
