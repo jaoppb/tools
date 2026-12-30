@@ -21,17 +21,17 @@ repo = []
 project = []
 changelog = []
 actions = []
-release = []
+release = ["dep:flate2", "dep:object", "dep:tar"]
 architecture = ["tools-core/architecture"]
 design = []
 review = ["tools-core/review"]
 
 [dependencies]
 clap.workspace = true
-flate2.workspace = true
-object.workspace = true
+flate2 = { workspace = true, optional = true }
+object = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-tar.workspace = true
+tar = { workspace = true, optional = true }
 thiserror.workspace = true
 tools-core.workspace = true
 

@@ -49,17 +49,20 @@ lint:
 
 # Build every cargo feature group alone, and with none, to keep partial builds compiling
 check-features:
-    cargo clippy -p tools --no-default-features --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features agents --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features issues --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features repo --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features project --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features changelog --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features actions --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features release --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features architecture --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features design --all-targets -- -D warnings
-    cargo clippy -p tools --no-default-features --features review --all-targets -- -D warnings
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for feat in "" agents issues repo project changelog actions release architecture design review; do
+        args=(clippy -p tools --no-default-features --all-targets)
+        if [ -n "$feat" ]; then
+            args+=(--features "$feat")
+        fi
+        out=$(cargo "${args[@]}" -- -D warnings 2>&1) || { printf '%s\n' "$out" >&2; exit 1; }
+        printf '%s\n' "$out"
+        if printf '%s\n' "$out" | grep -q 'warning: unused dependency'; then
+            echo "error: unused dependency warning detected (features: ${feat:-none})" >&2
+            exit 1
+        fi
+    done
 
 # Run workspace architecture rules validation via arch-lint
 arch-check:
