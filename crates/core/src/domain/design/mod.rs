@@ -11,7 +11,9 @@ mod token;
 
 use std::collections::BTreeMap;
 
-pub use check::{DuplicateConstant, ExtractedPlatform, Sources, check, is_hex};
+pub use check::{
+    DuplicateConstant, ExtractedPlatform, GeneratedOutput, Sources, check, check_generated, is_hex,
+};
 pub use finding::{Finding, Severity};
 pub use rules::{ATOMS_LOCATION, NO_RAW_COLOR, TAP_TARGET_MIN};
 pub use rules::{Catalogue, Param, Rule, catalogue};
@@ -96,6 +98,26 @@ pub struct Platform {
     pub lint_files: Vec<String>,
     /// Optional constant extraction configuration for verifying mappings against platform sources.
     pub extract: Option<Extract>,
+    /// Generated theme outputs declared under `[[design.platforms.<name>.outputs]]`.
+    pub outputs: Vec<Output>,
+}
+
+/// A generated output file declared under `[[design.platforms.<name>.outputs]]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    /// Destination path relative to `tools.toml`.
+    pub path: String,
+    /// How the output is produced.
+    pub kind: OutputKind,
+}
+
+/// How a platform output is produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutputKind {
+    /// A MiniJinja template file relative to `tools.toml`.
+    Template(String),
+    /// A built-in emitter name (reserved for future built-in emitters).
+    Emitter(String),
 }
 
 /// `[design.platforms.<name>.extract]`: how platform constants are extracted for mapping checks.
@@ -139,7 +161,16 @@ impl Platform {
     pub fn lint_only(&self) -> bool {
         self.css_files.is_empty()
             && self.extract.is_none()
+            && self.outputs.is_empty()
             && (!self.lint_files.is_empty() || !self.rust_files.is_empty())
+    }
+
+    /// Whether this platform declares at least one template output.
+    #[must_use]
+    pub fn has_template_output(&self) -> bool {
+        self.outputs
+            .iter()
+            .any(|output| matches!(output.kind, OutputKind::Template(_)))
     }
 }
 
@@ -213,5 +244,29 @@ pub enum DesignError {
         platform: String,
         /// What is wrong.
         reason: String,
+    },
+    /// `[[design.platforms.<name>.outputs]]` has an invalid entry.
+    #[error("platform `{platform}`: invalid output configuration: {reason}")]
+    InvalidOutput {
+        /// The platform name.
+        platform: String,
+        /// What is wrong.
+        reason: String,
+    },
+    /// Two `[[design.platforms.<name>.outputs]]` entries declare the same `path`.
+    #[error("duplicate output path `{path}` in [design.platforms]")]
+    DuplicateOutputPath {
+        /// The duplicated path.
+        path: String,
+    },
+    /// `[[design.platforms.<name>.outputs]]` names an unknown built-in emitter.
+    #[error(
+        "platform `{platform}`: unknown emitter `{emitter}`; built-in emitters are not yet supported"
+    )]
+    UnknownEmitter {
+        /// The platform name.
+        platform: String,
+        /// The unknown emitter name.
+        emitter: String,
     },
 }

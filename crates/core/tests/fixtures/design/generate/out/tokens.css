@@ -1,0 +1,8 @@
+/* Generated for AcmeApp (web) */
+/* theme: Dark */
+--background: #0a0a0a; /* design=#0a0a0a, status=match */
+--primary: #f18522; /* design=#f18522, status=differs */
+/* theme: Light */
+--background: #ffffff; /* design=#ffffff, status=match */
+--primary: #c25400; /* design=#b65400, status=differs */
+--gutter-md: 16px; /* unit=dp */

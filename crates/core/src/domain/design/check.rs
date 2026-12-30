@@ -36,6 +36,19 @@ pub struct Sources {
     pub rules_expected: String,
     /// The checked-in copies of the catalogue, as (path, text); `None` when the file is absent.
     pub rules_copies: Vec<(String, Option<String>)>,
+    /// Rendered platform outputs and their committed contents for stale checking.
+    pub generated: Vec<GeneratedOutput>,
+}
+
+/// A rendered platform output and the committed bytes on disk (if any), for stale checking.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedOutput {
+    /// Relative path of the output file.
+    pub path: String,
+    /// Newly rendered bytes.
+    pub expected: Vec<u8>,
+    /// Committed bytes on disk, or `None` when the file is missing.
+    pub actual: Option<Vec<u8>>,
 }
 
 /// Extracted constants for a platform that declares `[design.platforms.<name>.extract]`.
@@ -107,7 +120,35 @@ pub fn check(design: &Design, sources: &Sources) -> Vec<Finding> {
     run.docs(tokens, sources);
     run.surfaces(tokens, sources);
     run.rules_copies(sources);
+    run.generated_outputs(sources);
     run.findings
+}
+
+/// Checks rendered platform outputs against their committed bytes on disk, emitting
+/// `design/generated-stale` for missing or differing files.
+#[must_use]
+pub fn check_generated(design: &Design, generated: &[GeneratedOutput]) -> Vec<Finding> {
+    let severity = design
+        .severities
+        .get("design/generated-stale")
+        .copied()
+        .unwrap_or(Severity::Error);
+    generated
+        .iter()
+        .filter(|output| output.actual.as_deref() != Some(output.expected.as_slice()))
+        .map(|output| Finding {
+            id: "design/generated-stale",
+            severity,
+            file: output.path.clone(),
+            line: 1,
+            message: if output.actual.is_none() {
+                "generated output does not exist".to_owned()
+            } else {
+                "generated output is stale".to_owned()
+            },
+            hint: "run `tools design generate`".to_owned(),
+        })
+        .collect()
 }
 
 struct Run<'a> {
@@ -365,14 +406,21 @@ impl Run<'_> {
     ) {
         let file = self.design.tokens.clone();
         let is_color = extra.map_or(group == COLOR, |extra| extra.kind == GroupKind::Color);
-        let platforms: Vec<(String, bool)> = self
+        let platforms: Vec<(String, bool, bool, bool)> = self
             .design
             .platforms
             .iter()
             .filter(|(_, settings)| !settings.lint_only())
-            .map(|(name, settings)| (name.clone(), settings.extract.is_some()))
+            .map(|(name, settings)| {
+                (
+                    name.clone(),
+                    settings.extract.is_some(),
+                    settings.extract.is_some() || !settings.outputs.is_empty(),
+                    settings.has_template_output(),
+                )
+            })
             .collect();
-        for (platform, has_extract) in platforms {
+        for (platform, has_extract, skip_code_unknown, suppress_target_unknown) in platforms {
             let mapping = token.platforms.get(&platform);
             let status = mapping.and_then(|mapping| mapping.status.as_deref());
             let Some(status) = status.filter(|status| STATUSES.contains(status)) else {
@@ -403,7 +451,7 @@ impl Run<'_> {
                 &platform,
                 &mapping,
                 code_hexes.get(&platform),
-                has_extract,
+                skip_code_unknown,
             );
             if has_extract
                 && status != "missing"
@@ -412,7 +460,15 @@ impl Run<'_> {
                 && !extracted.constants.values().all(BTreeMap::is_empty)
             {
                 self.extracted_mapping(
-                    token, &platform, status, target, &mapping, is_color, extra, extracted,
+                    token,
+                    &platform,
+                    status,
+                    target,
+                    &mapping,
+                    is_color,
+                    extra,
+                    extracted,
+                    suppress_target_unknown,
                 );
             }
         }
@@ -429,6 +485,7 @@ impl Run<'_> {
         is_color: bool,
         extra: Option<&ExtraGroup>,
         extracted: &ExtractedPlatform,
+        suppress_target_unknown: bool,
     ) {
         let file = self.design.tokens.clone();
         if !is_color {
@@ -438,7 +495,7 @@ impl Run<'_> {
                     .get(theme)
                     .is_some_and(|map| map.contains_key(target))
             });
-            if !found && !extracted.compared_themes.is_empty() {
+            if !found && !extracted.compared_themes.is_empty() && !suppress_target_unknown {
                 self.push(
                     "design/platform-target-unknown",
                     &file,
@@ -465,16 +522,18 @@ impl Run<'_> {
                 .get(theme)
                 .and_then(|map| map.get(target))
             else {
-                self.push(
-                    "design/platform-target-unknown",
-                    &file,
-                    token.line,
-                    format!(
-                        "{}: {platform}.target `{target}` not found for theme {theme}",
-                        token.key
-                    ),
-                    format!("declare `{target}` for {theme} in {platform} sources"),
-                );
+                if !suppress_target_unknown {
+                    self.push(
+                        "design/platform-target-unknown",
+                        &file,
+                        token.line,
+                        format!(
+                            "{}: {platform}.target `{target}` not found for theme {theme}",
+                            token.key
+                        ),
+                        format!("declare `{target}` for {theme} in {platform} sources"),
+                    );
+                }
                 continue;
             };
             let designed = match &token.value {
@@ -541,7 +600,7 @@ impl Run<'_> {
         platform: &str,
         mapping: &Mapping,
         hexes: Option<&BTreeSet<String>>,
-        has_extract: bool,
+        skip_code_unknown: bool,
     ) {
         let file = self.design.tokens.clone();
         for (theme, value) in &mapping.code {
@@ -551,7 +610,7 @@ impl Run<'_> {
             };
             match value {
                 Some(value) if is_hex(value) => {
-                    if !has_extract && !hexes.is_some_and(|hexes| hexes.contains(value)) {
+                    if !skip_code_unknown && !hexes.is_some_and(|hexes| hexes.contains(value)) {
                         self.push(
                             "design/platform-code-unknown",
                             &file,
@@ -734,6 +793,11 @@ impl Run<'_> {
                 self.findings.push(finding);
             }
         }
+    }
+
+    fn generated_outputs(&mut self, sources: &Sources) {
+        self.findings
+            .extend(check_generated(self.design, &sources.generated));
     }
 }
 

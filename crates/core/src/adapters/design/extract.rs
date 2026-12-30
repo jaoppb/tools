@@ -11,12 +11,12 @@ use crate::domain::design::{
 };
 
 /// Confines a relative platform path to `root`, rejecting absolute paths, `..` traversal escaping
-/// `root`, and symlinks resolving outside `root`.
+/// `root`, `.git/` paths, and symlinks resolving outside `root` or into `.git/`.
 ///
 /// # Errors
 ///
-/// Returns an error message when the path is empty, absolute, escapes `root`, or `root` cannot be
-/// canonicalised.
+/// Returns an error message when the path is empty, absolute, targets `.git/`, escapes `root`, or
+/// `root` cannot be canonicalised.
 pub fn confine_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.is_empty() {
         return Err("platform path must not be empty".to_owned());
@@ -30,7 +30,14 @@ pub fn confine_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut depth: usize = 0;
     for component in rel_path.components() {
         match component {
-            Component::Normal(_) => depth += 1,
+            Component::Normal(part) => {
+                if part == ".git" {
+                    return Err(format!(
+                        "platform path `{relative}` must not target `.git/`"
+                    ));
+                }
+                depth += 1;
+            }
             Component::CurDir => {}
             Component::ParentDir => {
                 if depth == 0 {
@@ -53,9 +60,12 @@ pub fn confine_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if candidate.exists() {
         let canon = std::fs::canonicalize(&candidate)
             .map_err(|error| format!("cannot resolve platform path `{relative}`: {error}"))?;
-        if !canon.starts_with(&canon_root) {
+        let rel_canon = canon.strip_prefix(&canon_root).map_err(|_| {
+            format!("platform path `{relative}` resolves outside the repository root")
+        })?;
+        if has_git_component(rel_canon) {
             return Err(format!(
-                "platform path `{relative}` resolves outside the repository root"
+                "platform path `{relative}` resolves inside `.git/`"
             ));
         }
         return Ok(canon);
@@ -64,15 +74,26 @@ pub fn confine_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
         if ancestor.exists() {
             let canon_ancestor = std::fs::canonicalize(ancestor)
                 .map_err(|error| format!("cannot resolve platform path `{relative}`: {error}"))?;
-            if !canon_ancestor.starts_with(&canon_root) {
+            let rel_ancestor = canon_ancestor.strip_prefix(&canon_root).map_err(|_| {
+                format!("platform path `{relative}` resolves outside the repository root")
+            })?;
+            if has_git_component(rel_ancestor) {
                 return Err(format!(
-                    "platform path `{relative}` resolves outside the repository root"
+                    "platform path `{relative}` resolves inside `.git/`"
                 ));
             }
-            break;
+            let suffix = candidate
+                .strip_prefix(ancestor)
+                .unwrap_or_else(|_| Path::new(""));
+            return Ok(canon_ancestor.join(suffix));
         }
     }
     Ok(candidate)
+}
+
+fn has_git_component(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, Component::Normal(part) if part == ".git"))
 }
 
 /// Normalises a captured colour literal to lowercase `#rrggbb` or `#rrggbbaa`, stripping opaque

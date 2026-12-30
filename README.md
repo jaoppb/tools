@@ -230,6 +230,7 @@ Built-in lenses: `security` (hard), `testing`, `data`, `devops`, `api-docs`, `ap
 **`tools design`**: the design linter, an AI-development tool. It checks that the token file, `DESIGN.md`, `PRODUCT.md` and the surface files agree, and prints the lint-rule catalogue that the adapters enforce: ESLint and Stylelint plugins for the web (`packages/design-lints-web`) and a Dylint library for iced (`packages/design-lints-iced`). Configured under `[design]`; the full guide, with the token file, adapters and test fixtures, is [docs/design-linter.md](docs/design-linter.md).
 ```bash
 tools design check [--format text|json|sarif]  # exit 1 on an error finding, with file:line and a fix hint
+tools design generate [--platform <name>]      # generate platform theme files from the token file
 tools design rules --format json               # the resolved rule catalogue the adapters read
 tools design migrate design.json               # convert a legacy Impeccable design.json into the token file
 ```

@@ -114,6 +114,10 @@ lint_files = ["src"]                   # must exist; without extract/css_files, 
 # files = ["app/src/main/java/theme/Colors.kt"]
 # pattern = '(?m)// (?P<theme>Dark|Light)\n\s*val (?P<name>[A-Za-z0-9_]+) = Color\((?P<value>0x[0-9A-Fa-f]{6,8})\)'
 
+# [[design.platforms.compose.outputs]]  # generate theme files from tokens.json + a template
+# path = "app/src/main/java/theme/Tokens.kt"
+# template = "design/templates/Tokens.kt.j2"
+
 [design.lint]                          # parameters of the lint rules (see `rules`)
 tap_target_min = 44
 atoms_dir = "src/atoms"
@@ -162,7 +166,7 @@ the other checks have nothing to read.
 | `design/platform-status` | a missing or unknown `status` on a configured platform |
 | `design/platform-target-missing` | a `status` other than `missing` without a `target` |
 | `design/platform-code-hex` | a `code` value that is not lowercase hex |
-| `design/platform-code-unknown` | a `code` value that appears in none of the platform's `css_files` (skipped when `extract` is set) |
+| `design/platform-code-unknown` | a `code` value that appears in none of the platform's `css_files` (skipped when `extract` or `outputs` is set) |
 | `design/platform-code-equal` | a `code` value equal to the design value (drop it) |
 | `design/platform-extract-empty` | a platform with `extract` configured that yields zero constants across all themes |
 | `design/platform-theme-uncompared` (warning) | a theme in `design.themes` with no extraction source (or zero extracted constants in `theme`-capture mode) |
@@ -179,6 +183,60 @@ the other checks have nothing to read.
 | `design/surface-no-tokens` | a `tokens_section` with no token and without the `not_designed` text |
 | `design/surface-unexpected` | a `*.md` in the surfaces directory that is not `required` |
 | `design/rules-copy-stale` | an adapter's checked-in copy of `tools design rules --format json` that is missing or differs |
+| `design/generated-stale` | a declared `outputs` file that is missing or differs byte-for-byte from `tools design generate` |
+
+## `tools design generate`
+
+`tools design generate [--platform <name>]` renders each declared `[[design.platforms.<name>.outputs]]` entry from `[design].tokens` and writes the files deterministically. It reads only `tools.toml`, the DTCG token file, and the declared templates. Every output is rendered in memory and confined to the repository root (rejecting `..` escapes, symlinks leaving the root, and `.git/` paths) before any file or parent directory is written; any failure exits 2 without writing.
+
+`tools design check` re-renders every declared output in memory and reports `design/generated-stale` (default severity `error`, fix hint `tools design generate`) when a committed file is missing or differs byte-for-byte. If rendering fails during `check`, it prints gathered findings first and exits 2 naming the failed output.
+
+### `outputs` configuration
+
+Each `[[design.platforms.<name>.outputs]]` entry declares:
+
+- `path`: relative destination path inside the repository root (unique across all platforms).
+- `template`: relative MiniJinja template path inside the repository root (mutually exclusive with `emitter`).
+- `emitter`: reserved for built-in emitters (mutually exclusive with `template`; unknown emitters fail config validation).
+
+### `status` semantics on a generated platform
+
+A platform that declares `outputs` is not `lint_only`, so every token needs a `status` (`match`, `differs`, or `missing`):
+
+- `match`: `resolved` equals `value`.
+- `differs`: `resolved` merges any `platforms.<name>.code.<theme>` overrides into `value`.
+- `missing`: the token is omitted from `groups` in the template context so templates never emit it.
+
+When a platform declares both `extract` and a template output, `design/platform-target-unknown` is suppressed for targets extraction does not find, while found targets are still value-compared.
+
+### Template data model
+
+Templates use MiniJinja with strict undefined-variable checking (`UndefinedBehavior::Strict`) and no filesystem loader, environment, or time functions. The context object is:
+
+```text
+{
+  platform:   string,                 // platform name
+  themes:     [string],               // [design].themes
+  extensions: object,                 // top-level $extensions from tokens.json ({} when absent)
+  groups: {                           // sorted map of group_name -> token_map
+    <group>: {                        // sorted map of token_key -> token_object
+      <key>: {
+        key:        string,
+        name:       string | null,
+        collection: string | null,
+        value:      any,              // raw JSON $value (numbers stay numbers)
+        resolved:   any,              // $value with differs code.<theme> merged
+        status:     "match" | "differs",
+        target:     string | null,
+        code:       { <theme>: hex }, // {} when none
+        extensions: object            // token's raw $extensions ({} when absent)
+      }
+    }
+  }
+}
+```
+
+Keys containing `/` or `-` (such as `spacing/gutter-md`) are accessed with Jinja bracket indexing (`groups.spacing["spacing/gutter-md"]`), and group iteration uses `{% for key, token in groups.color | items %}` for deterministic sorted order.
 
 ## `tools design rules`
 

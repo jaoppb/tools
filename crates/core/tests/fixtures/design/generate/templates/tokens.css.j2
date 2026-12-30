@@ -1,0 +1,9 @@
+/* Generated for {{ extensions["acme.product"].appName }} ({{ platform }}) */
+{% for theme in themes -%}
+/* theme: {{ theme }} */
+{% for key, token in groups.color | items -%}
+{{ token.target }}: {{ token.resolved[theme] }}; /* design={{ token.value[theme] }}, status={{ token.status }} */
+{% endfor -%}
+{% endfor -%}
+{% set gutter = groups.spacing["spacing/gutter-md"] -%}
+{{ gutter.target }}: {{ gutter.value }}px; /* unit={{ gutter.extensions["acme.unit"] }} */

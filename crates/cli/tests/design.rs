@@ -148,3 +148,102 @@ fn the_rules_verb_accepts_only_json() {
     let words = ["tools", "design", "rules", "--format", "xml"].map(str::to_owned);
     assert!(parse_command_line(words).is_err());
 }
+
+#[test]
+fn generate_writes_outputs_and_exits_two_on_errors() {
+    let scratch = Scratch::new("cli-generate");
+    let src = format!("{FIXTURES}/generate");
+    fs::create_dir_all(scratch.path().join("templates")).expect("mkdir");
+    for file in [
+        "tools.toml",
+        "tokens.json",
+        "templates/tokens.css.j2",
+        "templates/Theme.kt.j2",
+    ] {
+        fs::copy(format!("{src}/{file}"), scratch.path().join(file)).expect("copy");
+    }
+    let cfg = scratch.path().join("tools.toml");
+    let cfg_str = cfg.to_str().expect("utf-8");
+
+    // --platform web writes only web output
+    let (code, text, _) = run(&["generate", "--config", cfg_str, "--platform", "web"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(scratch.path().join("out/tokens.css").is_file());
+    assert!(!scratch.path().join("out/Theme.kt").exists());
+
+    // All platforms
+    let (code, text, _) = run(&["generate", "--config", cfg_str]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        fs::read(scratch.path().join("out/tokens.css")).expect("css"),
+        fs::read(format!("{src}/out/tokens.css")).expect("golden css")
+    );
+    assert_eq!(
+        fs::read(scratch.path().join("out/Theme.kt")).expect("kt"),
+        fs::read(format!("{src}/out/Theme.kt")).expect("golden kt")
+    );
+
+    // Empty / unknown --platform exits 2
+    assert_eq!(
+        run(&["generate", "--config", cfg_str, "--platform", ""]).0,
+        2
+    );
+    assert_eq!(
+        run(&["generate", "--config", cfg_str, "--platform", "unknown"]).0,
+        2
+    );
+}
+
+#[test]
+fn check_render_failure_prints_gathered_findings_and_exits_two() {
+    let scratch = Scratch::new("cli-check-render-fail");
+    let src = format!("{FIXTURES}/generate");
+    fs::create_dir_all(scratch.path().join("templates")).expect("mkdir");
+    let tools_toml = fs::read_to_string(format!("{src}/tools.toml"))
+        .expect("read")
+        .replace("require_gaps = false", "require_gaps = true");
+    fs::write(scratch.path().join("tools.toml"), tools_toml).expect("write");
+    fs::copy(
+        format!("{src}/tokens.json"),
+        scratch.path().join("tokens.json"),
+    )
+    .expect("copy");
+    fs::copy(
+        format!("{src}/templates/tokens.css.j2"),
+        scratch.path().join("templates/tokens.css.j2"),
+    )
+    .expect("copy");
+    // Break Theme.kt.j2 with an undefined variable
+    fs::write(
+        scratch.path().join("templates/Theme.kt.j2"),
+        "{{ missing_var }}\n",
+    )
+    .expect("write");
+
+    let cfg = scratch.path().join("tools.toml");
+    let cfg_str = cfg.to_str().expect("utf-8");
+
+    // Text format: findings + failed output error on stderr, exit 2
+    let (code, text, out) = run(&["check", "--config", cfg_str]);
+    assert_eq!(code, 2);
+    assert_eq!(out, "");
+    assert!(text.contains("design/gaps-empty"), "{text}");
+    assert!(text.contains("out/Theme.kt"), "{text}");
+
+    // JSON format: gathered findings on stdout, failed output error on stderr, exit 2
+    let (code, text, out) = run(&["check", "--format", "json", "--config", cfg_str]);
+    assert_eq!(code, 2);
+    assert!(text.contains("out/Theme.kt"), "{text}");
+    let report: serde_json::Value = serde_json::from_str(&out).expect("json");
+    assert_eq!(report["findings"][0]["id"], "design/gaps-empty");
+
+    // SARIF format: gathered findings on stdout, failed output error on stderr, exit 2
+    let (code, text, out) = run(&["check", "--format", "sarif", "--config", cfg_str]);
+    assert_eq!(code, 2);
+    assert!(text.contains("out/Theme.kt"), "{text}");
+    let sarif: serde_json::Value = serde_json::from_str(&out).expect("sarif");
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["ruleId"],
+        "design/gaps-empty"
+    );
+}
