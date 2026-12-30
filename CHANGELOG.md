@@ -10,6 +10,7 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ### Added
 
+- `[[design.constraints]]` CEL assertions over numeric design tokens in `tools design check`, reporting `design/constraint-violated` and `design/constraint-unknown-token` with per-`(platform, theme)` `differs` evaluation and `[design.severity]` support (#235)
 - Jetpack Compose design lint adapter (`packages/design-lints-compose/`, detekt 2.x rule set `design`) checking `no-raw-color`, `no-inline-text-style`, `tap-target-min`, `atoms-location`, `missing-semantics`, `no-pure-surface`, and `min-body-font-size` against `rules.json` with K2 type resolution, delivered via Gradle git source dependency (#234)
 - `tools agents` (cargo feature `agents`, on by default) coordinates agents running in Herdr: `report`, `go` and `hold` send tagged messages that are never typed into an open dialog, `spawn` creates a worktree, starts an agent, confirms a recognised trust prompt unless `--no-confirm-trust`, and sends the brief, and `status` shows the run from the state file, Herdr and GitHub (#305, #307)
 - `tools agents finish`, `pr check`, `pr merge`, `cleanup` and `overlap` take a task's work from a pushed branch to a removed worktree: `finish` pushes, opens or updates the pull request and sends `[DONE]`; `pr merge` merges only a clean pull request at its verified head; `cleanup` deletes only what is proven on the base or merged; `spawn --scratch` records a directory for `cleanup` to delete (#306, #308)

@@ -133,6 +133,10 @@ presets = ["anti-patterns"]            # the only preset; see "The web adapter"
 [design.adapters]
 rules_copies = ["packages/design-lints-web/rules.json"]   # kept current by `check`
 
+# [[design.constraints]]               # CEL assertions over numeric token values
+# assert = 'tokens["size/rail"] < tokens["size/breakpoint-medium"]'
+# message = "the navigation rail must be narrower than the medium breakpoint"
+
 [design.severity]                      # override the severity of a `check` finding
 "design/docs-color-missing" = "warning"
 ```
@@ -186,6 +190,8 @@ the other checks have nothing to read.
 | `design/generated-stale` | a declared `outputs` file that is missing or differs byte-for-byte from `tools design generate` |
 | `design/emitter-target-unknown` | a `material.*` target not in the Compose emitter's role/slot list, or a `radius`/`spacing` target that is not a valid Kotlin identifier outside `material.` |
 | `design/emitter-target-unhandled` | a non-`missing` target on a platform with the Compose emitter that the emitter does not write, extraction does not resolve, and no template output covers |
+| `design/constraint-violated` | a `[[design.constraints]]` CEL expression that evaluated to `false` |
+| `design/constraint-unknown-token` | a `[[design.constraints]]` CEL expression that references an unknown or non-numeric token |
 
 ## `tools design generate`
 
@@ -299,8 +305,32 @@ dropped (the Flutter mappings, `components`, `fixedColors`, `windowSizeClasses` 
 sections with no DTCG equivalent) and prints the `[design]` settings the converted file needs.
 
 The `windowSizeClasses` cross-check of the original script (breakpoints and the rail against the
-size tokens) is specific to that product and has no generic equivalent; `sizes` is an ordinary
-`kind = "number"` group.
+size tokens) is replaced by generic `[[design.constraints]]` assertions; `sizes` is an ordinary
+`kind = "number"` group, and `tools design migrate` drops `windowSizeClasses` with a warning.
+
+### Declared constraints (`[[design.constraints]]`)
+
+`[[design.constraints]]` declares cross-token assertions in CEL over numeric token values, checked
+by `tools design check`:
+
+```toml
+[[design.constraints]]
+assert = 'tokens["size/rail"] < tokens["size/breakpoint-medium"]'
+message = "the navigation rail must be narrower than the medium breakpoint"
+```
+
+- `tokens["<key>"]` resolves a token's numeric `$value` as a floating-point number (text values
+  such as `"600px"` use their leading number). Write floating-point literals with a decimal point
+  (for example `tokens["size/rail"] + 8.0`).
+- Every reference to `tokens` must use a string literal index (`tokens["key"]`); computed keys,
+  `tokens.size()`, `"a" in tokens`, `tokens.name`, syntax errors, non-boolean results, and
+  evaluation errors (including workflow helpers) exit 2.
+- An unknown or non-numeric token emits `design/constraint-unknown-token` (one per referenced
+  token) and skips evaluating that constraint; a `false` result emits `design/constraint-violated`
+  carrying `message`. Both default to `error` and respect `[design.severity]`.
+- When a referenced token has `status = "differs"` with a numeric `code.<theme>` override on a
+  platform (and no referenced token has `status = "missing"` on that platform), the constraint is
+  also evaluated for each such `(platform, theme)` pair.
 
 ## The web adapter
 

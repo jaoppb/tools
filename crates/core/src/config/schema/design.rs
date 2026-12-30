@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 
 use crate::domain::design::{
-    ComposeOptions, Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor, GroupKind,
-    Lint, Output, OutputKind, Platform, Severity, Surfaces, compose,
+    ComposeOptions, Constraint, Design, DesignError, ExtraGroup, Extract, ExtractThemes, Extractor,
+    GroupKind, Lint, Output, OutputKind, Platform, Severity, Surfaces, compose,
 };
+use crate::workflow::Expr;
 
 /// `[design]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -48,9 +49,20 @@ pub struct DesignConfig {
     /// `[design.adapters]`.
     #[serde(default)]
     adapters: AdaptersConfig,
+    /// `[[design.constraints]]`.
+    #[serde(default)]
+    constraints: Vec<ConstraintConfig>,
     /// `[design.severity]`: a finding id and `error` or `warning`.
     #[serde(default)]
     severity: BTreeMap<String, SeverityConfig>,
+}
+
+/// `[[design.constraints]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConstraintConfig {
+    assert: String,
+    message: String,
 }
 
 const fn yes() -> bool {
@@ -290,6 +302,12 @@ impl TryFrom<DesignConfig> for Design {
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, DesignError>>()?;
+        let constraints = config
+            .constraints
+            .into_iter()
+            .enumerate()
+            .map(|(index, constraint)| validate_constraint(index, constraint))
+            .collect::<Result<Vec<_>, DesignError>>()?;
         Ok(Self {
             tokens: config.tokens,
             themes: config.themes,
@@ -316,9 +334,30 @@ impl TryFrom<DesignConfig> for Design {
                 severities: severities(config.lint.severity),
             },
             rules_copies: config.adapters.rules_copies,
+            constraints,
             severities: severities(config.severity),
         })
     }
+}
+
+fn validate_constraint(
+    index: usize,
+    constraint: ConstraintConfig,
+) -> Result<Constraint, DesignError> {
+    let invalid = |reason: String| DesignError::InvalidConstraint { index, reason };
+    if constraint.assert.trim().is_empty() {
+        return Err(invalid("`assert` must not be empty".to_owned()));
+    }
+    if constraint.message.trim().is_empty() {
+        return Err(invalid("`message` must not be empty".to_owned()));
+    }
+    let origin = format!("constraint {index}");
+    Expr::compile_constraint(&origin, &constraint.assert)
+        .map_err(|err| invalid(err.to_string()))?;
+    Ok(Constraint {
+        assert: constraint.assert,
+        message: constraint.message,
+    })
 }
 
 fn validate_outputs(

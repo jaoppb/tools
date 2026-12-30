@@ -45,8 +45,19 @@ pub struct Design {
     pub lint: Lint,
     /// Checked-in copies of `tools design rules --format json` that must stay current.
     pub rules_copies: Vec<String>,
+    /// Declared constraints between design tokens (`[[design.constraints]]`).
+    pub constraints: Vec<Constraint>,
     /// Severity overrides of the `design check` findings, by finding id.
     pub severities: BTreeMap<String, Severity>,
+}
+
+/// A declared constraint between design tokens (`[[design.constraints]]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Constraint {
+    /// The CEL expression over `tokens["<key>"]`.
+    pub assert: String,
+    /// The error message reported when the expression evaluates to `false`.
+    pub message: String,
 }
 
 /// `[design.surfaces]`: one file per screen.
@@ -286,5 +297,13 @@ pub enum DesignError {
         platform: String,
         /// The unknown emitter name.
         emitter: String,
+    },
+    /// `[[design.constraints]]` has an invalid entry.
+    #[error("constraint {index}: {reason}")]
+    InvalidConstraint {
+        /// 0-based index in `[[design.constraints]]`.
+        index: usize,
+        /// What is wrong.
+        reason: String,
     },
 }
