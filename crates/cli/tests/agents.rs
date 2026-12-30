@@ -284,14 +284,11 @@ fn spawn_records_the_scratch_directory() {
 #[cfg(unix)]
 #[test]
 fn spawn_refuses_a_scratch_directory_cleanup_would_keep_before_creating_anything() {
-    // The build's own temporary directory is outside `/tmp` and `TMPDIR`.
-    let outside = concat!(env!("CARGO_TARGET_TMPDIR"), "/run/7");
+    // Not below `/tmp` or `TMPDIR`, wherever the build runs; it need not exist.
+    let outside = "/no-such-root/run/7";
     let link = scratch("scratch-links").join("out");
     let dangling = scratch("scratch-links").join("dangling");
-    for (to, at) in [
-        (env!("CARGO_TARGET_TMPDIR"), &link),
-        ("/no/such", &dangling),
-    ] {
+    for (to, at) in [("/", &link), ("/no/such", &dangling)] {
         let _ = std::fs::remove_file(at);
         std::os::unix::fs::symlink(to, at).expect("link");
     }
