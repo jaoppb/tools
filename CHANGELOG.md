@@ -6,6 +6,19 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [Unreleased]
 
+### Breaking
+
+- Callers of `.github/workflows/audit-repo.yml` must re-pin it and pass `AUDIT_APP_CLIENT_ID` and `AUDIT_APP_PRIVATE_KEY` by name under `secrets:`; without that the full audit gets empty values (see [the migration note](docs/migrations/v0.8.0.md#shared-repository-and-ruleset-audit-workflow-289)) (#329, #PR)
+
+### Changed
+
+- The root action, `actions/setup` and `actions/release-tag` use `actions/cache@v6`, which needs a node24-capable runner (#329, #PR)
+- This repository enables `[actions] latest_major` and runs `just actions-check` in CI; its workflows moved to the latest action majors (#329, #PR)
+
+### Fixed
+
+- The shared audit workflow declares the App secrets so that they reach its `repo-audit` job, and mints the App token with `actions/create-github-app-token` v3.5.0, which accepts `client-id` (#329, #PR)
+
 ## [0.8.1] - 2026-12-30
 
 > **Migration guide:** [v0.8.0 → v0.8.1](docs/migrations/v0.8.1.md).

@@ -40,6 +40,7 @@ This repository is a monorepo for developer tools, repository management utiliti
 | Issue workflow rule | Enforcer | Status |
 |---------------------|----------|--------|
 | Labels (`type:*`, `area:*`) and milestones on open issues | `just issues-check` (CI job `Audit Issue Workflow Rules`; run it manually before filing or triaging) | Enforced |
+| `uses:` references name the latest action major (`[actions]`) | `just actions-check` (CI job `Audit Issue Workflow Rules`) | Enforced |
 | Form structure | `.github/ISSUE_TEMPLATE/*.yml` with `blank_issues_enabled: false` | Enforced |
 | Repository configuration (settings, labels, milestones) | `just repo-check` & PR review | Enforced |
 | Workspace compilation, lints, tests | `just check` (also via Lefthook `pre-push`) | Enforced |

@@ -83,6 +83,16 @@ changelog-check $base $labels="":
 issues-check:
     cargo run -q -p tools -- issues check
 
+# Audit the `uses:` references against [actions] in tools.toml (reads releases through `gh`)
+actions-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # --workflows takes directories only, so the root action.yml is scanned as a copy.
+    root="$(mktemp -d)"
+    trap 'rm -rf "${root}"' EXIT
+    cp action.yml "${root}/"
+    cargo run -q -p tools -- actions check --workflows .github/workflows --workflows .github/actions --workflows actions --workflows "${root}"
+
 # Audit GitHub repository settings, labels, milestones and rulesets against tools.toml
 repo-check:
     cargo run -q -p tools -- repo check

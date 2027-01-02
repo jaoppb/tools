@@ -425,7 +425,7 @@ Setup in a consumer repository:
    - `AUDIT_APP_CLIENT_ID`: the App's Client ID
    - `AUDIT_APP_PRIVATE_KEY`: the App's generated `.pem` private key
 4. **Declare `[github.rulesets]` in `tools.toml`** if you previously checked rulesets with a custom script (for example `just ruleset-check`), then delete the custom script.
-5. **Call the reusable workflow** pinned by a 40-character commit SHA (never pass `secrets: inherit`, and use `pull_request`, never `pull_request_target`):
+5. **Call the reusable workflow** pinned by a 40-character commit SHA (use `pull_request`, never `pull_request_target`). Pass the two secrets **by name**, as below: GitHub gives a called workflow its environment's secrets only when it declares them and the caller passes them, even though the caller's own values are empty. Never pass `secrets: inherit`, which hands over every secret you have. The pinned commit must include the #329 fix (the `v0.8.1` commit and earlier get empty values and fail):
 
 ```yaml
   repo-check:
@@ -433,6 +433,9 @@ Setup in a consumer repository:
     uses: jaoppb/tools/.github/workflows/audit-repo.yml@<40-char-commit-sha>
     with:
       config: tools.toml # optional, defaults to tools.toml
+    secrets:
+      AUDIT_APP_CLIENT_ID: ${{ secrets.AUDIT_APP_CLIENT_ID }}
+      AUDIT_APP_PRIVATE_KEY: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
     permissions:
       contents: read
       issues: read
