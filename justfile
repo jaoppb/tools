@@ -41,6 +41,11 @@ workflows-check:
     actionlint
     shellcheck scripts/test-audit-repo-config.sh
     bash scripts/test-audit-repo-config.sh
+    node --test scripts/create-audit-app.test.mjs
+
+# Create the audit GitHub App of OWNER/REPO and store its secrets in `repo-audit` (writes; run it yourself)
+audit-app repository:
+    node scripts/create-audit-app.mjs {{quote(repository)}}
 
 # Run the workspace tests
 test:
@@ -82,6 +87,16 @@ changelog-check $base $labels="":
 # Audit open GitHub issues against repository workflow rules
 issues-check:
     cargo run -q -p tools -- issues check
+
+# Audit the `uses:` references against [actions] in tools.toml (reads releases through `gh`)
+actions-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # --workflows takes directories only, so the root action.yml is scanned as a copy.
+    root="$(mktemp -d)"
+    trap 'rm -rf "${root}"' EXIT
+    cp action.yml "${root}/"
+    cargo run -q -p tools -- actions check --workflows .github/workflows --workflows .github/actions --workflows actions --workflows "${root}"
 
 # Audit GitHub repository settings, labels, milestones and rulesets against tools.toml
 repo-check:

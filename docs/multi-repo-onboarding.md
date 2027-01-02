@@ -414,7 +414,7 @@ jobs:
 - **On a push to the default branch**: it enters the `repo-audit` environment, verifies `AUDIT_APP_CLIENT_ID` and `AUDIT_APP_PRIVATE_KEY` are non-empty, mints a short-lived GitHub App token scoped to the calling repository, and runs `tools repo check` (settings, labels, milestones, rulesets).
 - **On any other event** (pull requests including forks, `workflow_dispatch`, `schedule`, `merge_group`, pushes to non-default branches): it never references `repo-audit`, uses `GITHUB_TOKEN`, runs `tools repo check --skip settings --skip rulesets`, and prints a notice.
 
-Setup in a consumer repository:
+Setup in a consumer repository. From a checkout of `jaoppb/tools`, `nix develop -c just audit-app OWNER/REPO` does steps 1–3: it opens a local page that creates `<repo>-repo-audit` from a GitHub App manifest, creates `repo-audit` limited to the default branch if it is missing (and refuses one with other rules), stores both secrets without printing them, and waits until you install the App. By hand:
 
 1. **Create a dedicated GitHub App** (recommended: one App per repository for a smaller blast radius and independent key rotation; one shared App installed across an organization's repositories is also supported). Grant it **Repository permissions**:
    - **Administration**: Read and write (required so GitHub returns `bypass_actors` on rulesets)
@@ -425,7 +425,7 @@ Setup in a consumer repository:
    - `AUDIT_APP_CLIENT_ID`: the App's Client ID
    - `AUDIT_APP_PRIVATE_KEY`: the App's generated `.pem` private key
 4. **Declare `[github.rulesets]` in `tools.toml`** if you previously checked rulesets with a custom script (for example `just ruleset-check`), then delete the custom script.
-5. **Call the reusable workflow** pinned by a 40-character commit SHA (never pass `secrets: inherit`, and use `pull_request`, never `pull_request_target`):
+5. **Call the reusable workflow** pinned by a 40-character commit SHA (use `pull_request`, never `pull_request_target`). Pass the two secrets **by name**, as below: GitHub gives a called workflow its environment's secrets only when it declares them and the caller passes them, even though the caller's own values are empty. Never pass `secrets: inherit`, which hands over every secret you have. The pinned commit must include the #329 fix (the `v0.8.1` commit and earlier get empty values and fail):
 
 ```yaml
   repo-check:
@@ -433,6 +433,9 @@ Setup in a consumer repository:
     uses: jaoppb/tools/.github/workflows/audit-repo.yml@<40-char-commit-sha>
     with:
       config: tools.toml # optional, defaults to tools.toml
+    secrets:
+      AUDIT_APP_CLIENT_ID: ${{ secrets.AUDIT_APP_CLIENT_ID }}
+      AUDIT_APP_PRIVATE_KEY: ${{ secrets.AUDIT_APP_PRIVATE_KEY }}
     permissions:
       contents: read
       issues: read

@@ -68,3 +68,25 @@ assert_accepts "tools..toml"
 assert_accepts "my-dir/tools.toml"
 
 echo "PASS: audit-repo config path validation tests (14 cases)"
+
+# A called workflow gets environment secrets only when it declares them and the caller passes them
+# by name (#329); a missing line on either side shows up only on a push to the default branch.
+CALLER="${ROOT_DIR}/.github/workflows/ci.yml"
+
+for secret in AUDIT_APP_CLIENT_ID AUDIT_APP_PRIVATE_KEY; do
+  if ! grep -A1 "^      ${secret}:$" "${WORKFLOW}" | grep -q 'required: false'; then
+    echo "FAIL: ${WORKFLOW} does not declare ${secret} under workflow_call.secrets" >&2
+    exit 1
+  fi
+  if ! grep -qF "      ${secret}: \${{ secrets.${secret} }}" "${CALLER}"; then
+    echo "FAIL: ${CALLER} does not pass ${secret} by name" >&2
+    exit 1
+  fi
+done
+
+if grep -q '^ *secrets: *inherit' "${CALLER}"; then
+  echo "FAIL: ${CALLER} must not pass 'secrets: inherit'" >&2
+  exit 1
+fi
+
+echo "PASS: audit-repo secrets are declared and passed by name"

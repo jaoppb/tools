@@ -123,7 +123,7 @@ runs:
     - name: Cache Tools Binary
       if: inputs.cache == 'true' && inputs.build-from-source != 'true'
       id: cache-tools
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ${{ inputs.install-dir }}
         key: tools-${{ inputs.repo }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.resolve-version.outputs.version }}

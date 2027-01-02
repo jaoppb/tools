@@ -564,6 +564,8 @@ Workspace recipes are managed with `just`:
 | `just arch-check` | Validates architecture boundary rules via `arch-lint` | `just arch-check` |
 | `just check-features` | Builds each feature group (`issues`, `repo`, `project`, `changelog`, `actions`, `release`, `design`, `architecture`, `review`, `agents`) alone, and none, with Clippy; part of `just check` | `just check-features` |
 | `just issues-check` | Audits open GitHub issues against workflow rules in `tools.toml` | `just issues-check` |
+| `just audit-app OWNER/REPO` | Creates the audit GitHub App of a repository from a manifest, stores its secrets in `repo-audit` and verifies the installation | `just audit-app jaoppb/tools` |
+| `just actions-check` | Audits the `uses:` references of the workflows and actions against `[actions]` in `tools.toml` | `just actions-check` |
 | `just repo-check` | Verifies GitHub repository settings, labels, milestones and rulesets against `tools.toml` | `just repo-check` |
 | **Repository Synchronization** | | |
 | `just repo-sync` | Reconciles repository settings, labels, milestones and rulesets to match `tools.toml` | `just repo-sync` |

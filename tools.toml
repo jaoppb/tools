@@ -166,3 +166,6 @@ uses = ["jaoppb/tools/actions/setup@1d6949179493dd72aa4311568a7f3f38dc40b557"]
 
 [release.changelog]
 file = "CHANGELOG.md"
+
+[actions]
+latest_major = true # `just actions-check`, run by CI (#329)
