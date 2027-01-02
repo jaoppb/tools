@@ -36,7 +36,7 @@ jobs:
       - name: Install tools
         uses: ./
         with:
-          version: v0.8.1
+          version: v0.8.2
 
       - name: Validate the tag against the [release] version
         id: check
