@@ -10,6 +10,10 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 - Callers of `.github/workflows/audit-repo.yml` must re-pin it and pass `AUDIT_APP_CLIENT_ID` and `AUDIT_APP_PRIVATE_KEY` by name under `secrets:`; without that the full audit gets empty values (see [the migration note](docs/migrations/v0.8.0.md#shared-repository-and-ruleset-audit-workflow-289)) (#329, #PR)
 
+### Added
+
+- `just audit-app OWNER/REPO` creates a repository's audit GitHub App from a manifest, stores its secrets in `repo-audit` and verifies the installation (#329, #PR)
+
 ### Changed
 
 - The root action, `actions/setup` and `actions/release-tag` use `actions/cache@v6`, which needs a node24-capable runner (#329, #PR)

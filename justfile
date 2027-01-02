@@ -41,6 +41,11 @@ workflows-check:
     actionlint
     shellcheck scripts/test-audit-repo-config.sh
     bash scripts/test-audit-repo-config.sh
+    node --test scripts/create-audit-app.test.mjs
+
+# Create the audit GitHub App of OWNER/REPO and store its secrets in `repo-audit` (writes; run it yourself)
+audit-app repository:
+    node scripts/create-audit-app.mjs {{quote(repository)}}
 
 # Run the workspace tests
 test:
