@@ -8,9 +8,11 @@ Every pull request that changes config, the CLI, the action, the release flow or
 
 ## [0.8.2] - 2027-01-02
 
+> **Migration guide:** [v0.8.1 → v0.8.2](docs/migrations/v0.8.2.md).
+
 ### Breaking
 
-- Callers of `.github/workflows/audit-repo.yml` must re-pin it and pass `AUDIT_APP_CLIENT_ID` and `AUDIT_APP_PRIVATE_KEY` by name under `secrets:`; without that the full audit gets empty values (see [the migration note](docs/migrations/v0.8.0.md#shared-repository-and-ruleset-audit-workflow-289)) (#329, #330)
+- Callers of `.github/workflows/audit-repo.yml` must re-pin it and pass `AUDIT_APP_CLIENT_ID` and `AUDIT_APP_PRIVATE_KEY` by name under `secrets:`; without that the full audit gets empty values (see [the migration note](docs/migrations/v0.8.2.md#shared-audit-workflow-secrets-329)) (#329, #330)
 
 ### Added
 
